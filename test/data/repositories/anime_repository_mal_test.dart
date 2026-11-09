@@ -344,6 +344,8 @@ void main() {
       expect(request.url.queryParameters['ranking_type'], 'upcoming');
       expect(request.url.queryParameters['limit'], '${AnimeRepositoryMal.pageSize}');
       expect(request.headers['x-mal-client-id'], config.malClientId);
+      expect(request.headers.containsKey('authorization'), isFalse,
+          reason: 'public ranking reads never carry the account token, even for a logged MAL user');
     });
 
     test('page N maps onto Jikan page/limit and the NSFW opt-in omits sfw', () async {
