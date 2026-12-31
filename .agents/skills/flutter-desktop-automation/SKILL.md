@@ -32,8 +32,10 @@ for it.
 ## Hard rules (learned the painful way)
 
 - **One app instance at a time, ever.** Flutter desktop apps commonly use Hive or
-  other file-locked state. A second instance hits lock corruption. Before
-  launching anything: `pkill -f "bundle/<app-binary-name>"`.
+  other file-locked state. A second instance hits lock corruption. Launch
+  only through the shared lock, which waits until another agent is done:
+  `flock -o /tmp/unyo-app-run.lock <launch command>`. Never kill an instance you
+  did not start.
 - **Never steal window focus.** The human may be typing in another window. All
   capture goes through the KWin script below (window ID based), never
   `spectacle -a`/`import -window root` after focusing the app.
@@ -70,12 +72,10 @@ void main() {
 Add the dev dependency: `flutter pub add dev:flutter_driver --sdk=flutter`
 (or add `flutter_driver: sdk: flutter` under `dev_dependencies` in pubspec.yaml).
 
-Launch: `flutter run -d linux -t lib/driver_main.dart` — or via the Dart MCP
-server's `launch_app` tool with `target: "lib/driver_main.dart"` (note:
-`launch_app` ignores extra CLI args, which is why the entrypoint file pattern is
-required instead of `--dart-define`).
+Launch: `flock -o /tmp/unyo-app-run.lock flutter run -d linux -t lib/driver_main.dart`.
+Do not use the Dart MCP server's `launch_app` tool: it cannot take the lock.
 
-### 2. Dart MCP server (for hot_reload, launch_app, logs)
+### 2. Dart MCP server (for hot_reload, logs)
 
 If the agent host supports MCP, register the official server:
 
@@ -83,7 +83,7 @@ If the agent host supports MCP, register the official server:
 { "mcp": { "dart": { "type": "local", "command": ["dart", "mcp-server"] } } }
 ```
 
-Its useful tools: `launch_app`, `connect_dart_tooling_daemon`, `hot_reload`,
+Its useful tools: `connect_dart_tooling_daemon`, `hot_reload`,
 `hot_restart`, `get_app_logs` (source of the VM-service websocket URI),
 `get_runtime_errors`. Its `flutter_driver` tool is partially broken — use the
 direct-call script instead (below).
@@ -222,8 +222,6 @@ gesture arena needs the full added/hover/down/up sequence).
 
 - `enableFlutterDriverExtension()` **after** `WidgetsFlutterBinding.ensureInitialized()`
   crashes: "Binding is already initialized". Call it first in `main()`.
-- Dart MCP `launch_app` silently ignores `args` — `--dart-define` flags never
-  reach the app. Use a separate entrypoint file.
 - Dart MCP `flutter_driver` tool: nested finder objects get serialized as Dart
   map literals (`{finderType: ByType...}`) and rejected; its `timeout` int param
   throws a cast error. Bypass with `vm-call.sh`.
@@ -262,7 +260,7 @@ gesture arena needs the full added/hover/down/up sequence).
 
 ## Workflow for "capture every screen"
 
-1. Kill existing instances, launch `driver_main.dart`, connect, get WS URI.
+1. Launch `driver_main.dart` through the lock, connect, get WS URI.
 2. Log in / land on the start screen; capture `01-<name>.png`.
 3. For each target screen: navigate via ValueKey taps → `sleep 2-3` → capture →
    **read the PNG and confirm** before continuing.
