@@ -257,7 +257,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
       mediaListEntry: MediaListEntryModel.empty(),
       newMediaListEntry: MediaListEntryModel.empty(),
     ));
-    _mediaListEntryNotifier.updateSelectedMediaListEntry(MediaListEntryModel.empty());
+    _mediaListEntryNotifier.updateSelectedMediaListEntry(MediaListEntryModel.empty(), entryRead: false);
     _getAnimeDetails(state.loggedUser, anime);
     _getEpisodesDetails(state.loggedUser, anime);
     _resolveExtensionForSwitchedAnime(anime, previousExtension);
@@ -500,7 +500,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
   }
 
   Future<void> updateMediaListEntry(BuildContext context) async {
-    if (!_entryReadSucceeded || state.selectedAnime.id <= 0) {
+    if (!await _ensureEntryReadForSave()) {
       _logger.w("Refusing to save the list entry before it was read successfully");
       showSnackBarEffect(
         'error_list_not_updated',
@@ -552,11 +552,38 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
       return;
     } on HttpServerException catch (e, stackTrace) {
       handleError("Error updating Anime Entry:", responseBody: e.message, stackTrace: stackTrace);
+      return;
     } catch (e, stackTrace) {
       handleError("Error updating Anime Entry: $e", stackTrace: stackTrace);
+      return;
     }
     if (!context.mounted) return;
     popRouteEffect(context);
+  }
+
+  /// Ensures the editor has a successfully read entry before saving. If the
+  /// metadata load left it unread, retry the read once; the retried entry never
+  /// replaces the draft the user typed.
+  Future<bool> _ensureEntryReadForSave() async {
+    if (_entryReadSucceeded) return true;
+    final Anime requestedAnime = state.selectedAnime;
+    if (requestedAnime.id <= 0) return false;
+    try {
+      _logger.i("List entry was not read; retrying the read before saving");
+      final MediaListEntry read = await _animeRepository.getMediaListEntry(
+        requestedAnime,
+        state.loggedUser,
+        ignoreCache: true,
+      );
+      if (isClosed || state.selectedAnime.id != requestedAnime.id) return false;
+      _entryReadSucceeded = true;
+      emit(state.copyWith(mediaListEntry: read));
+      _mediaListEntryNotifier.updateSelectedMediaListEntry(read);
+      return true;
+    } catch (e, stackTrace) {
+      _logger.w("Retried list entry read before save failed: $e", stackTrace: stackTrace);
+      return false;
+    }
   }
 
   Future<void> updateMediaListEntryStatus(String? newStatus) async {
@@ -676,13 +703,26 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
 
   Future<void> _getAnimeDetails(User loggedUser, Anime selectedAnime) async {
     final int requestedAnimeId = selectedAnime.id;
+    final MediaDetailsSource source;
     try {
-      final MediaDetailsSource source = await _mediaIdService.detailsSource(selectedAnime, loggedUser);
-      if (isClosed || state.selectedAnime.id != requestedAnimeId) {
-        _logger.d("Discarding details for anime $requestedAnimeId, the page moved on.");
-        return;
-      }
-      if (source.proposal != null) _openMediaLinkDialog(source.proposal!);
+      source = await _mediaIdService.detailsSource(selectedAnime, loggedUser);
+    } on HttpServerException catch (e, stackTrace) {
+      if (isClosed || state.selectedAnime.id != requestedAnimeId) return;
+      handleError("Error fetching Anime details:", responseBody: e.message, stackTrace: stackTrace);
+      await _getUserMediaListEntry(loggedUser, selectedAnime);
+      return;
+    } catch (e, stackTrace) {
+      if (isClosed || state.selectedAnime.id != requestedAnimeId) return;
+      handleError("Error fetching Anime Details: $e", stackTrace: stackTrace);
+      await _getUserMediaListEntry(loggedUser, selectedAnime);
+      return;
+    }
+    if (isClosed || state.selectedAnime.id != requestedAnimeId) {
+      _logger.d("Discarding details for anime $requestedAnimeId, the page moved on.");
+      return;
+    }
+    if (source.proposal != null) _openMediaLinkDialog(source.proposal!);
+    try {
       _logger.i(
         "Fetching Anime Details for ${logTitleFor(selectedAnime.title)} from ${source.service.name}",
       );
@@ -725,9 +765,11 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
     } on HttpServerException catch (e, stackTrace) {
       if (isClosed || state.selectedAnime.id != requestedAnimeId) return;
       handleError("Error fetching Anime details:", responseBody: e.message, stackTrace: stackTrace);
+      await _getUserMediaListEntry(loggedUser, selectedAnime);
     } catch (e, stackTrace) {
       if (isClosed || state.selectedAnime.id != requestedAnimeId) return;
       handleError("Error fetching Anime Details: $e", stackTrace: stackTrace);
+      await _getUserMediaListEntry(loggedUser, selectedAnime);
     }
   }
 

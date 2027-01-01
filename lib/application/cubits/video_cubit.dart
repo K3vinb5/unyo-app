@@ -376,8 +376,13 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
 
 
   Future<void> _getAvailableCastDevices() async {
-    List<CastDevice> availableCastDevices = await CastDiscoveryService().search();
-    emit(state.copyWith(availableCastDevices: availableCastDevices));
+    try {
+      List<CastDevice> availableCastDevices = await CastDiscoveryService().search();
+      if (isClosed) return;
+      emit(state.copyWith(availableCastDevices: availableCastDevices));
+    } catch (e, stackTrace) {
+      _logger.w("Cast discovery unavailable: $e", stackTrace: stackTrace);
+    }
   }
 
   Future<void> _connectAndPlayMediaOnCastDevice(CastDevice device) async {
@@ -615,7 +620,7 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
         final updateMediaEntryTriggerDuration = Duration(seconds: (_videoService.duration.inSeconds * 0.8).toInt());
         _updateMediaEntryTimer = Timer.periodic(const Duration(seconds: 30), (updateTimer) async {
           if (_videoService.position >= updateMediaEntryTriggerDuration) {
-            _markEpisodeAsWatched();
+            markEpisodeAsWatched();
             updateTimer.cancel();
           }
         });
@@ -628,12 +633,37 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
     });
   }
 
-  Future<void> _markEpisodeAsWatched() async {
-    if (state.mediaListEntry.progress >= state.videoInfo.playlistIndex + 1) {
-      _logger.d("Episode ${state.videoInfo.playlistIndex + 1} is already marked as watched. No update needed.");
+  Future<void> markEpisodeAsWatched() async {
+    final int watchedThrough = state.videoInfo.playlistIndex + 1;
+    if (!_mediaListEntryNotifier.currentEntryRead) {
+      try {
+        _logger.i("List entry was not read; reading it before marking episode $watchedThrough watched");
+        final MediaListEntry read = await _animeRepository.getMediaListEntry(
+          state.selectedAnime,
+          state.loggedUser,
+          ignoreCache: true,
+        );
+        if (isClosed) return;
+        _mediaListEntryNotifier.updateSelectedMediaListEntry(read);
+        emit(state.copyWith(mediaListEntry: read));
+      } catch (e, stackTrace) {
+        _logger.w(
+          "Skipped marking the episode as watched: the list entry could not be read: $e",
+          stackTrace: stackTrace,
+        );
+        showSnackBarEffect(
+          'error_progress_not_saved',
+          messageKey: 'error_progress_entry_not_matched',
+          contentType: ContentType.warning,
+        );
+        return;
+      }
+    }
+    if (state.mediaListEntry.progress >= watchedThrough) {
+      _logger.d("Episode $watchedThrough is already marked as watched. No update needed.");
       return;
     }
-    _logger.i("Marking episode ${state.videoInfo.playlistIndex + 1} as watched in media list.");
+    _logger.i("Marking episode $watchedThrough as watched in media list.");
     try {
       MediaListEntry desiredMediaListEntry = (state.mediaListEntry as MediaListEntryModel).copyWith(
         progress: state.videoInfo.playlistIndex + 1,

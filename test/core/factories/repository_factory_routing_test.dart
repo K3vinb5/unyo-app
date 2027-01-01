@@ -255,9 +255,7 @@ void main() {
       verifyNever(() => anilistManga.getMangaDetails(any(), any()));
     });
 
-    test('a MAL list entry under AniList metadata is re-addressed through its idMal pivot', () async {
-      when(() => anilistManga.getMangaDetails(any(), any()))
-          .thenAnswer((_) async => (true, MangaDetailsModel.empty()));
+    test('a MAL manga under AniList metadata resolves to the unlinked fallback without anime pivots', () async {
       mappingLookup.probeResult = const MediaLinkCandidate(
         service: Service.anilist,
         nativeId: '30002',
@@ -270,25 +268,21 @@ void main() {
         userWith(metadataService: Service.anilist),
       );
 
-      expect(ok, isTrue);
-      expect(details, isNotNull);
-      final Manga requested = verify(() => anilistManga.getMangaDetails(captureAny(), any())).captured.single as Manga;
-      expect(requested.id, 30002, reason: 'the AniList record is found by idMal, never by sending the MAL id');
-      expect(requested.id, isNot(105));
+      expect(ok, isFalse);
+      expect(details.mediaListEntry.status, MediaListEntryModel.empty().status);
+      expect(mappingLookup.probeCalls, 0, reason: 'manga resolution has no network pivot');
+      verifyNever(() => anilistManga.getMangaDetails(any(), any()));
     });
 
-    test('a MAL list entry with no verified AniList match throws instead of sending the MAL id', () async {
-      mappingLookup.probeResult = null;
-      mappingLookup.searchResults = <MediaLinkCandidate>[];
-
-      await expectLater(
-        mangaFactory.getMangaDetails(
-          malMangaRecord(id: 105),
-          userWith(metadataService: Service.anilist),
-        ),
-        throwsA(isA<MediaLinkUnresolvedException>()),
+    test('an AniList manga under Shikimori metadata is unlinked, never sent as a Shikimori id', () async {
+      final (bool ok, MangaDetails details) = await mangaFactory.getMangaDetails(
+        MangaModel.empty().copyWith(id: 30025, idMal: 25),
+        userWith(metadataService: Service.shikimori),
       );
-      verifyNever(() => anilistManga.getMangaDetails(any(), any()));
+
+      expect(ok, isFalse);
+      expect(details, isNotNull);
+      verifyNever(() => shikimoriManga.getMangaDetails(any(), any()));
     });
 
     test('browse reads and covers reach the Shikimori repository', () async {

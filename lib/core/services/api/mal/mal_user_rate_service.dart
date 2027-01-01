@@ -232,7 +232,10 @@ class MalUserRateService {
     switch (target) {
       case MalListTarget.anime:
         payload['num_watched_episodes'] = progress.toString();
-        payload['is_rewatching'] = rewatching.toString();
+        // Only the current bucket owns the flag: on completed/planned/etc. an
+        // unchanged status must not clear an existing rewatch marker, so omit
+        // the key (MAL treats a missing key as "leave it alone").
+        if (status == 'watching') payload['is_rewatching'] = rewatching.toString();
         // An unknown count (negative, or absent from the read response) must
         // be omitted: MAL treats a missing key as "leave it alone", while an
         // explicit 0 would wipe the user's rewatch counter on every write.
@@ -240,7 +243,7 @@ class MalUserRateService {
       case MalListTarget.manga:
         payload['num_chapters_read'] = progress.toString();
         payload['num_volumes_read'] = volumes.toString();
-        payload['is_rereading'] = rewatching.toString();
+        if (status == 'reading') payload['is_rereading'] = rewatching.toString();
         if (repeat >= 0) payload['num_times_reread'] = repeat.toString();
     }
     return payload;

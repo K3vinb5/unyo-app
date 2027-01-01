@@ -40,6 +40,7 @@ import 'package:unyo/domain/entities/user/settings.dart';
 import 'package:unyo/domain/entities/user/user.dart';
 import 'package:unyo/domain/repositories/anime_repository.dart';
 import 'package:unyo/domain/repositories/episode_repository.dart';
+import 'package:unyo/core/services/api/http/http_exception.dart';
 import 'package:unyo/core/services/media/media_id_service.dart';
 import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/domain/repositories/media_id_cache.dart';
@@ -1413,6 +1414,115 @@ void main() {
         snackbarsOf(cubit.state).any((ShowSnackbarEffect effect) => effect.titleKey == 'error_list_not_updated'),
         isTrue,
       );
+    });
+
+
+    test('a metadata details failure still reads the list entry independently', () async {
+      stubCommon();
+      when(() => animeRepository.getAnimeDetails(any(), any(), service: any(named: 'service')))
+          .thenThrow(Exception('metadata down'));
+      when(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => entryWith(progress: 5, status: 'CURRENT'));
+      cubit = buildCubit();
+      await pumpEventQueue();
+      userStreamController.add(malUser().copyWith(
+        settings: (malUser().settings as SettingsModel).copyWith(metadataService: Service.anilist),
+      ));
+      await pumpEventQueue();
+      animeStreamController.add(firstAnime);
+      await pumpEventQueue();
+
+      verify(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: false)).called(1);
+      expect(cubit.state.mediaListEntry.progress, 5);
+      expect(cubit.state.newMediaListEntry.progress, 5);
+    });
+
+    test('a save retries the unread entry once and keeps the user draft', () async {
+      stubCommon();
+      when(() => animeRepository.getAnimeDetails(any(), any(), service: any(named: 'service')))
+          .thenThrow(Exception('metadata down'));
+      when(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenThrow(Exception('read down'));
+      cubit = buildCubit();
+      await pumpEventQueue();
+      userStreamController.add(malUser().copyWith(
+        settings: (malUser().settings as SettingsModel).copyWith(metadataService: Service.anilist),
+      ));
+      await pumpEventQueue();
+      animeStreamController.add(firstAnime);
+      await pumpEventQueue();
+      await cubit.updateMediaListEntryStatus('COMPLETED');
+      await cubit.updateMediaListEntryProgress(7);
+
+      final MockBuildContext buildContext = MockBuildContext();
+      when(() => buildContext.mounted).thenReturn(false);
+      when(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => entryWith(progress: 5, status: 'CURRENT'));
+      when(() => animeRepository.updateMediaListEntry(any(), any(), any()))
+          .thenAnswer((_) async => entryWith(progress: 7, status: 'COMPLETED'));
+
+      await cubit.updateMediaListEntry(buildContext);
+
+      final MediaListEntry written =
+          verify(() => animeRepository.updateMediaListEntry(captureAny(), any(), any())).captured.single as MediaListEntry;
+      expect(written.progress, 7, reason: 'the retried read must not replace the progress the user typed');
+      expect(written.status, 'COMPLETED', reason: 'the retried read must not replace the status the user typed');
+    });
+
+    test('a save refused after a failed retry leaves the editor open with the draft intact', () async {
+      stubCommon();
+      when(() => animeRepository.getAnimeDetails(any(), any(), service: any(named: 'service')))
+          .thenThrow(Exception('metadata down'));
+      when(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenThrow(Exception('read down'));
+      cubit = buildCubit();
+      await pumpEventQueue();
+      userStreamController.add(malUser().copyWith(
+        settings: (malUser().settings as SettingsModel).copyWith(metadataService: Service.anilist),
+      ));
+      await pumpEventQueue();
+      animeStreamController.add(firstAnime);
+      await pumpEventQueue();
+      await cubit.updateMediaListEntryProgress(7);
+
+      final MockBuildContext buildContext = MockBuildContext();
+      when(() => buildContext.mounted).thenReturn(true);
+      await cubit.updateMediaListEntry(buildContext);
+
+      verifyNever(() => animeRepository.updateMediaListEntry(any(), any(), any()));
+      expect(cubit.state.newMediaListEntry.progress, 7);
+      expect(
+        snackbarsOf(cubit.state).any((ShowSnackbarEffect effect) => effect.titleKey == 'error_list_not_updated'),
+        isTrue,
+      );
+    });
+
+    test('a failed server save does not close the editor', () async {
+      stubCommon();
+      when(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => entryWith(progress: 0, status: 'CURRENT'));
+      when(() => animeRepository.updateMediaListEntry(any(), any(), any()))
+          .thenThrow(HttpServerException(500, 'boom'));
+      cubit = buildCubit();
+      await pumpEventQueue();
+      userStreamController.add(malUser().copyWith(
+        settings: (malUser().settings as SettingsModel).copyWith(metadataService: Service.anilist),
+      ));
+      await pumpEventQueue();
+      animeStreamController.add(firstAnime);
+      await pumpEventQueue();
+      await cubit.updateMediaListEntryStatus('COMPLETED');
+
+      final MockBuildContext buildContext = MockBuildContext();
+      when(() => buildContext.mounted).thenReturn(true);
+      await cubit.updateMediaListEntry(buildContext);
+
+      expect(
+        snackbarsOf(cubit.state).isNotEmpty,
+        isTrue,
+        reason: 'the failure is surfaced',
+      );
+      expect(cubit.state.newMediaListEntry.status, 'COMPLETED', reason: 'the editor stays open with the draft');
     });
 
     test('a late details response for the previous title does not overwrite the new title', () async {
