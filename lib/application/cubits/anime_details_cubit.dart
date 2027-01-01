@@ -10,6 +10,7 @@ import 'package:unyo_lib/jmodels/jsepisode.dart';
 import 'package:unyo_lib/jmodels/jvideo.dart';
 import 'package:logger/logger.dart';
 import 'package:unyo/application/cubits/effect_mixin.dart';
+import 'package:unyo/application/cubits/media_list_entry_editing.dart';
 import 'package:unyo/application/effects/app_effects.dart';
 import 'package:unyo/application/states/anime_details_state.dart';
 import 'package:unyo/application/states/episode_count.dart';
@@ -120,6 +121,14 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
   /// A save without a successful read would write an empty/guessed entry, so
   /// [updateMediaListEntry] refuses until this is set.
   bool _entryReadSucceeded = false;
+
+  /// One save/delete at a time: a double tap sends one request and the editor
+  /// buttons are disabled while this is true.
+  bool _isSaving = false;
+
+  /// Bumped on every real title switch so late replies (including one from an
+  /// in-flight save or delete) cannot land on the new title.
+  int _titleGeneration = 0;
 
   // Logger
   final Logger _logger = sl<Logger>();
@@ -253,7 +262,9 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
     // otherwise be resolved into the new record's episode count and rendered
     // as its rows (the no-AniZip-id path settles the gate without ever
     // replacing them).
+    _titleGeneration++;
     _entryReadSucceeded = false;
+    _isSaving = false;
     emit(state.copyWith(
       selectedAnime: anime,
       selectedExtension: null,
@@ -266,6 +277,8 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
       episodesLoaded: false,
       mediaListEntry: MediaListEntryModel.empty(),
       newMediaListEntry: MediaListEntryModel.empty(),
+      mediaLinkUnresolved: false,
+      isSaving: false,
     ));
     _mediaListEntryNotifier.updateSelectedMediaListEntry(MediaListEntryModel.empty(), entryRead: false);
     _getAnimeDetails(state.loggedUser, anime);
@@ -369,6 +382,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
               settings: userSettings.copyWith(mediaExtensionConfigs: mediaExtensionsConfigUpdated),
             ),
           );
+          if (isClosed) return;
         } catch (e, stackTrace) {
           _logger.w("Failed to persist the selected extension: $e", stackTrace: stackTrace);
         }
@@ -382,6 +396,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
               settings: userSettings.copyWith(mediaExtensionConfigs: mediaExtensionsConfigUpdated),
             ),
           );
+          if (isClosed) return;
         } catch (e, stackTrace) {
           _logger.w("Failed to persist the selected extension: $e", stackTrace: stackTrace);
         }
@@ -395,6 +410,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
               settings: userSettings.copyWith(mediaExtensionConfigs: mediaExtensionsConfigUpdated),
             ),
           );
+          if (isClosed) return;
         } catch (e, stackTrace) {
           _logger.w("Failed to persist the selected extension: $e", stackTrace: stackTrace);
         }
@@ -405,6 +421,9 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
   }
 
   void openAnimeDetailsMediaEntryDialog(BuildContext context) {
+    // Opening the editor starts from the stored entry again: a previous failed
+    // save must not leak stale edits into the next open.
+    emit(state.copyWith(newMediaListEntry: state.mediaListEntry));
     showWidgetDialogEffect(dialog: AnimeDetailsMediaEntryDialog(cubit: this));
   }
 
@@ -513,72 +532,184 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
     }
   }
 
+  MediaListEntryModel get _draft {
+    final MediaListEntry entry = state.newMediaListEntry;
+    return entry is MediaListEntryModel ? entry : MediaListEntryEditing.asModel(entry);
+  }
+
   Future<void> updateMediaListEntry(BuildContext context) async {
-    if (!await _ensureEntryReadForSave()) {
-      _logger.w("Refusing to save the list entry before it was read successfully");
-      showSnackBarEffect(
-        'error_list_not_updated',
-        messageKey: 'error_generic_message',
-        contentType: ContentType.warning,
-      );
+    if (_isSaving) return;
+    if (state.mediaLinkUnresolved) {
+      _refuseUnlinkedChange();
       return;
     }
+    const String operation = "Updating";
     final Anime savedAnime = state.selectedAnime;
-    final String previousStatus = state.mediaListEntry.status;
-    MediaListEntry desiredMediaListEntry = state.newMediaListEntry;
-    // The list editor clamps progress into the resolved episode range for
-    // display and its slider never reports that clamped initial value back, so
-    // persist what the user actually saw instead of an out-of-range value.
-    final int savedProgress = EpisodeCount.progressForSave(
-      progress: desiredMediaListEntry.progress,
-      episodeCount: EpisodeCount.resolve(
-        extensionResults: state.extensionEpisodeResults.length,
-        episodesInfo: state.episodesInfo.length,
-        metadataTotal: state.selectedAnime.episodes,
-      ),
-    );
-    if (savedProgress != desiredMediaListEntry.progress) {
-      desiredMediaListEntry = (desiredMediaListEntry as MediaListEntryModel).copyWith(progress: savedProgress);
-    }
+    final int generation = _titleGeneration;
+    _isSaving = true;
+    emit(state.copyWith(isSaving: true));
     try {
-      _logger.i("Updating Media List Entry to $desiredMediaListEntry");
+      if (!await _ensureEntryReadForSave(savedAnime, generation)) {
+        if (isClosed || generation != _titleGeneration || state.selectedAnime.id != savedAnime.id) return;
+        _logger.w("Refusing to save the list entry before it was read successfully");
+        showSnackBarEffect(
+          'error_list_not_updated',
+          messageKey: 'error_generic_message',
+          contentType: ContentType.warning,
+        );
+        return;
+      }
+      if (isClosed || generation != _titleGeneration || state.selectedAnime.id != savedAnime.id) return;
+      final String previousStatus = state.mediaListEntry.status;
+      MediaListEntry desiredMediaListEntry = state.newMediaListEntry;
+      // The list editor clamps progress into the resolved episode range for
+      // display and its slider never reports that clamped initial value back,
+      // so persist what the user actually saw instead of an out-of-range value.
+      final int savedProgress = EpisodeCount.progressForSave(
+        progress: desiredMediaListEntry.progress,
+        episodeCount: EpisodeCount.resolve(
+          extensionResults: state.extensionEpisodeResults.length,
+          episodesInfo: state.episodesInfo.length,
+          metadataTotal: state.selectedAnime.episodes,
+        ),
+      );
+      if (savedProgress != desiredMediaListEntry.progress) {
+        desiredMediaListEntry = MediaListEntryEditing.asModel(desiredMediaListEntry)
+            .copyWith(progress: savedProgress);
+        emit(state.copyWith(newMediaListEntry: desiredMediaListEntry));
+      }
+      if (MediaListEntryModel.isNoStatus(desiredMediaListEntry.status)) {
+        _refuseStatuslessSave();
+        return;
+      }
+      _logger.i("$operation Media List Entry to $desiredMediaListEntry");
       final MediaListEntry savedEntry = await _animeRepository.updateMediaListEntry(
         desiredMediaListEntry,
         savedAnime,
         state.loggedUser,
         previousStatus: previousStatus,
       );
-      // The provider now holds this entry. Keep it even if the reload below
-      // fails, so the next save is compared against what is really stored.
-      if (!isClosed && state.selectedAnime.id == savedAnime.id) _emitMediaListEntry(savedEntry);
+      if (isClosed || generation != _titleGeneration || state.selectedAnime.id != savedAnime.id) {
+        _logger.d("Discarding save reply for anime ${savedAnime.id}, the page moved on.");
+        return;
+      }
+      // The provider now holds this entry. Keep it (entry and draft) before the
+      // reloads and before the fresh read below, so even a failed refresh leaves
+      // the next save compared against what is really stored.
+      _emitMediaListEntry(savedEntry);
       _reloadNotifier.emitReload(ReloadType.animeMediaListEntryUpdated);
       // Home renders the user's current list (and its progress), so *every*
-      // successful write has to reload it — a new entry, a status change and a
-      // progress-only edit alike (WP #110). Emitting only on a status change left
-      // a progress bump invisible until the app restarted.
+      // successful write has to reload it (WP #110).
       _reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated);
+      await _refreshEntryAfterChange(savedAnime, generation);
+      if (isClosed || generation != _titleGeneration || state.selectedAnime.id != savedAnime.id) return;
+      if (!context.mounted) return;
+      popRouteEffect(context);
     } on MediaLinkUnresolvedException catch (e, stackTrace) {
-      // Writing to a guessed id would corrupt another entry: nothing was sent.
-      _logger.w("Skipped the list update, no verified user-provider entry: $e", stackTrace: stackTrace);
-      showSnackBarEffect(
-        'error_list_not_updated',
-        messageKey: 'error_entry_not_matched_account',
-        messageArgs: <String, String>{
-          'service': TextUtils.capitalize(state.loggedUser.settings.userService.name),
-        },
-        contentType: ContentType.warning,
-      );
-      // Keep the editor open: nothing was written, so closing it would imply a save.
-      return;
+      if (isClosed || generation != _titleGeneration || state.selectedAnime.id != savedAnime.id) return;
+      _handleUnresolvedChange(e, stackTrace, operation: operation);
     } on HttpServerException catch (e, stackTrace) {
+      if (isClosed || generation != _titleGeneration || state.selectedAnime.id != savedAnime.id) return;
       handleError("Error updating Anime Entry:", responseBody: e.message, stackTrace: stackTrace);
-      return;
     } catch (e, stackTrace) {
+      if (isClosed || generation != _titleGeneration || state.selectedAnime.id != savedAnime.id) return;
       handleError("Error updating Anime Entry: $e", stackTrace: stackTrace);
+    } finally {
+      if (!isClosed && generation == _titleGeneration) {
+        _isSaving = false;
+        emit(state.copyWith(isSaving: false));
+      }
+    }
+  }
+
+  /// Removes the entry from the user's list — the trash action's only path, and
+  /// the only delete route the editor has.
+  Future<void> removeMediaListEntry(BuildContext context) async {
+    if (_isSaving) return;
+    if (state.mediaLinkUnresolved) {
+      _refuseUnlinkedChange();
       return;
     }
-    if (!context.mounted) return;
-    popRouteEffect(context);
+    const String operation = "Removing";
+    final Anime savedAnime = state.selectedAnime;
+    final int generation = _titleGeneration;
+    _isSaving = true;
+    emit(state.copyWith(isSaving: true));
+    try {
+      _logger.i("$operation Media List Entry");
+      final MediaListEntry removed = await _animeRepository.deleteMediaListEntry(
+        savedAnime,
+        state.loggedUser,
+      );
+      if (isClosed || generation != _titleGeneration || state.selectedAnime.id != savedAnime.id) {
+        _logger.d("Discarding delete reply for anime ${savedAnime.id}, the page moved on.");
+        return;
+      }
+      // A delete leaves the title on no list: entry and draft become the empty
+      // entry and the read state is "read, no entry".
+      final MediaListEntry empty = MediaListEntryModel.isNoStatus(removed.status)
+          ? removed
+          : MediaListEntryModel.empty();
+      _emitMediaListEntry(empty);
+      _reloadNotifier.emitReload(ReloadType.animeMediaListEntryUpdated);
+      _reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated);
+      await _refreshEntryAfterChange(savedAnime, generation, expectNoEntry: true);
+      if (isClosed || generation != _titleGeneration || state.selectedAnime.id != savedAnime.id) return;
+      if (!context.mounted) return;
+      popRouteEffect(context);
+    } on MediaLinkUnresolvedException catch (e, stackTrace) {
+      if (isClosed || generation != _titleGeneration || state.selectedAnime.id != savedAnime.id) return;
+      _handleUnresolvedChange(e, stackTrace, operation: operation);
+    } on HttpServerException catch (e, stackTrace) {
+      if (isClosed || generation != _titleGeneration || state.selectedAnime.id != savedAnime.id) return;
+      handleError("Error updating Anime Entry:", responseBody: e.message, stackTrace: stackTrace);
+    } catch (e, stackTrace) {
+      if (isClosed || generation != _titleGeneration || state.selectedAnime.id != savedAnime.id) return;
+      handleError("Error updating Anime Entry: $e", stackTrace: stackTrace);
+    } finally {
+      if (!isClosed && generation == _titleGeneration) {
+        _isSaving = false;
+        emit(state.copyWith(isSaving: false));
+      }
+    }
+  }
+
+  void _handleUnresolvedChange(Object error, StackTrace stackTrace, {required String operation}) {
+    _logger.w(
+      "Skipped the anime list $operation, no verified user-provider entry: $error",
+      stackTrace: stackTrace,
+    );
+    showSnackBarEffect(
+      'error_list_not_updated',
+      messageKey: 'error_entry_not_matched_account',
+      messageArgs: <String, String>{
+        'service': TextUtils.capitalize(state.loggedUser.settings.userService.name),
+      },
+      contentType: ContentType.warning,
+    );
+  }
+
+  void _refuseUnlinkedChange() {
+    _logger.w("Refused an anime list change while the record is unlinked");
+    showSnackBarEffect(
+      'error_list_not_updated',
+      messageKey: 'error_entry_not_matched_account',
+      messageArgs: <String, String>{
+        'service': TextUtils.capitalize(state.loggedUser.settings.userService.name),
+      },
+      contentType: ContentType.warning,
+    );
+  }
+
+  /// The loud refusal of a statusless save — the same warning shape as the
+  /// unmatched-entry refusal, so the editor stays open and nothing is written.
+  void _refuseStatuslessSave() {
+    _logger.w("Refused a list save without a status; pick one or use the trash action");
+    showSnackBarEffect(
+      'error_list_not_updated',
+      messageKey: 'error_entry_needs_status',
+      contentType: ContentType.warning,
+    );
   }
 
   /// Ensures the editor has a successfully read entry before saving. If the
@@ -586,9 +717,8 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
   /// the entry just read: fields the user edited stay, all others take the live
   /// value. Entry and draft change together, so a second save after a failed
   /// write does not mistake the empty defaults for edits.
-  Future<bool> _ensureEntryReadForSave() async {
+  Future<bool> _ensureEntryReadForSave(Anime requestedAnime, int generation) async {
     if (_entryReadSucceeded) return true;
-    final Anime requestedAnime = state.selectedAnime;
     if (requestedAnime.id <= 0) return false;
     try {
       _logger.i("List entry was not read; retrying the read before saving");
@@ -597,11 +727,13 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
         state.loggedUser,
         ignoreCache: true,
       );
-      if (isClosed || state.selectedAnime.id != requestedAnime.id) return false;
+      if (isClosed || generation != _titleGeneration || state.selectedAnime.id != requestedAnime.id) {
+        return false;
+      }
       _entryReadSucceeded = true;
       emit(state.copyWith(
         mediaListEntry: read,
-        newMediaListEntry: _mergeDraftOntoEntry(
+        newMediaListEntry: MediaListEntryEditing.mergeDraftOntoEntry(
           current: read,
           draft: state.newMediaListEntry,
           baseline: state.mediaListEntry,
@@ -615,52 +747,30 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
     }
   }
 
-  /// Applies only the fields the user actually changed in the draft onto the
-  /// live entry read from the provider, so untouched progress/dates/repeat
-  /// survive a save after a retried read.
-  MediaListEntry _mergeDraftOntoEntry({
-    required MediaListEntry current,
-    required MediaListEntry draft,
-    required MediaListEntry baseline,
-  }) {
-    MediaListEntryModel merged = current is MediaListEntryModel
-        ? current
-        : MediaListEntryModel(
-            progress: current.progress,
-            progressVolumes: current.progressVolumes,
-            score: current.score,
-            repeat: current.repeat,
-            status: current.status,
-            startedAt: current.startedAt,
-            completedAt: current.completedAt,
-          );
-    if (draft.progress != baseline.progress) merged = merged.copyWith(progress: draft.progress);
-    if (draft.progressVolumes != baseline.progressVolumes) {
-      merged = merged.copyWith(progressVolumes: draft.progressVolumes);
+  Future<void> _refreshEntryAfterChange(
+    Anime requestedAnime,
+    int generation, {
+    bool expectNoEntry = false,
+  }) async {
+    try {
+      final MediaListEntry fresh = await _animeRepository.getMediaListEntry(
+        requestedAnime,
+        state.loggedUser,
+        ignoreCache: true,
+      );
+      if (isClosed || generation != _titleGeneration || state.selectedAnime.id != requestedAnime.id) return;
+      if (expectNoEntry && !MediaListEntryModel.isNoStatus(fresh.status)) return;
+      _emitMediaListEntry(fresh);
+    } catch (e, stackTrace) {
+      if (isClosed || generation != _titleGeneration || state.selectedAnime.id != requestedAnime.id) return;
+      _logger.w("Refreshing the list entry after a change failed: $e", stackTrace: stackTrace);
     }
-    if (draft.score != baseline.score) merged = merged.copyWith(score: draft.score);
-    if (draft.repeat != baseline.repeat) merged = merged.copyWith(repeat: draft.repeat);
-    if (_normalizedStatus(draft.status) != _normalizedStatus(baseline.status)) {
-      merged = merged.copyWith(status: draft.status);
-    }
-    if (!const ListEquality<String>().equals(draft.startedAt, baseline.startedAt)) {
-      merged = merged.copyWith(startedAt: draft.startedAt);
-    }
-    if (!const ListEquality<String>().equals(draft.completedAt, baseline.completedAt)) {
-      merged = merged.copyWith(completedAt: draft.completedAt);
-    }
-    return merged;
   }
-
-  String _normalizedStatus(String status) => status.toUpperCase().replaceAll(' ', '_');
 
   Future<void> updateMediaListEntryStatus(String? newStatus) async {
     if (newStatus == null) return;
     try {
-      MediaListEntry updatedMediaListEntry = (state.newMediaListEntry as MediaListEntryModel).copyWith(
-        status: newStatus,
-      );
-      emit(state.copyWith(newMediaListEntry: updatedMediaListEntry));
+      emit(state.copyWith(newMediaListEntry: _draft.copyWith(status: newStatus)));
     } catch (e, stackTrace) {
       handleError("Error updating Anime Entry status: $e", stackTrace: stackTrace);
     }
@@ -669,10 +779,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
   Future<void> updateMediaListEntryProgress(int? newProgress) async {
     if (newProgress == null) return;
     try {
-      MediaListEntry updatedMediaListEntry = (state.newMediaListEntry as MediaListEntryModel).copyWith(
-        progress: newProgress,
-      );
-      emit(state.copyWith(newMediaListEntry: updatedMediaListEntry));
+      emit(state.copyWith(newMediaListEntry: _draft.copyWith(progress: newProgress)));
     } catch (e, stackTrace) {
       handleError("Error updating Anime Entry progress: $e", stackTrace: stackTrace);
     }
@@ -681,10 +788,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
   Future<void> updateMediaListEntryScore(double? newScore) async {
     if (newScore == null) return;
     try {
-      MediaListEntry updatedMediaListEntry = (state.newMediaListEntry as MediaListEntryModel).copyWith(
-        score: newScore,
-      );
-      emit(state.copyWith(newMediaListEntry: updatedMediaListEntry));
+      emit(state.copyWith(newMediaListEntry: _draft.copyWith(score: newScore)));
     } catch (e, stackTrace) {
       handleError("Error updating Anime Entry score: $e", stackTrace: stackTrace);
     }
@@ -693,52 +797,57 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
   Future<void> updateMediaListEntryRepeat(int? newRepeat) async {
     if (newRepeat == null) return;
     try {
-      MediaListEntry updatedMediaListEntry = (state.newMediaListEntry as MediaListEntryModel).copyWith(
-        repeat: newRepeat,
-      );
-      emit(state.copyWith(newMediaListEntry: updatedMediaListEntry));
+      emit(state.copyWith(newMediaListEntry: _draft.copyWith(repeat: newRepeat)));
     } catch (e, stackTrace) {
       handleError("Error updating Anime Entry repeat: $e", stackTrace: stackTrace);
     }
   }
 
   Future<void> updateMediaListEntryStartedAt(BuildContext context) async {
+    final int generation = _titleGeneration;
+    final int requestedAnimeId = state.selectedAnime.id;
     DateTime? selectedDateTime = await showUnyoDatePicker(
       context: context,
-      firstDate: DateTime.now().subtract(const Duration(days: 365)),
-      lastDate: DateTime.now().add(const Duration(days: 365)),
+      firstDate: MediaListEntryEditing.firstAllowedDate(),
+      lastDate: MediaListEntryEditing.lastAllowedDate(),
     );
+    if (isClosed || generation != _titleGeneration || state.selectedAnime.id != requestedAnimeId) return;
     if (selectedDateTime == null) return;
     try {
-      MediaListEntry updatedMediaListEntry = (state.newMediaListEntry as MediaListEntryModel).copyWith(
-        startedAt: [
-          selectedDateTime.day.toString(),
-          selectedDateTime.month.toString(),
-          selectedDateTime.year.toString(),
-        ],
-      );
-      emit(state.copyWith(newMediaListEntry: updatedMediaListEntry));
+      emit(state.copyWith(
+        newMediaListEntry: _draft.copyWith(
+          startedAt: [
+            selectedDateTime.day.toString(),
+            selectedDateTime.month.toString(),
+            selectedDateTime.year.toString(),
+          ],
+        ),
+      ));
     } catch (e, stackTrace) {
       handleError("Error updating Anime Entry started at: $e", stackTrace: stackTrace);
     }
   }
 
   Future<void> updateMediaListEntryCompletedAt(BuildContext context) async {
+    final int generation = _titleGeneration;
+    final int requestedAnimeId = state.selectedAnime.id;
     DateTime? selectedDateTime = await showUnyoDatePicker(
       context: context,
-      firstDate: DateTime.now().subtract(const Duration(days: 365)),
-      lastDate: DateTime.now().add(const Duration(days: 365)),
+      firstDate: MediaListEntryEditing.firstAllowedDate(),
+      lastDate: MediaListEntryEditing.lastAllowedDate(),
     );
+    if (isClosed || generation != _titleGeneration || state.selectedAnime.id != requestedAnimeId) return;
     if (selectedDateTime == null) return;
     try {
-      MediaListEntry updatedMediaListEntry = (state.newMediaListEntry as MediaListEntryModel).copyWith(
-        completedAt: [
-          selectedDateTime.day.toString(),
-          selectedDateTime.month.toString(),
-          selectedDateTime.year.toString(),
-        ],
-      );
-      emit(state.copyWith(newMediaListEntry: updatedMediaListEntry));
+      emit(state.copyWith(
+        newMediaListEntry: _draft.copyWith(
+          completedAt: [
+            selectedDateTime.day.toString(),
+            selectedDateTime.month.toString(),
+            selectedDateTime.year.toString(),
+          ],
+        ),
+      ));
     } catch (e, stackTrace) {
       handleError("Error updating Anime Entry completed at: $e", stackTrace: stackTrace);
     }
@@ -870,6 +979,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
       nativeId: proposal.sourceNativeId,
       candidate: candidate,
     );
+    if (isClosed) return;
     await _getAnimeDetails(state.loggedUser, state.selectedAnime);
   }
 
@@ -902,6 +1012,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
       nativeId: '${selectedAnime.id}',
       target: metadataService,
     );
+    if (isClosed) return;
     await _getAnimeDetails(state.loggedUser, selectedAnime);
   }
 
@@ -1228,6 +1339,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
     try {
       _logger.i("Fetching Anime Banners");
       List<String> banners = await _animeRepository.getMediaCoverImages(loggedUser);
+      if (isClosed) return;
       emit(state.copyWith(banners: banners));
     } on HttpServerException catch (e, stackTrace) {
       handleError("Error fetching Anime banners:", responseBody: e.message, stackTrace: stackTrace);

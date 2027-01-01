@@ -57,7 +57,6 @@ import 'package:unyo/core/factories/manga_repository_factory.dart';
 import 'package:unyo/core/factories/user_repository_factory.dart';
 import 'package:unyo/core/theme/color_image_service.dart';
 import 'package:unyo/core/theme/theme_service.dart';
-import 'package:unyo/data/oauth/oauth_login_coordinator.dart';
 import 'package:unyo/data/repositories/anime_repository_anilist.dart';
 import 'package:unyo/data/repositories/media_mapping_repository_anizip.dart';
 import 'package:unyo/data/repositories/media_id_cache_hive.dart';
@@ -107,7 +106,6 @@ void setupLocator() async{
     ),
     instanceName: config.shikimoriGraphQlService,
   );
-  sl.registerLazySingleton<OAuthLoginCoordinator>(() => OAuthLoginCoordinator());
   sl.registerLazySingleton<ShikimoriAuthService>(() => ShikimoriAuthService());
   sl.registerLazySingleton<ShikimoriUserRateService>(() => ShikimoriUserRateService());
   sl.registerLazySingleton<MalRateLimiter>(() => MalRateLimiter());
@@ -321,6 +319,7 @@ void registerApplicationCubits(GetIt registry) {
       registry<MediaListNotifier>(),
       registry<ExtensionRepositoryAniyomi>(),
       registry<UserRepository>(),
+      reloadNotifier: registry<ReloadNotifier>(),
     ),
   );
   registry.registerFactory<SettingsCubit>(

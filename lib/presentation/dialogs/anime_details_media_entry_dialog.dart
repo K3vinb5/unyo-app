@@ -1,17 +1,17 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:unyo/application/cubits/anime_details_cubit.dart';
 import 'package:unyo/application/states/anime_details_state.dart';
 import 'package:unyo/application/states/episode_count.dart';
 import 'package:unyo/core/enums/service.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
-import 'package:unyo/presentation/widgets/styled/dark_unyo_button.dart';
-import 'package:unyo/presentation/widgets/styled/light_unyo_button.dart';
-import 'package:unyo/presentation/widgets/styled/unyo_dropdown.dart';
-import 'package:unyo/presentation/widgets/styled/unyo_slider.dart';
+import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
+import 'package:unyo/presentation/dialogs/media_entry_editor.dart';
 
+/// Anime details list editor: binds the shared [MediaEntryEditor] layout to
+/// [AnimeDetailsCubit] (WP #167 moved the layout out of this file so the manga
+/// page can reuse it).
 class AnimeDetailsMediaEntryDialog extends StatelessWidget {
   final AnimeDetailsCubit cubit;
 
@@ -25,143 +25,37 @@ class AnimeDetailsMediaEntryDialog extends StatelessWidget {
     metadataTotal: state.selectedAnime.episodes,
   );
 
+
+  bool _showDates(AnimeDetailsState state) {
+    final user = state.loggedUser;
+    final Service service = user.settings.userService;
+    return user is! MalUserModel &&
+        user is! ShikimoriUserModel &&
+        service != Service.mal &&
+        service != Service.shikimori;
+  }
+
   @override
   Widget build(BuildContext context) {
     return BlocProvider.value(
       value: cubit,
       child: BlocBuilder<AnimeDetailsCubit, AnimeDetailsState>(
-        builder:
-            (context, state) => Dialog(
-              backgroundColor: const Color.fromARGB(255, 30, 30, 30),
-              child: SizedBox(
-                width: 906.w,
-                height: 540.h,
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 40.0.w, vertical: 36.0.h),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Column(
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                context.tr('details_list_editor'),
-                                style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w800),
-                              ),
-                              IconButton(
-                                onPressed: () {},
-                                icon: const Icon(Icons.delete),
-                                style: const ButtonStyle(fixedSize: WidgetStatePropertyAll(Size(12.0, 12.0))),
-                              ),
-                            ],
-                          ),
-                          SizedBox(height: 25.0.h),
-                          UnyoDropdown(
-                            children: const [
-                              "Current",
-                              "Planning",
-                              "Completed",
-                              "Repeating",
-                              "Paused",
-                              "Dropped",
-                            ],
-                            label: context.tr('details_status'),
-                            onPressed: context.read<AnimeDetailsCubit>().updateMediaListEntryStatus,
-                            selectedValue: state.newMediaListEntry.status,
-                          ),
-                          SizedBox(height: 25.0.h),
-                        UnyoSlider(
-                            minValue: 0,
-                            initialValue: EpisodeCount.progressForControl(
-                              progress: state.newMediaListEntry.progress,
-                              episodeCount: _episodeCount(state),
-                            ),
-                            title: context.tr('details_progress'),
-                            maxValue: _episodeCount(state),
-                            onChanged:
-                                (value) =>
-                                context.read<AnimeDetailsCubit>().updateMediaListEntryProgress(value.toInt()),
-                          ),
-                          SizedBox(height: 25.0.h),
-                          UnyoSlider(
-                            minValue: 0,
-                            initialValue:
-                            state.newMediaListEntry.score.toInt() != -1 ? state.newMediaListEntry.score.toInt() : 0,
-                            title: context.tr('details_score'),
-                            maxValue: 10,
-                            onChanged: context.read<AnimeDetailsCubit>().updateMediaListEntryScore,
-                          ),
-                          // MyAnimeList does not document start/finish dates for
-                          // writes, so the tracker never sends them: hide the two
-                          // controls instead of collecting values that are dropped.
-                          if (state.loggedUser is! MalUserModel &&
-                              state.loggedUser.settings.userService != Service.mal) ...[
-                            SizedBox(height: 25.0.h),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Text(
-                                      context.tr('details_started_at'),
-                                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                                    ),
-                                    const SizedBox(width: 4.0),
-                                    Text("${state.newMediaListEntry.startedAt[0]}/${state.newMediaListEntry.startedAt[1]}/${state.newMediaListEntry.startedAt[2]}"),
-                                    const SizedBox(width: 5.0),
-                                    IconButton(
-                                      onPressed:
-                                          () => context.read<AnimeDetailsCubit>().updateMediaListEntryStartedAt(
-                                        context,
-                                      ),
-                                      icon: const Icon(Icons.calendar_month),
-                                    ),
-                                  ],
-                                ),
-                                SizedBox(width: 25.0.w),
-                                Row(
-                                  children: [
-                                    Text(
-                                      context.tr('details_completed_at'),
-                                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                                    ),
-                                    const SizedBox(width: 4.0),
-                                    Text("${state.newMediaListEntry.completedAt[0]}/${state.newMediaListEntry.completedAt[1]}/${state.newMediaListEntry.completedAt[2]}"),
-                                    const SizedBox(width: 5.0),
-                                    IconButton(
-                                      onPressed:
-                                          () => context.read<AnimeDetailsCubit>().updateMediaListEntryCompletedAt(
-                                        context,
-                                      ),
-                                      icon: const Icon(Icons.calendar_month),
-                                    ),
-                                  ],
-                                ),
-                                SizedBox(width: 25.0.w),
-                              ],
-                            ),
-                          ],
-                        ],
-                      ),
-                      Column(
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              DarkUnyoButton(text: context.tr('common_cancel'), maxHeight: 50, onPressed: () => context.read<AnimeDetailsCubit>().popRouteEffect(context)),
-                              SizedBox(width: 25.0.w),
-                              LightUnyoButton(text: context.tr('common_confirm'), maxHeight: 50, onPressed: () => context.read<AnimeDetailsCubit>().updateMediaListEntry(context)),
-                            ],
-                          )
-                        ],
-                      )
-                    ],
-                  ),
-                ),
-              ),
-            ),
+        builder: (context, state) => MediaEntryEditor(
+          entry: state.newMediaListEntry,
+          title: state.selectedAnime.title.userPreferred,
+          showDates: _showDates(state),
+          isSaving: state.isSaving,
+          progressMax: _episodeCount(state),
+          progressLabel: context.tr('details_progress'),
+          onStatusChanged: context.read<AnimeDetailsCubit>().updateMediaListEntryStatus,
+          onProgressChanged: context.read<AnimeDetailsCubit>().updateMediaListEntryProgress,
+          onScoreChanged: context.read<AnimeDetailsCubit>().updateMediaListEntryScore,
+          onStartedAtPressed: () => context.read<AnimeDetailsCubit>().updateMediaListEntryStartedAt(context),
+          onCompletedAtPressed: () => context.read<AnimeDetailsCubit>().updateMediaListEntryCompletedAt(context),
+          onCancel: () => context.read<AnimeDetailsCubit>().popRouteEffect(context),
+          onConfirm: () => context.read<AnimeDetailsCubit>().updateMediaListEntry(context),
+          onDelete: () => context.read<AnimeDetailsCubit>().removeMediaListEntry(context),
+        ),
       ),
     );
   }

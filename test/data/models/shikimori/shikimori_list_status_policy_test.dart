@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 // Internal dependencies
 import 'package:unyo/data/models/shikimori/media/shikimori_list_status_policy.dart';
+import 'package:unyo/domain/entities/list/media_list_entry.dart';
 
 /// WP #64 subpart (c), decision 5: the status table is policy, so it is pinned
 /// in both directions and for every one of the six Shikimori statuses.
@@ -117,6 +118,22 @@ void main() {
       expect(ShikimoriListStatusPolicy.displayName(ShikimoriListStatusPolicy.dropped), 'Dropped');
       expect(ShikimoriListStatusPolicy.displayName(ShikimoriListStatusPolicy.paused), 'Paused');
       expect(ShikimoriListStatusPolicy.displayName(ShikimoriListStatusPolicy.repeating), 'Repeating');
+    });
+  });
+
+  group('MediaListEntryModel.fromShikimoriUserRate', () {
+    test('folds the Shikimori status through ShikimoriListStatusPolicy.toUnified', () {
+      final MediaListEntryModel entry = MediaListEntryModel.fromShikimoriUserRate(
+        progress: 3,
+        score: 8,
+        repeat: 1,
+        status: 'planned',
+        createdAt: '2022-11-26T17:19:28.773+03:00',
+        updatedAt: '2022-11-26T17:19:28.773+03:00',
+      );
+
+      expect(entry.status, ShikimoriListStatusPolicy.toUnified('planned'));
+      expect(entry.status, 'PLANNING');
     });
   });
 }

@@ -7,10 +7,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:unyo_lib/jmodels/jsmanga.dart';
 import 'package:logger/logger.dart';
 import 'package:unyo/application/cubits/effect_mixin.dart';
+import 'package:unyo/application/cubits/media_list_entry_editing.dart';
 import 'package:unyo/application/effects/app_effects.dart';
 import 'package:bloc/bloc.dart';
+import 'package:unyo/application/states/episode_count.dart';
 import 'package:unyo/application/states/manga_details_state.dart';
 import 'package:unyo/core/di/locator.dart';
+import 'package:unyo/core/enums/service.dart';
 
 import 'package:unyo/core/notification/manga_genres_notifier.dart';
 import 'package:unyo/core/notification/manga_notifier.dart';
@@ -19,8 +22,8 @@ import 'package:unyo/core/notification/reload/reload_notifier.dart';
 import 'package:unyo/core/notification/reload/reload_type.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/services/api/http/http_exception.dart';
-import 'package:unyo/core/services/extensions/extension_identity.dart';
 import 'package:unyo/core/services/media/media_link_exception.dart';
+import 'package:unyo/core/services/extensions/extension_identity.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/data/models/local/user/local_user_model.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
@@ -38,6 +41,9 @@ import 'package:unyo/domain/entities/user/settings.dart';
 import 'package:unyo/domain/entities/user/user.dart';
 import 'package:unyo/presentation/dialogs/character_dialog.dart';
 import 'package:unyo/presentation/dialogs/coming_soon_dialog.dart';
+import 'package:unyo/presentation/dialogs/manga_details_media_entry_dialog.dart';
+import 'package:unyo/presentation/widgets/styled/unyo_date_picker.dart';
+import 'package:unyo/presentation/widgets/text/text_utils.dart';
 
 class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaDetailsState> {
   // Repositories
@@ -65,6 +71,19 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
   /// Whether a title switch is waiting for the installed extensions to load.
   bool _hasDeferredSwitch = false;
 
+  /// True only after the current title's list entry was read successfully.
+  /// A save without a successful read would write an empty/guessed entry, so
+  /// [updateMediaListEntry] refuses until this is set (WP #156 / #184).
+  bool _entryReadSucceeded = false;
+
+  /// One save/delete at a time: a double tap sends one request and the editor
+  /// buttons are disabled while this is true.
+  bool _isSaving = false;
+
+  /// Bumped on every real title switch so late replies (including one from an
+  /// in-flight save or delete) cannot land on the new title.
+  int _titleGeneration = 0;
+
   // Logger
   final Logger _logger = sl<Logger>();
 
@@ -85,6 +104,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
           selectedMediaList: MediaListModel.empty(),
           selectedManga: MangaModel.empty(),
           mediaListEntry: MediaListEntryModel.empty(),
+          newMediaListEntry: MediaListEntryModel.empty(),
           characters: (false, []),
           recommendations: (false, []),
           banners: [],
@@ -158,23 +178,30 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
   /// emission of the same id is just an echo and must not re-resolve anything.
   void _handleSelectedMangaChanged(Manga manga) {
     bool isSameTitle = manga.id == state.selectedManga.id;
-    _getMangaDetails(state.loggedUser, manga);
     if (isSameTitle) {
       emit(state.copyWith(selectedManga: manga));
+      _getMangaDetails(state.loggedUser, manga);
       return;
     }
     Extension? previousExtension = state.selectedExtension;
     _logger.i(
       "Switched manga details to ${manga.title.userPreferred} (${manga.id}), resetting the per-title extension state",
     );
+    _titleGeneration++;
+    _entryReadSucceeded = false;
+    _isSaving = false;
     emit(state.copyWith(
       selectedManga: manga,
       selectedExtension: null,
       extensionMangaResults: [],
       extensionEpisodeResults: [],
       extensionVideoResults: [],
+      mediaListEntry: MediaListEntryModel.empty(),
+      newMediaListEntry: MediaListEntryModel.empty(),
       mediaLinkUnresolved: false,
+      isSaving: false,
     ));
+    _getMangaDetails(state.loggedUser, manga);
     _resolveExtensionForSwitchedManga(manga, previousExtension);
   }
 
@@ -253,6 +280,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
               settings: userSettings.copyWith(mediaExtensionConfigs: mediaExtensionsConfigUpdated),
             ),
           );
+          if (isClosed) return;
         } catch (e, stackTrace) {
           _logger.w("Failed to persist the selected extension: $e", stackTrace: stackTrace);
         }
@@ -266,6 +294,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
               settings: userSettings.copyWith(mediaExtensionConfigs: mediaExtensionsConfigUpdated),
             ),
           );
+          if (isClosed) return;
         } catch (e, stackTrace) {
           _logger.w("Failed to persist the selected extension: $e", stackTrace: stackTrace);
         }
@@ -279,6 +308,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
               settings: userSettings.copyWith(mediaExtensionConfigs: mediaExtensionsConfigUpdated),
             ),
           );
+          if (isClosed) return;
         } catch (e, stackTrace) {
           _logger.w("Failed to persist the selected extension: $e", stackTrace: stackTrace);
         }
@@ -286,36 +316,392 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
     }
     if (isClosed) return;
     await _getMangaInfoFromSelectedExtension(selectedExtension);
+    if (isClosed) return;
+  }
+
+
+  /// Opens the manga list editor (WP #167): the same editor the anime page
+  /// has, with chapters as the progress range.
+  void openMangaDetailsMediaEntryDialog(BuildContext context) {
+    // Opening the editor starts from the stored entry again: a previous failed
+    // save must not leak stale edits into the next open.
+    emit(state.copyWith(newMediaListEntry: state.mediaListEntry));
+    showWidgetDialogEffect(dialog: MangaDetailsMediaEntryDialog(cubit: this));
+  }
+
+  Future<void> updateMediaListEntryStatus(String? newStatus) async {
+    if (newStatus == null) return;
+    try {
+      emit(state.copyWith(newMediaListEntry: _draft.copyWith(status: newStatus)));
+    } catch (e, stackTrace) {
+      handleError("Error updating Manga Entry status: $e", stackTrace: stackTrace);
+    }
+  }
+
+  Future<void> updateMediaListEntryProgress(int? newProgress) async {
+    if (newProgress == null) return;
+    try {
+      emit(state.copyWith(newMediaListEntry: _draft.copyWith(progress: newProgress)));
+    } catch (e, stackTrace) {
+      handleError("Error updating Manga Entry progress: $e", stackTrace: stackTrace);
+    }
+  }
+
+  Future<void> updateMediaListEntryScore(double? newScore) async {
+    if (newScore == null) return;
+    try {
+      emit(state.copyWith(newMediaListEntry: _draft.copyWith(score: newScore)));
+    } catch (e, stackTrace) {
+      handleError("Error updating Manga Entry score: $e", stackTrace: stackTrace);
+    }
+  }
+
+  Future<void> updateMediaListEntryStartedAt(BuildContext context) async {
+    final int generation = _titleGeneration;
+    final int requestedMangaId = state.selectedManga.id;
+    DateTime? selectedDateTime = await showUnyoDatePicker(
+      context: context,
+      firstDate: MediaListEntryEditing.firstAllowedDate(),
+      lastDate: MediaListEntryEditing.lastAllowedDate(),
+    );
+    if (isClosed || generation != _titleGeneration || state.selectedManga.id != requestedMangaId) return;
+    if (selectedDateTime == null) return;
+    try {
+      emit(state.copyWith(
+        newMediaListEntry: _draft.copyWith(
+          startedAt: [
+            selectedDateTime.day.toString(),
+            selectedDateTime.month.toString(),
+            selectedDateTime.year.toString(),
+          ],
+        ),
+      ));
+    } catch (e, stackTrace) {
+      handleError("Error updating Manga Entry started at: $e", stackTrace: stackTrace);
+    }
+  }
+
+  Future<void> updateMediaListEntryCompletedAt(BuildContext context) async {
+    final int generation = _titleGeneration;
+    final int requestedMangaId = state.selectedManga.id;
+    DateTime? selectedDateTime = await showUnyoDatePicker(
+      context: context,
+      firstDate: MediaListEntryEditing.firstAllowedDate(),
+      lastDate: MediaListEntryEditing.lastAllowedDate(),
+    );
+    if (isClosed || generation != _titleGeneration || state.selectedManga.id != requestedMangaId) return;
+    if (selectedDateTime == null) return;
+    try {
+      emit(state.copyWith(
+        newMediaListEntry: _draft.copyWith(
+          completedAt: [
+            selectedDateTime.day.toString(),
+            selectedDateTime.month.toString(),
+            selectedDateTime.year.toString(),
+          ],
+        ),
+      ));
+    } catch (e, stackTrace) {
+      handleError("Error updating Manga Entry completed at: $e", stackTrace: stackTrace);
+    }
+  }
+
+  /// Persists the editor's draft.
+  Future<void> updateMediaListEntry(BuildContext context) async {
+    if (_isSaving) return;
+    if (state.mediaLinkUnresolved) {
+      _refuseUnlinkedChange();
+      return;
+    }
+    const String operation = "Updating";
+    final Manga savedManga = state.selectedManga;
+    final int generation = _titleGeneration;
+    _isSaving = true;
+    emit(state.copyWith(isSaving: true));
+    try {
+      if (!await _ensureEntryReadForSave(savedManga, generation)) {
+        if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
+        _logger.w("Refusing to save the manga list entry before it was read successfully");
+        showSnackBarEffect(
+          'error_list_not_updated',
+          messageKey: 'error_generic_message',
+          contentType: ContentType.warning,
+        );
+        return;
+      }
+      if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
+      final String previousStatus = state.mediaListEntry.status;
+      MediaListEntry desiredMediaListEntry = state.newMediaListEntry;
+      final int savedProgress = EpisodeCount.progressForSave(
+        progress: desiredMediaListEntry.progress,
+        episodeCount: state.selectedManga.chapters,
+      );
+      if (savedProgress != desiredMediaListEntry.progress) {
+        desiredMediaListEntry = MediaListEntryEditing.asModel(desiredMediaListEntry)
+            .copyWith(progress: savedProgress);
+        emit(state.copyWith(newMediaListEntry: desiredMediaListEntry));
+      }
+      if (MediaListEntryModel.isNoStatus(desiredMediaListEntry.status)) {
+        _refuseStatuslessSave();
+        return;
+      }
+      _logger.i("$operation Media List Entry to $desiredMediaListEntry");
+      final MediaListEntry savedEntry = await _mangaRepository.updateMediaListEntry(
+        desiredMediaListEntry,
+        savedManga,
+        state.loggedUser,
+        previousStatus: previousStatus,
+      );
+      if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) {
+        _logger.d("Discarding save reply for manga ${savedManga.id}, the page moved on.");
+        return;
+      }
+      _emitMediaListEntry(savedEntry);
+      _reloadNotifier?.emitReload(ReloadType.homeMediaListEntryUpdated);
+      await _refreshEntryAfterChange(savedManga, generation);
+      if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
+      if (!context.mounted) return;
+      popRouteEffect(context);
+    } on MediaLinkUnresolvedException catch (e, stackTrace) {
+      if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
+      _handleUnresolvedChange(e, stackTrace, operation: operation);
+    } on HttpServerException catch (e, stackTrace) {
+      if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
+      handleError("Error updating Manga Entry:", responseBody: e.message, stackTrace: stackTrace);
+    } catch (e, stackTrace) {
+      if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
+      handleError("Error updating Manga Entry: $e", stackTrace: stackTrace);
+    } finally {
+      if (!isClosed && generation == _titleGeneration) {
+        _isSaving = false;
+        emit(state.copyWith(isSaving: false));
+      }
+    }
+  }
+
+  /// Removes the entry from the user's list — the trash action's only path, and
+  /// the only delete route the editor has.
+  Future<void> removeMediaListEntry(BuildContext context) async {
+    if (_isSaving) return;
+    if (state.mediaLinkUnresolved) {
+      _refuseUnlinkedChange();
+      return;
+    }
+    const String operation = "Removing";
+    final Manga savedManga = state.selectedManga;
+    final int generation = _titleGeneration;
+    _isSaving = true;
+    emit(state.copyWith(isSaving: true));
+    try {
+      _logger.i("$operation Media List Entry");
+      final MediaListEntry removed = await _mangaRepository.deleteMediaListEntry(
+        savedManga,
+        state.loggedUser,
+      );
+      if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) {
+        _logger.d("Discarding delete reply for manga ${savedManga.id}, the page moved on.");
+        return;
+      }
+      final MediaListEntry empty = MediaListEntryModel.isNoStatus(removed.status)
+          ? removed
+          : MediaListEntryModel.empty();
+      _emitMediaListEntry(empty);
+      _reloadNotifier?.emitReload(ReloadType.homeMediaListEntryUpdated);
+      await _refreshEntryAfterChange(savedManga, generation, expectNoEntry: true);
+      if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
+      if (!context.mounted) return;
+      popRouteEffect(context);
+    } on MediaLinkUnresolvedException catch (e, stackTrace) {
+      if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
+      _handleUnresolvedChange(e, stackTrace, operation: operation);
+    } on HttpServerException catch (e, stackTrace) {
+      if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
+      handleError("Error updating Manga Entry:", responseBody: e.message, stackTrace: stackTrace);
+    } catch (e, stackTrace) {
+      if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
+      handleError("Error updating Manga Entry: $e", stackTrace: stackTrace);
+    } finally {
+      if (!isClosed && generation == _titleGeneration) {
+        _isSaving = false;
+        emit(state.copyWith(isSaving: false));
+      }
+    }
+  }
+
+  MediaListEntryModel get _draft {
+    final MediaListEntry entry = state.newMediaListEntry;
+    return entry is MediaListEntryModel ? entry : MediaListEntryEditing.asModel(entry);
+  }
+
+  void _handleUnresolvedChange(Object error, StackTrace stackTrace, {required String operation}) {
+    _logger.w(
+      "Skipped the manga list $operation, no verified user-provider entry: $error",
+      stackTrace: stackTrace,
+    );
+    showSnackBarEffect(
+      'error_list_not_updated',
+      messageKey: 'error_entry_not_matched_account',
+      messageArgs: <String, String>{
+        'service': TextUtils.capitalize(state.loggedUser.settings.userService.name),
+      },
+      contentType: ContentType.warning,
+    );
+  }
+
+  void _refuseUnlinkedChange() {
+    _logger.w("Refused a manga list change while the record is unlinked");
+    showSnackBarEffect(
+      'error_list_not_updated',
+      messageKey: 'error_entry_not_matched_account',
+      messageArgs: <String, String>{
+        'service': TextUtils.capitalize(state.loggedUser.settings.userService.name),
+      },
+      contentType: ContentType.warning,
+    );
+  }
+
+  void _refuseStatuslessSave() {
+    _logger.w("Refused a manga list save without a status; pick one or use the trash action");
+    showSnackBarEffect(
+      'error_list_not_updated',
+      messageKey: 'error_entry_needs_status',
+      contentType: ContentType.warning,
+    );
+  }
+
+  Future<bool> _ensureEntryReadForSave(Manga requestedManga, int generation) async {
+    if (_entryReadSucceeded) return true;
+    if (requestedManga.id <= 0) return false;
+    try {
+      _logger.i("Manga list entry was not read; retrying the read before saving");
+      final MediaListEntry read = await _mangaRepository.getMediaListEntry(
+        requestedManga,
+        state.loggedUser,
+        ignoreCache: true,
+      );
+      if (isClosed || generation != _titleGeneration || state.selectedManga.id != requestedManga.id) {
+        return false;
+      }
+      _entryReadSucceeded = true;
+      emit(state.copyWith(
+        mediaListEntry: read,
+        newMediaListEntry: MediaListEntryEditing.mergeDraftOntoEntry(
+          current: read,
+          draft: state.newMediaListEntry,
+          baseline: state.mediaListEntry,
+        ),
+      ));
+      return true;
+    } catch (e, stackTrace) {
+      _logger.w("Retried manga list entry read before save failed: $e", stackTrace: stackTrace);
+      return false;
+    }
+  }
+
+  Future<void> _refreshEntryAfterChange(
+    Manga requestedManga,
+    int generation, {
+    bool expectNoEntry = false,
+  }) async {
+    try {
+      final MediaListEntry fresh = await _mangaRepository.getMediaListEntry(
+        requestedManga,
+        state.loggedUser,
+        ignoreCache: true,
+      );
+      if (isClosed || generation != _titleGeneration || state.selectedManga.id != requestedManga.id) return;
+      if (expectNoEntry && !MediaListEntryModel.isNoStatus(fresh.status)) return;
+      _emitMediaListEntry(fresh);
+    } catch (e, stackTrace) {
+      if (isClosed || generation != _titleGeneration || state.selectedManga.id != requestedManga.id) return;
+      _logger.w("Refreshing the manga list entry after a change failed: $e", stackTrace: stackTrace);
+    }
+  }
+
+  void _emitMediaListEntry(MediaListEntry mediaListEntry) {
+    _entryReadSucceeded = true;
+    emit(state.copyWith(mediaListEntry: mediaListEntry, newMediaListEntry: mediaListEntry));
+  }
+
+  /// The viewer's entry for the title, read from the user provider so the
+  /// editor is seeded with the values that provider actually stores (notably
+  /// Shikimori's REST chapters/volumes, which the GraphQL details payload lacks).
+  Future<void> _getUserMediaListEntry(User loggedUser, Manga selectedManga) async {
+    final int requestedMangaId = selectedManga.id;
+    final int generation = _titleGeneration;
+    try {
+      _logger.i("Fetching User Media List Entry for ${selectedManga.title.userPreferred}");
+      final MediaListEntry entry = await _mangaRepository.getMediaListEntry(selectedManga, loggedUser);
+      if (isClosed || generation != _titleGeneration || state.selectedManga.id != requestedMangaId) {
+        _logger.d("Discarding manga list entry for $requestedMangaId, the page moved on.");
+        return;
+      }
+      _emitMediaListEntry(entry);
+    } on HttpServerException catch (e, stackTrace) {
+      if (isClosed || generation != _titleGeneration || state.selectedManga.id != requestedMangaId) return;
+      handleError("Error fetching User Media List entry:", responseBody: e.message, stackTrace: stackTrace);
+    } catch (e, stackTrace) {
+      if (isClosed || generation != _titleGeneration || state.selectedManga.id != requestedMangaId) return;
+      handleError("Error fetching User Media List Entry: $e", stackTrace: stackTrace);
+    }
   }
 
   Future<void> _getMangaDetails(User loggedUser, Manga selectedManga) async {
+    final int requestedMangaId = selectedManga.id;
+    final int generation = _titleGeneration;
     try {
-      _logger.i("Fetching Manga Details for ${state.selectedManga.title.userPreferred}");
-      (bool, MangaDetails) mangaDetails = await _mangaRepository.getMangaDetails(
+      _logger.i("Fetching Manga Details for ${selectedManga.title.userPreferred}");
+      final (bool found, MangaDetails mangaDetails) = await _mangaRepository.getMangaDetails(
         selectedManga,
         loggedUser,
       );
+      if (isClosed || generation != _titleGeneration || state.selectedManga.id != requestedMangaId) {
+        _logger.d("Discarding manga details for $requestedMangaId, the page moved on.");
+        return;
+      }
       emit(
         state.copyWith(
-          mediaListEntry: mangaDetails.$2.mediaListEntry,
-          characters: (mangaDetails.$2.characters.isNotEmpty, mangaDetails.$2.characters),
+          characters: (mangaDetails.characters.isNotEmpty, mangaDetails.characters),
           recommendations: (
-            mangaDetails.$2.recommendedMangas.isNotEmpty,
-            mangaDetails.$2.recommendedMangas,
+            mangaDetails.recommendedMangas.isNotEmpty,
+            mangaDetails.recommendedMangas,
           ),
-          mediaLinkUnresolved: !mangaDetails.$1,
+          mediaLinkUnresolved: !found,
         ),
       );
-      if (mangaDetails.$2.recommendedMangas.isEmpty) {
-        (bool, List<Manga>) trendingMangas = await _mangaRepository.getTrendingMangas(1, loggedUser);
+      // List state always belongs to the user provider. Shikimori's manga
+      // details payload has no chapter/volume progress, so its editor is seeded
+      // from the REST user_rates read instead; a foreign metadata provider is
+      // never allowed to seed the editor either.
+      final Service userService = loggedUser.settings.userService;
+      final bool seedFromDetails = found &&
+          loggedUser.settings.metadataService == userService &&
+          userService != Service.shikimori;
+      if (seedFromDetails) {
+        _emitMediaListEntry(mangaDetails.mediaListEntry);
+      } else {
+        await _getUserMediaListEntry(loggedUser, selectedManga);
+      }
+      if (isClosed || generation != _titleGeneration || state.selectedManga.id != requestedMangaId) return;
+      if (mangaDetails.recommendedMangas.isEmpty) {
+        final (bool, List<Manga>) trendingMangas = await _mangaRepository.getTrendingMangas(1, loggedUser);
+        if (isClosed || generation != _titleGeneration || state.selectedManga.id != requestedMangaId) return;
         emit(state.copyWith(recommendations: (trendingMangas.$1, trendingMangas.$2.shuffled(Random()))));
       }
     } on MediaLinkUnresolvedException catch (e, stackTrace) {
+      if (isClosed || generation != _titleGeneration || state.selectedManga.id != requestedMangaId) return;
       _logger.w("Manga has no verified metadata mapping ($e), showing the unlinked state", stackTrace: stackTrace);
-      emit(state.copyWith(mediaLinkUnresolved: true));
+      _entryReadSucceeded = false;
+      emit(state.copyWith(
+        mediaLinkUnresolved: true,
+        mediaListEntry: MediaListEntryModel.empty(),
+        newMediaListEntry: MediaListEntryModel.empty(),
+      ));
     } on HttpServerException catch (e, stackTrace) {
+      if (isClosed || generation != _titleGeneration || state.selectedManga.id != requestedMangaId) return;
       handleError("Error fetching Manga details:", responseBody: e.message, stackTrace: stackTrace);
     } catch (e, stackTrace) {
+      if (isClosed || generation != _titleGeneration || state.selectedManga.id != requestedMangaId) return;
       handleError("Error fetching Manga Details: $e", stackTrace: stackTrace);
     }
   }

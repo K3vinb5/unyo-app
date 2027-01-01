@@ -106,7 +106,7 @@ class HomeCubit extends Cubit<HomeState> with EffectMixin<HomeState> {
       }
       if (reloadType == ReloadType.homeMediaListEntryUpdated) {
         _logger.i("Reloading Home Screen data due to media list entry update");
-        await _getUserInfo(state.loggedUser, ignoreCacheAnime: true);
+        await _getUserInfo(state.loggedUser, ignoreCacheAnime: true, ignoreCacheManga: true);
       }
     });
   }
