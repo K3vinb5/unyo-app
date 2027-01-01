@@ -163,6 +163,15 @@ class FakePlayer implements mdk.Player {
     mdk.SeekFlag flags = const mdk.SeekFlag(mdk.SeekFlag.defaultFlags),
   }) async => 0;
 
+  /// How many media were set before each texture request.
+  final List<int> textureRequests = <int>[];
+
+  @override
+  Future<int> updateTexture({int? width, int? height, bool? tunnel, bool? fit}) async {
+    textureRequests.add(mediaWrites.length);
+    return 1;
+  }
+
   @override
   Future<int> prepare({
     int position = 0,
@@ -722,6 +731,19 @@ void main() {
       expect(query['dn'], <String>['Show + 1']);
       expect(query['tr'], <String>['http://nyaa.tracker.wf:7777/announce', 'udp://open.example:1337']);
       expect(query.keys, unorderedEquals(<String>['xt', 'dn', 'tr']));
+    });
+
+    test('every media gets a texture request after it was set', () async {
+      final video.Video first = magnetVideo('https://example.com/1.mp4');
+      final video.Video second = magnetVideo('https://example.com/2.mp4');
+      final VideoService service = serviceWithVideo(first);
+      for (final video.Video next in <video.Video>[first, second]) {
+        await service.changeVideo(video: next, alternativeVideos: <video.Video>[next], videoIndex: 0, episodeIndex: 0);
+      }
+      // fvp drops a request made before the media was set, which left the
+      // picture black.
+      expect(player.mediaWrites, hasLength(2));
+      expect(player.textureRequests, <int>[1, 2]);
     });
 
     test('a failed change reports it, and events of the old media do not count for the new one', () async {
