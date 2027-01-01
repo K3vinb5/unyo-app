@@ -147,6 +147,8 @@
   "error_connectivity_message": "Serverul nu a răspuns la această cerere. Verifică conexiunea și încearcă din nou.",
   "error_connectivity_title": "Serverul nu poate fi contactat",
   "error_entry_not_matched_account": "Această intrare nu este încă asociată cu contul tău {service}, așa că nu s-a scris nimic.",
+  "error_extension_check_message": "Acest site cere o verificare pe care aplicația nu o poate finaliza. Alege altă extensie.",
+  "error_extension_check_title": "Verificare site necesară",
   "error_extension_error_title": "Eroare extensie {extension}",
   "error_extension_no_results_try_again": "Extensia nu a returnat rezultate. Încearcă din nou.",
   "error_extension_not_found": "Extensie negăsită",

@@ -147,6 +147,8 @@
   "error_connectivity_message": "Server na tento požadavek neodpověděl. Zkontrolujte připojení a zkuste to znovu.",
   "error_connectivity_title": "Nelze se připojit k serveru",
   "error_entry_not_matched_account": "Tento záznam zatím není přiřazen k vašemu účtu {service}, takže nebylo nic zapsáno.",
+  "error_extension_check_message": "Tento web vyžaduje ověření, které aplikace nedokáže dokončit. Vyberte jiné rozšíření.",
+  "error_extension_check_title": "Vyžadováno ověření webu",
   "error_extension_error_title": "Chyba rozšíření {extension}",
   "error_extension_no_results_try_again": "Rozšíření nevrátilo žádné výsledky. Zkuste to znovu.",
   "error_extension_not_found": "Rozšíření nenalezeno",
