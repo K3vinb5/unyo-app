@@ -10,6 +10,7 @@ import 'package:unyo/core/enums/media_type.dart';
 import 'package:unyo/core/services/effects/app_effect_handler.dart';
 import 'package:unyo/domain/entities/list/media_list.dart';
 import 'package:unyo/presentation/widgets/skeleton/skeletons.dart';
+import 'package:unyo/presentation/widgets/styled/catalogue_error_retry.dart';
 import 'package:unyo/presentation/widgets/styled/media_card.dart';
 import 'package:unyo/presentation/widgets/styled/unyo_dropdown.dart';
 import 'package:unyo/presentation/widgets/styled/unyo_multi_select_dropdown.dart';
@@ -202,6 +203,8 @@ class _AnimeAdvancedSearchViewState extends State<_AnimeAdvancedSearchView> {
                 padding: EdgeInsets.symmetric(horizontal: 15.w),
                 child: state.isSearching
                     ? const MediaGridSkeleton()
+                    : state.searchFailed
+                    ? CatalogueErrorRetry(onRetry: () => context.read<AnimeAdvancedSearchCubit>().retrySearch())
                     : GridView.builder(
                         scrollDirection: Axis.vertical,
                         // The same delegate the skeleton cells are sized by, so

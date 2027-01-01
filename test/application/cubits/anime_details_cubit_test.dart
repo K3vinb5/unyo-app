@@ -32,7 +32,9 @@ import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/notification/video_info_notifier.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
+import 'package:unyo/data/models/mal/media/mal_anime_model.dart';
 import 'package:unyo/data/models/shikimori/media/shikimori_anime_model.dart';
+import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
 import 'package:unyo/data/repositories/extension_repository_aniyomi.dart';
 import 'package:unyo/data/repositories/user_repository_anilist.dart';
 import 'package:unyo/domain/entities/extension/extension.dart';
@@ -42,6 +44,7 @@ import 'package:unyo/domain/repositories/anime_repository.dart';
 import 'package:unyo/domain/repositories/episode_repository.dart';
 import 'package:unyo/core/services/api/http/http_exception.dart';
 import 'package:unyo/core/services/media/media_id_service.dart';
+import 'package:unyo/core/services/media/media_link_candidate.dart';
 import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/domain/repositories/media_id_cache.dart';
 import 'package:unyo/presentation/drawers/anime_server_selection_drawer.dart';
@@ -66,6 +69,32 @@ class MockMediaListEntryNotifier extends Mock implements MediaListEntryNotifier 
 class MockExtensionNotifier extends Mock implements ExtensionNotifier {}
 class MockEpisodesNotifier extends Mock implements EpisodesNotifier {}
 class MockReloadNotifier extends Mock implements ReloadNotifier {}
+
+class _MalProbeLookup implements MediaMappingLookup {
+  int calls = 0;
+  Completer<void>? gate;
+
+  @override
+  Future<MediaLinkCandidate?> lookupByMalId(Service target, int malId) async {
+    calls++;
+    if (gate != null) await gate!.future;
+    if (target != Service.mal) return null;
+    return MediaLinkCandidate(service: Service.mal, nativeId: '$malId', malId: malId, title: 'x');
+  }
+
+  @override
+  Future<List<MediaLinkCandidate>> searchCandidates(Service target, String title) async => const <MediaLinkCandidate>[];
+}
+
+class _OneShotDelayedCache extends InMemoryMediaIdCache {
+  final Completer<void> gate = Completer<void>();
+
+  @override
+  Future<IdMapping?> getByNativeId(Service service, String nativeId) async {
+    await gate.future;
+    return super.getByNativeId(service, nativeId);
+  }
+}
 
 class MockJSAnime extends Mock implements JSAnime {}
 class MockJSEpisode extends Mock implements JSEpisode {}
@@ -124,7 +153,7 @@ void main() {
   List<ShowSnackbarEffect> snackbarsOf(AnimeDetailsState state) =>
       state.effects.whereType<ShowSnackbarEffect>().toList();
 
-  AnimeDetailsCubit buildCubit() {
+  AnimeDetailsCubit buildCubit({MediaIdService? mediaIdService}) {
     return AnimeDetailsCubit(
       animeRepository,
       episodeRepository,
@@ -140,7 +169,7 @@ void main() {
       extensionNotifier,
       episodesNotifier,
       reloadNotifier,
-      MediaIdService(cache: InMemoryMediaIdCache()),
+      mediaIdService ?? MediaIdService(cache: InMemoryMediaIdCache()),
     );
   }
 
@@ -500,6 +529,57 @@ void main() {
 
       final MalUserModel saved = verify(() => userRepository.updateUserInfo(captureAny())).captured.single as MalUserModel;
       expect(saved.settings.mediaExtensionConfigs[testAnime.id.toString()], same(testExtension));
+    });
+
+    test('keeps saved extension choices working for AniList and Shikimori accounts after a metadata switch', () async {
+      for (final User account in <User>[
+        const AnilistUserModel(
+          id: '1',
+          name: 'ani',
+          settings: SettingsModel(userService: Service.anilist, metadataService: Service.mal),
+          avatarImage: '',
+          bannerImage: '',
+          accessCode: '',
+          accessToken: 'token',
+          refreshToken: 'refresh',
+        ),
+        const ShikimoriUserModel(
+          id: '2',
+          name: 'shiki',
+          settings: SettingsModel(userService: Service.shikimori, metadataService: Service.mal),
+          avatarImage: '',
+          bannerImage: '',
+          accessToken: 'token',
+          refreshToken: 'refresh',
+          accessTokenExpiresAt: '2099-01-01T00:00:00.000',
+          profileUrl: '',
+        ),
+      ]) {
+        final StreamController<User> userStreamController = StreamController<User>.broadcast();
+        addTearDown(userStreamController.close);
+        when(() => userNotifier.userStream).thenAnswer((_) => userStreamController.stream);
+        when(() => extensionRepository.getAnimeSearchResults(any(), any())).thenAnswer((_) async => <JSAnime>[]);
+        when(() => userRepository.updateUserInfo(any())).thenAnswer((_) async {});
+
+        await emitAnimeIntoState();
+        userStreamController.add(account);
+        await pumpEventQueue();
+
+        await cubit.selectAnimeExtension(testExtension.name);
+
+        final User saved = verify(() => userRepository.updateUserInfo(captureAny())).captured.single as User;
+        expect(
+          saved.settings.mediaExtensionConfigs[testAnime.id.toString()],
+          same(testExtension),
+          reason:
+              'the saved choice is keyed by the record id and must persist for ${account.settings.userService.name}',
+        );
+        expect(
+          cubit.state.selectedExtension,
+          same(testExtension),
+          reason: 'the details page keeps the chosen extension after switching the metadata service to MAL',
+        );
+      }
     });
 
     test('shows the extension check notice when search is stopped by a captcha check', () async {
@@ -1111,6 +1191,7 @@ void main() {
       Completer<Set<Extension>>? pendingExtensions,
       User? loggedUser,
       Set<Extension>? installedExtensions,
+      MediaIdService? mediaIdService,
     }) async {
       animeStreamController = StreamController<Anime>.broadcast();
       addTearDown(animeStreamController.close);
@@ -1143,7 +1224,7 @@ void main() {
         return <JSAnime>[jsAnimeWithTitle(query)];
       });
 
-      cubit = buildCubit();
+      cubit = buildCubit(mediaIdService: mediaIdService);
       await pumpEventQueue();
       userStreamController.add(loggedUser ?? anilistUserWith(savedMappings));
       await pumpEventQueue();
@@ -1179,6 +1260,7 @@ void main() {
       expect(cubit.state.selectedExtension, same(testExtension));
       expect(searchQueries, contains(secondTitle.userPreferred));
       expect(noExtensionPrompts(), 0);
+      verifyNever(() => userRepository.updateUserInfo(any()));
     });
 
     test('a saved mapping for the new title re-resolves the extension on the cleared state', () async {
@@ -1433,6 +1515,96 @@ void main() {
 
       expect(cubit.state.selectedExtension, isNull);
       expect(searchQueries, isEmpty);
+      verifyNever(() => userRepository.updateUserInfo(any()));
+    });
+    test('looks once more for a saved extension after the mapping resolves', () async {
+      final ExtensionModel savedExtension = testExtension;
+      final Map<String, Extension> saved = <String, Extension>{'mal:anime:58514': savedExtension};
+      final MediaIdService mediaIdService = MediaIdService(
+        cache: InMemoryMediaIdCache(),
+        mappingLookup: _MalProbeLookup(),
+      );
+      final Anime record = AnimeModel.empty().copyWith(id: 170942, idMal: 58514, title: firstTitle);
+      final MalUserModel user = malUserWith(saved).copyWith(
+        settings: SettingsModel.empty().copyWith(
+          userService: Service.mal,
+          metadataService: Service.mal,
+          mediaExtensionConfigs: saved,
+        ),
+      );
+      await startDetailsPage(saved, loggedUser: user, mediaIdService: mediaIdService);
+
+      animeStreamController.add(record);
+      await pumpEventQueue();
+
+      expect(
+        cubit.state.selectedExtension,
+        same(savedExtension),
+        reason: 'the second look finds the saved key once detailsSource cached the mapping',
+      );
+      verifyNever(() => userRepository.updateUserInfo(any()));
+    });
+
+    test('does not override an extension the user picked while the mapping resolved', () async {
+      final ExtensionModel savedExtension = testExtension;
+      const ExtensionModel pickedExtension = ExtensionModel(
+        name: 'OtherExt',
+        pkg: 'com.other.extension',
+        apk: 'other.apk',
+        icon: 'icon.png',
+        lang: 'en',
+        version: '1.0.0',
+        nsfw: 0,
+        type: 'aniyomi',
+        repositoryUrl: '',
+      );
+      final Map<String, Extension> saved = <String, Extension>{'mal:anime:58514': savedExtension};
+      final _MalProbeLookup lookup = _MalProbeLookup()..gate = Completer<void>();
+      final MediaIdService mediaIdService = MediaIdService(cache: InMemoryMediaIdCache(), mappingLookup: lookup);
+      final Anime record = AnimeModel.empty().copyWith(id: 170942, idMal: 58514, title: firstTitle);
+      final MalUserModel user = malUserWith(saved).copyWith(
+        settings: SettingsModel.empty().copyWith(
+          userService: Service.mal,
+          metadataService: Service.mal,
+          mediaExtensionConfigs: saved,
+        ),
+      );
+      await startDetailsPage(
+        saved,
+        loggedUser: user,
+        installedExtensions: <Extension>{testExtension, pickedExtension},
+        mediaIdService: mediaIdService,
+      );
+
+      animeStreamController.add(record);
+      await pumpEventQueue();
+      await cubit.selectAnimeExtension(pickedExtension.name);
+      lookup.gate!.complete();
+      await pumpEventQueue();
+
+      expect(
+        cubit.state.selectedExtension,
+        same(pickedExtension),
+        reason: 'a saved choice must not overwrite the extension the user just picked',
+      );
+    });
+
+    test('a title switch during the save lookup never saves the old extension under the new title', () async {
+      final _OneShotDelayedCache cache = _OneShotDelayedCache();
+      final MediaIdService mediaIdService = MediaIdService(cache: cache);
+      final MalUserModel user = malUserWith(<String, Extension>{});
+      await startDetailsPage(<String, Extension>{}, loggedUser: user, mediaIdService: mediaIdService);
+
+      animeStreamController.add(firstAnime);
+      await pumpEventQueue();
+      final Future<void> pending = cubit.selectAnimeExtension(testExtension.name);
+      await pumpEventQueue();
+      animeStreamController.add(secondAnime);
+      await pumpEventQueue();
+      cache.gate.complete();
+      await pending;
+      await pumpEventQueue();
+
       verifyNever(() => userRepository.updateUserInfo(any()));
     });
   });
@@ -1906,6 +2078,203 @@ void main() {
 
       expect(cubit.state.selectedAnime.id, secondAnime.id);
       expect(cubit.state.characters.$1, isFalse);
+    });
+    AnilistUserModel anilistAccount(Service metadata) => AnilistUserModel(
+      id: '1',
+      name: 'ani',
+      settings: SettingsModel.empty().copyWith(userService: Service.anilist, metadataService: metadata),
+      avatarImage: '',
+      bannerImage: '',
+      accessCode: '',
+      accessToken: 'token',
+      refreshToken: 'refresh',
+    );
+
+    ShikimoriUserModel shikimoriAccount(Service metadata) => ShikimoriUserModel(
+      id: '2',
+      name: 'shiki',
+      settings: SettingsModel.empty().copyWith(userService: Service.shikimori, metadataService: metadata),
+      avatarImage: '',
+      bannerImage: '',
+      accessToken: 'token',
+      refreshToken: 'refresh',
+      accessTokenExpiresAt: '2099-01-01T00:00:00.000',
+      profileUrl: '',
+    );
+
+    MalUserModel malAccount(Service metadata) => malUser().copyWith(
+      settings: SettingsModel.empty().copyWith(userService: Service.mal, metadataService: metadata),
+    );
+
+    MalAnimeModel malRecord({int id = 58514}) => MalAnimeModel(
+      id: id,
+      idMal: id,
+      title: firstTitle,
+      averageScore: 0,
+      bannerImage: '',
+      countryOfOrigin: 'JP',
+      coverImage: '',
+      description: '',
+      duration: 0,
+      endDate: '0/0/0',
+      startDate: '0/0/0',
+      episodes: 0,
+      genres: const <String>[],
+      format: 'TV',
+      isAdult: false,
+      popularity: 0,
+      meanScore: 0,
+      season: '',
+      status: 'RELEASING',
+      isFavourite: false,
+      nextAiringEpisode: AiringEpisodeModel.empty(),
+    );
+
+    ShikimoriAnimeModel shikimoriRecord({int id = 30002}) => ShikimoriAnimeModel(
+      id: id,
+      idMal: 58514,
+      title: firstTitle,
+      averageScore: 0,
+      bannerImage: '',
+      countryOfOrigin: 'JP',
+      coverImage: '',
+      description: '',
+      duration: 24,
+      endDate: '',
+      startDate: '',
+      episodes: 0,
+      genres: const <String>[],
+      format: 'TV',
+      isAdult: false,
+      popularity: 0,
+      meanScore: 0,
+      season: '',
+      status: 'RELEASING',
+      isFavourite: false,
+      nextAiringEpisode: AiringEpisodeModel.empty(),
+    );
+
+    test('a MAL details reply never seeds an AniList account entry', () async {
+      stubCommon();
+      when(() => animeRepository.getAnimeDetails(any(), any(), service: any(named: 'service')))
+          .thenAnswer((_) async => (true, AnimeDetailsModel.empty().copyWith(mediaListEntry: entryWith(progress: 7))));
+      when(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => entryWith(progress: 2));
+      cubit = buildCubit();
+      await pumpEventQueue();
+      userStreamController.add(anilistAccount(Service.mal));
+      await pumpEventQueue();
+      animeStreamController.add(malRecord());
+      await pumpEventQueue();
+
+      final List<Service?> services = verify(
+        () => animeRepository.getAnimeDetails(any(), any(), service: captureAny(named: 'service')),
+      ).captured.cast<Service?>();
+      expect(services.last, Service.mal);
+      expect(
+        cubit.state.mediaListEntry.progress,
+        2,
+        reason: 'the AniList account entry comes from its own provider, not the MAL details reply',
+      );
+      verify(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: false)).called(1);
+    });
+
+    test('a MAL details reply never seeds a Shikimori account entry', () async {
+      stubCommon();
+      when(() => animeRepository.getAnimeDetails(any(), any(), service: any(named: 'service')))
+          .thenAnswer((_) async => (true, AnimeDetailsModel.empty().copyWith(mediaListEntry: entryWith(progress: 7))));
+      when(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => entryWith(progress: 3));
+      cubit = buildCubit();
+      await pumpEventQueue();
+      userStreamController.add(shikimoriAccount(Service.mal));
+      await pumpEventQueue();
+      animeStreamController.add(malRecord());
+      await pumpEventQueue();
+
+      verify(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: false)).called(1);
+      expect(cubit.state.mediaListEntry.progress, 3);
+    });
+
+    test('an AniList details reply never seeds a MAL account entry', () async {
+      stubCommon();
+      when(() => animeRepository.getAnimeDetails(any(), any(), service: any(named: 'service')))
+          .thenAnswer((_) async => (true, AnimeDetailsModel.empty().copyWith(mediaListEntry: entryWith(progress: 9))));
+      when(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => entryWith(progress: 4));
+      cubit = buildCubit();
+      await pumpEventQueue();
+      userStreamController.add(malAccount(Service.anilist));
+      await pumpEventQueue();
+      animeStreamController.add(firstAnime);
+      await pumpEventQueue();
+
+      final List<Service?> services = verify(
+        () => animeRepository.getAnimeDetails(any(), any(), service: captureAny(named: 'service')),
+      ).captured.cast<Service?>();
+      expect(services.last, Service.anilist);
+      verify(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: false)).called(1);
+      expect(
+        cubit.state.mediaListEntry.progress,
+        4,
+        reason: 'the MAL account entry comes from its own provider, not the AniList details reply',
+      );
+    });
+
+    test('a Shikimori details reply never seeds a MAL account entry', () async {
+      stubCommon();
+      when(() => animeRepository.getAnimeDetails(any(), any(), service: any(named: 'service')))
+          .thenAnswer((_) async => (true, AnimeDetailsModel.empty().copyWith(mediaListEntry: entryWith(progress: 9))));
+      when(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => entryWith(progress: 5));
+      cubit = buildCubit();
+      await pumpEventQueue();
+      userStreamController.add(malAccount(Service.shikimori));
+      await pumpEventQueue();
+      animeStreamController.add(shikimoriRecord());
+      await pumpEventQueue();
+
+      verify(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: false)).called(1);
+      expect(cubit.state.mediaListEntry.progress, 5);
+    });
+
+    test('a MAL details reply seeds a MAL account entry without a second read', () async {
+      stubCommon();
+      when(() => animeRepository.getAnimeDetails(any(), any(), service: any(named: 'service')))
+          .thenAnswer((_) async => (true, AnimeDetailsModel.empty().copyWith(mediaListEntry: entryWith(progress: 7))));
+      cubit = buildCubit();
+      await pumpEventQueue();
+      userStreamController.add(malAccount(Service.mal));
+      await pumpEventQueue();
+      animeStreamController.add(malRecord());
+      await pumpEventQueue();
+
+      expect(cubit.state.mediaListEntry.progress, 7);
+      verifyNever(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')));
+    });
+
+    test('a failed details reply does not publish an empty entry as read', () async {
+      stubCommon();
+      when(() => animeRepository.getAnimeDetails(any(), any(), service: any(named: 'service')))
+          .thenAnswer((_) async => (false, AnimeDetailsModel.empty()));
+      when(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenThrow(Exception('entry read down'));
+      cubit = buildCubit();
+      await pumpEventQueue();
+      userStreamController.add(malAccount(Service.mal));
+      await pumpEventQueue();
+      animeStreamController.add(malRecord());
+      await pumpEventQueue();
+
+      verifyNever(() => mediaListEntryNotifier.updateSelectedMediaListEntry(any(), entryRead: true));
+      await cubit.updateMediaListEntry(MockBuildContext());
+      verifyNever(
+        () => animeRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')),
+      );
+      expect(
+        snackbarsOf(cubit.state).any((ShowSnackbarEffect effect) => effect.titleKey == 'error_list_not_updated'),
+        isTrue,
+      );
     });
   });
 }

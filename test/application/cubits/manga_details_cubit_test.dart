@@ -18,10 +18,13 @@ import 'package:unyo/core/notification/reload/reload_notifier.dart';
 import 'package:unyo/core/notification/reload/reload_type.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
+import 'package:unyo/data/models/mal/media/mal_manga_details_model.dart';
+import 'package:unyo/data/models/mal/media/mal_manga_model.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/data/repositories/extension_repository_aniyomi.dart';
 import 'package:unyo/data/repositories/user_repository_anilist.dart';
 import 'package:unyo/domain/entities/extension/extension.dart';
+import 'package:unyo/domain/entities/list/media_list_entry.dart';
 import 'package:unyo/domain/entities/media/manga.dart';
 import 'package:unyo/domain/entities/media/manga_details.dart';
 import 'package:unyo/domain/entities/media/title.dart';
@@ -390,7 +393,7 @@ void main() {
       searchQueries = <String>[];
       when(() => mangaNotifier.mangaStream).thenAnswer((_) => mangaStreamController.stream);
       when(() => userNotifier.userStream).thenAnswer((_) => userStreamController.stream);
-      when(() => mangaRepository.getMangaDetails(any(), any(), service: any(named: 'service')))
+      when(() => mangaRepository.getMangaDetails(any(), any()))
           .thenAnswer((_) async => (true, MangaDetailsModel.empty()));
       when(() => mangaRepository.getTrendingMangas(any(), any(), ignoreCache: any(named: 'ignoreCache')))
           .thenAnswer((_) async => (false, <Manga>[]));
@@ -449,6 +452,123 @@ void main() {
       expect(cubit.state.selectedExtension, same(testExtension));
       expect(searchQueries, contains(secondTitle.userPreferred));
       expect(noExtensionPrompts(), 0);
+      verifyNever(() => userRepository.updateUserInfo(any()));
+    });
+
+    test('details defer to the repository, which routes by metadata provider and record provenance', () async {
+      // The cubit used to force `service: MediaProvenance.ofManga(...)`,
+      // bypassing the user's metadataService setting (and duplicating the
+      // factory's provenance routing). MangaRepositoryFactory already resolves
+      // the target through MediaIdService.mangaNativeIdFor (never the anime id
+      // cache), so the cubit must call the plain two-argument API.
+      await startDetailsPage(<String, Extension>{}, loggedUser: malUserWith(<String, Extension>{}));
+
+      mangaStreamController.add(secondManga);
+      await pumpEventQueue();
+
+      verify(() => mangaRepository.getMangaDetails(any(), any())).called(greaterThanOrEqualTo(1));
+    });
+
+    test('a MAL details record never seeds an AniList account entry', () async {
+      await startDetailsPage(
+        <String, Extension>{},
+        loggedUser: anilistUserWith(<String, Extension>{}).copyWith(
+          settings: SettingsModel.empty().copyWith(userService: Service.anilist, metadataService: Service.mal),
+        ),
+      );
+      when(() => mangaRepository.getMangaDetails(any(), any())).thenAnswer(
+        (_) async => (
+          true,
+          MangaDetailsModel.empty().copyWith(
+            mediaListEntry: MediaListEntryModel(
+              progress: 7,
+              progressVolumes: 0,
+              score: 0,
+              repeat: 0,
+              status: 'CURRENT',
+              startedAt: const <String>['~', '~', '~'],
+              completedAt: const <String>['~', '~', '~'],
+            ),
+          ),
+        ),
+      );
+
+      mangaStreamController.add(secondManga);
+      await pumpEventQueue();
+
+      expect(
+        cubit.state.mediaListEntry.progress,
+        MediaListEntryModel.empty().progress,
+        reason: 'a MAL details record must not seed an AniList account entry',
+      );
+    });
+
+    test('an AniList details record never seeds a MAL account entry', () async {
+      await startDetailsPage(
+        <String, Extension>{},
+        loggedUser: malUserWith(<String, Extension>{}).copyWith(
+          settings: SettingsModel.empty().copyWith(userService: Service.mal, metadataService: Service.anilist),
+        ),
+      );
+      when(() => mangaRepository.getMangaDetails(any(), any())).thenAnswer(
+        (_) async => (
+          true,
+          MangaDetailsModel.empty().copyWith(
+            mediaListEntry: MediaListEntryModel(
+              progress: 7,
+              progressVolumes: 0,
+              score: 0,
+              repeat: 0,
+              status: 'CURRENT',
+              startedAt: const <String>['~', '~', '~'],
+              completedAt: const <String>['~', '~', '~'],
+            ),
+          ),
+        ),
+      );
+
+      mangaStreamController.add(secondManga);
+      await pumpEventQueue();
+
+      expect(
+        cubit.state.mediaListEntry.progress,
+        MediaListEntryModel.empty().progress,
+        reason: 'an AniList details record must not seed a MAL account entry',
+      );
+    });
+
+    test('the user provider details record seeds the entry, and a failed one never does', () async {
+      await startDetailsPage(
+        <String, Extension>{},
+        loggedUser: malUserWith(<String, Extension>{}).copyWith(
+          settings: SettingsModel.empty().copyWith(userService: Service.mal, metadataService: Service.mal),
+        ),
+      );
+      final MangaDetails entryDetails = MangaDetailsModel.empty().copyWith(
+        mediaListEntry: MediaListEntryModel(
+          progress: 7,
+          progressVolumes: 0,
+          score: 0,
+          repeat: 0,
+          status: 'CURRENT',
+          startedAt: const <String>['~', '~', '~'],
+          completedAt: const <String>['~', '~', '~'],
+        ),
+      );
+      when(() => mangaRepository.getMangaDetails(any(), any())).thenAnswer((_) async => (true, entryDetails));
+
+      mangaStreamController.add(secondManga);
+      await pumpEventQueue();
+      expect(cubit.state.mediaListEntry.progress, 7);
+
+      when(() => mangaRepository.getMangaDetails(any(), any())).thenAnswer((_) async => (false, entryDetails));
+      mangaStreamController.add(firstManga);
+      await pumpEventQueue();
+      expect(
+        cubit.state.mediaListEntry.progress,
+        MediaListEntryModel.empty().progress,
+        reason: 'a failed details read must not publish an entry as read',
+      );
     });
 
     test('a saved mapping for the new title re-resolves the extension on the cleared state', () async {
@@ -696,7 +816,7 @@ void main() {
 
     test('shows the unlinked state without an error when the manga has no verified mapping', () async {
       await startDetailsPage(<String, Extension>{}, loggedUser: malUser);
-      when(() => mangaRepository.getMangaDetails(any(), any(), service: any(named: 'service')))
+      when(() => mangaRepository.getMangaDetails(any(), any()))
           .thenThrow(const MediaLinkUnresolvedException('no verified AniList entry'));
 
       mangaStreamController.add(secondManga);
@@ -709,6 +829,129 @@ void main() {
             ),
         isEmpty,
         reason: 'unlinked is an expected state, not an error snackbar',
+      );
+    });
+
+    test('a late details response for the previous title does not overwrite the new title', () async {
+      await startDetailsPage(<String, Extension>{});
+      final Completer<(bool, MangaDetails)> firstDetails = Completer<(bool, MangaDetails)>();
+      when(() => mangaRepository.getMangaDetails(any(), any())).thenAnswer((Invocation invocation) {
+        final Manga manga = invocation.positionalArguments.first as Manga;
+        if (manga.id == firstManga.id) return firstDetails.future;
+        return Future.value((true, MangaDetailsModel.empty()));
+      });
+
+      mangaStreamController.add(firstManga);
+      await pumpEventQueue();
+      mangaStreamController.add(secondManga);
+      await pumpEventQueue();
+      firstDetails.complete((
+        true,
+        MangaDetailsModel.empty().copyWith(recommendedMangas: <Manga>[MangaModel.empty().copyWith(id: 999)]),
+      ));
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedManga.id, secondManga.id);
+      expect(
+        cubit.state.recommendations.$2.any((Manga m) => m.id == 999),
+        isFalse,
+        reason: 'late details for the old title must be discarded',
+      );
+    });
+
+    test('a MAL manga choice is saved under mal:manga:<id> and leaves mal:anime:<id> intact', () async {
+      const ExtensionModel animeExtension = ExtensionModel(
+        name: 'AnimeExt',
+        pkg: 'anime.pkg',
+        apk: 'anime.apk',
+        icon: '',
+        lang: 'en',
+        version: '1',
+        nsfw: 0,
+        type: 'tachiyomi',
+        repositoryUrl: '',
+      );
+      final Map<String, Extension> existing = <String, Extension>{'mal:anime:21': animeExtension};
+      final MalMangaModel malManga21 = MalMangaModel(
+        id: 21,
+        idMal: 21,
+        title: firstTitle,
+        averageScore: 0,
+        bannerImage: '',
+        chapters: 1,
+        countryOfOrigin: 'JP',
+        coverImage: '',
+        description: '',
+        endDate: '0/0/0',
+        startDate: '0/0/0',
+        genres: const <String>[],
+        format: 'MANGA',
+        isAdult: false,
+        popularity: 0,
+        meanScore: 0,
+        status: 'FINISHED',
+        isFavourite: false,
+      );
+      await startDetailsPage(
+        existing,
+        loggedUser: malUserWith(existing).copyWith(
+          settings: SettingsModel.empty().copyWith(
+            userService: Service.mal,
+            metadataService: Service.mal,
+            mediaExtensionConfigs: existing,
+          ),
+        ),
+      );
+      when(() => extensionRepository.getMangaSearchResults(any(), any())).thenAnswer((_) async => <JSManga>[]);
+
+      mangaStreamController.add(malManga21);
+      await pumpEventQueue();
+      await cubit.selectMangaExtension(testExtension.name);
+      await pumpEventQueue();
+
+      final User saved = verify(() => userRepository.updateUserInfo(captureAny())).captured.single as User;
+      expect(
+        saved.settings.mediaExtensionConfigs['mal:anime:21'],
+        same(animeExtension),
+        reason: 'the anime choice must not be overwritten by a MAL manga with the same numeric id',
+      );
+      expect(saved.settings.mediaExtensionConfigs['mal:manga:21'], same(testExtension));
+    });
+
+    test('an unauthenticated MAL details reply never seeds the entry as read', () async {
+      await startDetailsPage(
+        <String, Extension>{},
+        loggedUser: malUserWith(<String, Extension>{}).copyWith(
+          settings: SettingsModel.empty().copyWith(userService: Service.mal, metadataService: Service.mal),
+        ),
+      );
+      when(() => mangaRepository.getMangaDetails(any(), any())).thenAnswer(
+        (_) async => (
+          true,
+          MalMangaDetailsModel(
+            mediaListEntry: MediaListEntryModel(
+              progress: 7,
+              progressVolumes: 0,
+              score: 0,
+              repeat: 0,
+              status: 'CURRENT',
+              startedAt: const <String>['~', '~', '~'],
+              completedAt: const <String>['~', '~', '~'],
+            ),
+            recommendedMangas: const <Manga>[],
+            characters: const [],
+            entryAuthenticated: false,
+          ),
+        ),
+      );
+
+      mangaStreamController.add(secondManga);
+      await pumpEventQueue();
+
+      expect(
+        cubit.state.mediaListEntry.progress,
+        MediaListEntryModel.empty().progress,
+        reason: 'an anonymous (failed-refresh) details reply must not seed the entry',
       );
     });
   });

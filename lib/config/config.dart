@@ -96,10 +96,26 @@ const String malOAuthScope = 'write:users';
 /// returned `expires_in` is trusted when present).
 const Duration malAccessTokenTtl = Duration(hours: 1);
 const Duration malAccessTokenExpiryMargin = Duration(minutes: 1);
-
-/// Hard ceiling for one MyAnimeList HTTP request, covering both sending the
-/// request and reading its body. Without it a dead host hangs the call for the
-/// OS SYN-retry window.
+// Jikan v4 catalog configuration (WP #166)
+/// Base of the **Jikan v4** API that serves MyAnimeList's catalog feeds, its
+/// advanced search and the weekly schedule.
+///
+/// This is an unofficial Jikan v4 mirror (Tenrai, `https://api.tenrai.org/v1`),
+/// not MyAnimeList itself: same paths, query parameters and response schema as
+/// Jikan, read-only and anonymous (no account data or token is ever sent here).
+/// Jikan's public host was discontinued on 2026-10-01 (`jikan-me/jikan-rest#613`);
+/// a self-hosted Jikan is a drop-in alternative, so only this constant moves.
+/// MyAnimeList's own v2 search (`/anime?q=...`, `/manga?q=...`) and season
+/// (`/anime/season/...`) endpoints are the fallback if the mirror is unavailable.
+///
+/// Budget: Tenrai allows ~120 requests/min/IP; `JikanRateLimiter` deliberately
+/// stays at the older, gentler 60/min (429 -> back off once, then degrade).
+const String jikanBaseEndpoint = 'https://api.tenrai.org/v1';
+/// Hard ceiling for one MyAnimeList / Jikan v4 HTTP request (WP #166),
+/// covering both sending the request and reading its body. Without it a dead
+/// host hangs the call for the OS SYN-retry window (~110 s observed live,
+/// `research/unyo-166-mal-metadata-proof/EVIDENCE.md` §1), and the browse
+/// refresh is serial, so one unreachable provider froze the whole screen.
 const Duration malRequestTimeout = Duration(seconds: 15);
 // Anizip API configuration
 const String anizipBaseEndpoint = 'https://api.ani.zip';

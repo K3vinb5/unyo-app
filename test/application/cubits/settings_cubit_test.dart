@@ -16,9 +16,12 @@ import 'package:unyo/core/di/locator.dart';
 import 'package:unyo/core/enums/service.dart';
 import 'package:unyo/core/enums/extension_type.dart';
 import 'package:unyo/core/notification/reload/reload_notifier.dart';
+import 'package:unyo/core/notification/reload/reload_type.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
+import 'package:unyo/core/services/api/http/response_cache_scope.dart';
 import 'package:unyo/core/theme/color_image_service.dart';
 import 'package:unyo/core/theme/theme_service.dart';
+import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/data/models/local/user/local_user_model.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
@@ -99,6 +102,7 @@ void main() {
   late MockThemeService themeService;
   late MockColorImageService colorImageService;
   late StreamController<User> users;
+  late ResponseCacheScope cacheScope;
 
   ShikimoriUserModel shikimoriUser() => ShikimoriUserModel(
     id: '123',
@@ -124,13 +128,19 @@ void main() {
     profileUrl: '',
   );
 
-  LocalUserModel localUser() => LocalUserModel(
-    id: '',
-    name: 'alice',
-    settings: SettingsModel.empty(),
+  AnilistUserModel anilistUser() => const AnilistUserModel(
+    id: '98765',
+    name: 'ani',
+    settings: SettingsModel(userService: Service.anilist),
     avatarImage: '',
     bannerImage: '',
+    accessCode: '',
+    accessToken: 'access-token',
+    refreshToken: 'refresh-token',
   );
+
+  LocalUserModel localUser() =>
+      LocalUserModel(id: '', name: 'alice', settings: SettingsModel.empty(), avatarImage: '', bannerImage: '');
 
   setUpAll(() {
     registerFallbackValue(const NetworkImage('https://example.test/fallback.png'));
@@ -140,6 +150,8 @@ void main() {
   setUp(() async {
     await sl.reset();
     sl.registerSingleton<Logger>(Logger(level: Level.off));
+    cacheScope = ResponseCacheScope();
+    sl.registerSingleton<ResponseCacheScope>(cacheScope);
 
     userRepository = MockUserRepository();
     userRepositoryLocal = MockUserRepositoryLocal();
@@ -495,5 +507,41 @@ void main() {
       ),
       isTrue,
     );
+  });
+
+  group('SettingsCubit metadata service switch (review item 11)', () {
+    Future<void> switchAndBack(User user, String label) async {
+      users.add(user);
+      await pumpEventQueue();
+
+      await cubit.updateMediaMetadataService('Mal');
+      final User afterMal = verify(() => userRepository.updateUserInfo(captureAny())).captured.single as User;
+      expect(afterMal.settings.metadataService, Service.mal, reason: '$label account keeps the MAL setting');
+      expect(cacheScope.revision, 1, reason: 'switching to MAL scopes out the cached pages');
+      verify(() => reloadNotifier.emitReload(ReloadType.newMetadataService)).called(1);
+
+      await cubit.updateMediaMetadataService('Anilist');
+      final List<User> saved = verify(() => userRepository.updateUserInfo(captureAny())).captured.cast<User>();
+      expect(saved.last.settings.metadataService, Service.anilist, reason: '$label account switches back cleanly');
+      expect(
+        saved.last.settings.userService,
+        user.settings.userService,
+        reason: 'the user provider must not change with the metadata service',
+      );
+      expect(cacheScope.revision, 2, reason: 'switching back refreshes the cached pages again');
+      verify(() => reloadNotifier.emitReload(ReloadType.newMetadataService)).called(1);
+    }
+
+    test('AniList account switches metadata to MAL and back', () async {
+      await switchAndBack(anilistUser(), 'AniList');
+    });
+
+    test('Shikimori account switches metadata to MAL and back', () async {
+      await switchAndBack(shikimoriUser(), 'Shikimori');
+    });
+
+    test('MAL account switches metadata to MAL and back', () async {
+      await switchAndBack(malUser(), 'MAL');
+    });
   });
 }

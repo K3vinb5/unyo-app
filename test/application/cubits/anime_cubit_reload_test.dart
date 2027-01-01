@@ -228,4 +228,151 @@ void main() {
       );
     });
   });
+
+  group('AnimeCubit browse banners', () {
+    test('prefers titles with a real banner, falling back to covers only without any', () async {
+      when(() => animeRepository.getTrendingAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache'))).thenAnswer(
+        (_) async => (
+          true,
+          <Anime>[
+            AnimeModel.empty().copyWith(id: 1, bannerImage: '', coverImage: 'https://cdn.example.test/cover-1.jpg'),
+            AnimeModel.empty().copyWith(
+              id: 2,
+              bannerImage: 'https://cdn.example.test/banner-2.jpg',
+              coverImage: 'https://cdn.example.test/cover-2.jpg',
+            ),
+            AnimeModel.empty().copyWith(id: 3, bannerImage: '', coverImage: ''),
+          ],
+        ),
+      );
+
+      cubit = buildCubit();
+      userStreamController.add(userWith(Service.anilist));
+      await pumpEventQueue();
+
+      expect(cubit.state.banners.map((Anime anime) => anime.id), <int>[
+        2,
+      ], reason: 'the carousel prefers a real banner when the page has one');
+    });
+
+    test('a MAL-shaped page with no banners falls back to covers', () async {
+      when(() => animeRepository.getTrendingAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache'))).thenAnswer(
+        (_) async => (
+          true,
+          <Anime>[
+            AnimeModel.empty().copyWith(id: 1, bannerImage: '', coverImage: 'https://cdn.example.test/cover-1.jpg'),
+            AnimeModel.empty().copyWith(id: 3, bannerImage: '', coverImage: ''),
+          ],
+        ),
+      );
+
+      cubit = buildCubit();
+      userStreamController.add(userWith(Service.mal));
+      await pumpEventQueue();
+
+      expect(cubit.state.banners.map((Anime anime) => anime.id), <int>[1]);
+    });
+  });
+
+  group('AnimeCubit catalogue failures', () {
+    test('a failed browse read sets the failed flag and retry refetches with ignoreCache', () async {
+      when(() => animeRepository.getRecentlyReleasedAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => (false, <Anime>[]));
+      cubit = buildCubit();
+      userStreamController.add(userWith(Service.mal));
+      await pumpEventQueue();
+
+      expect(cubit.state.recentlyReleased.$1, isFalse);
+      expect(
+        cubit.state.recentlyReleasedFailed,
+        isTrue,
+        reason: 'a failed read must show an error with retry, not an endless skeleton',
+      );
+
+      when(() => animeRepository.getRecentlyReleasedAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => (true, <Anime>[AnimeModel.empty().copyWith(id: 9)]));
+      await cubit.retryRecentlyReleased();
+      await pumpEventQueue();
+
+      expect(cubit.state.recentlyReleasedFailed, isFalse);
+      expect(cubit.state.recentlyReleased.$1, isTrue);
+      expect(cubit.state.recentlyReleased.$2.single.id, 9);
+      verify(() => animeRepository.getRecentlyReleasedAnimes(1, any(), ignoreCache: true)).called(1);
+    });
+
+    test('a thrown transport error also marks the row failed', () async {
+      when(() => animeRepository.getPopularAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenThrow(Exception('timeout'));
+      cubit = buildCubit();
+      userStreamController.add(userWith(Service.mal));
+      await pumpEventQueue();
+
+      expect(cubit.state.popularFailed, isTrue);
+      expect(cubit.state.popular.$1, isFalse);
+    });
+  });
+
+  group('AnimeCubit retry and switch safety', () {
+    test('a retry result is dropped when the metadata service changed meanwhile', () async {
+      when(() => animeRepository.getRecentlyReleasedAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => (false, <Anime>[]));
+      cubit = buildCubit();
+      userStreamController.add(userWith(Service.mal));
+      await pumpEventQueue();
+      expect(cubit.state.recentlyReleasedFailed, isTrue);
+
+      final Completer<(bool, List<Anime>)> retryResult = Completer<(bool, List<Anime>)>();
+      when(() => animeRepository.getRecentlyReleasedAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) => retryResult.future);
+      final Future<void> pendingRetry = cubit.retryRecentlyReleased();
+      await pumpEventQueue();
+
+      // The metadata service switches while the retry is in flight.
+      userStreamController.add(userWith(Service.anilist));
+      await pumpEventQueue();
+      retryResult.complete((true, <Anime>[AnimeModel.empty().copyWith(id: 777)]));
+      await pendingRetry;
+      await pumpEventQueue();
+
+      expect(
+        cubit.state.recentlyReleased.$2.any((Anime a) => a.id == 777),
+        isFalse,
+        reason: 'the old provider retry result must not overwrite the new provider',
+      );
+    });
+
+    test('a metadata-service switch shows the carousel skeleton while refetching', () async {
+      final Completer<(bool, List<Anime>)> gated = Completer<(bool, List<Anime>)>();
+      bool gatedOnce = false;
+      when(() => animeRepository.getTrendingAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((Invocation invocation) {
+            final bool ignoreCache = invocation.namedArguments[#ignoreCache] as bool;
+            if (ignoreCache && !gatedOnce) {
+              gatedOnce = true;
+              return gated.future;
+            }
+            return Future<(bool, List<Anime>)>.value((true, rowsFrom(invocation.positionalArguments[1] as User)));
+          });
+      cubit = buildCubit();
+      userStreamController.add(userWith(Service.anilist));
+      await pumpEventQueue();
+      expect(cubit.state.isLoading, isFalse);
+
+      userStreamController.add(userWith(Service.mal));
+      await pumpEventQueue();
+      reloadStreamController.add(ReloadType.newMetadataService);
+      await pumpEventQueue();
+
+      expect(cubit.state.banners, isEmpty);
+      expect(
+        cubit.state.isLoading,
+        isTrue,
+        reason: 'the banner slot shows the skeleton during a service switch, not a collapsed band',
+      );
+
+      gated.complete((true, rowsFrom(userWith(Service.mal))));
+      await pumpEventQueue();
+      expect(cubit.state.isLoading, isFalse);
+    });
+  });
 }

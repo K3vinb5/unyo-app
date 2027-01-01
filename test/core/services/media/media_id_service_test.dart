@@ -5,6 +5,7 @@ import 'package:logger/logger.dart';
 
 // Internal dependencies
 import 'package:unyo/core/enums/service.dart';
+import 'package:unyo/core/services/api/http/http_exception.dart';
 import 'package:unyo/core/services/media/media_id_service.dart';
 import 'package:unyo/core/services/media/media_link_candidate.dart';
 import 'package:unyo/core/services/media/media_link_proposal.dart';
@@ -47,6 +48,7 @@ class FakeMediaMappingLookup implements MediaMappingLookup {
   int searchCalls = 0;
   int? lastProbedMalId;
   String? lastSearchTitle;
+  Object? searchError;
 
   @override
   Future<MediaLinkCandidate?> lookupByMalId(Service target, int malId) async {
@@ -59,6 +61,7 @@ class FakeMediaMappingLookup implements MediaMappingLookup {
   Future<List<MediaLinkCandidate>> searchCandidates(Service target, String title) async {
     searchCalls++;
     lastSearchTitle = title;
+    if (searchError != null) throw searchError!;
     return searchResults;
   }
 }
@@ -260,6 +263,33 @@ void main() {
 
       expect(source.proposal!.candidates, hasLength(MediaIdService.maxTitleSearchCandidates));
       expect(source.proposal!.candidates.first.nativeId, '55550');
+    });
+
+    test('a transport failure during mapping is not cached as unresolved and retries next time', () async {
+      lookup.searchError = HttpNetworkException('offline');
+
+      final MediaDetailsSource first = await service.detailsSource(
+        anilistAnime(idMal: 0),
+        userWith(metadataService: Service.shikimori),
+      );
+
+      expect(first.isUnresolved, isTrue, reason: 'the details page falls back to the record own provider');
+      expect(
+        await cache.getByNativeId(Service.anilist, '170942'),
+        isNull,
+        reason: 'a transport failure is not a proved miss, so no unresolved row is cached',
+      );
+      expect(lookup.searchCalls, 1);
+
+      lookup.searchError = null;
+      lookup.searchResults = <MediaLinkCandidate>[candidate('65261')];
+      final MediaDetailsSource second = await service.detailsSource(
+        anilistAnime(idMal: 0),
+        userWith(metadataService: Service.shikimori),
+      );
+
+      expect(lookup.searchCalls, 2, reason: 'the next open retries the mapping instead of staying poisoned');
+      expect(second.proposal, isNotNull);
     });
 
     test('a total miss is cached as unresolved so the page falls back', () async {

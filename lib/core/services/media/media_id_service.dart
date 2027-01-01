@@ -3,6 +3,7 @@ import 'package:logger/logger.dart';
 
 // Internal dependencies
 import 'package:unyo/core/di/locator.dart';
+import 'package:unyo/core/services/api/http/http_exception.dart';
 import 'package:unyo/core/enums/service.dart';
 import 'package:unyo/core/services/media/media_link_candidate.dart';
 import 'package:unyo/core/services/media/media_link_proposal.dart';
@@ -95,7 +96,11 @@ class _LinkResolution {
   final IdMapping? mapping;
   final List<MediaLinkCandidate> candidates;
 
-  const _LinkResolution({this.mapping, this.candidates = const <MediaLinkCandidate>[]});
+  /// Transport failure that interrupted the chain, if any. Never cached as an
+  /// `unresolved` row; entry reads rethrow it so an unread entry stays unread.
+  final HttpException? transportError;
+
+  const _LinkResolution({this.mapping, this.candidates = const <MediaLinkCandidate>[], this.transportError});
 }
 
 /// Bridges providers through the MAL id pivot (WP #61 decision 1 + 4).
@@ -216,6 +221,9 @@ class MediaIdService {
       title: MediaFields.searchTitle(anime),
       knownMalId: anime.idMal,
     );
+    if (resolution.transportError != null) {
+      throw resolution.transportError!;
+    }
     final IdMapping? mapping = resolution.mapping;
     if (mapping == null || !mapping.isResolved || mapping.service != userService) {
       _logger.w("Cannot resolve ${provenance.name}:${anime.id} to ${userService.name}");
@@ -223,6 +231,26 @@ class MediaIdService {
     }
     _logger.i("Resolved ${provenance.name}:${anime.id} to ${userService.name}:${mapping.nativeId}");
     return _usableNativeId(mapping.nativeId);
+  }
+
+  /// [anime]'s native id on [target] from the cache only — never a network
+  /// request or title search. Used for extension-choice lookups across a
+  /// metadata-provider switch.
+  Future<int?> cachedNativeIdForAnime(Anime anime, Service target) async {
+    final Service provenance = MediaProvenance.ofAnime(anime);
+    if (provenance == target) return _usableNativeId('${anime.id}');
+    final IdMapping? sourceMapping = await _cache.getByNativeId(provenance, '${anime.id}');
+    if (sourceMapping == null) return null;
+    if (sourceMapping.linkedService == target && sourceMapping.linkedNativeId != null) {
+      return _usableNativeId(sourceMapping.linkedNativeId);
+    }
+    if (sourceMapping.hasPivot) {
+      final IdMapping? targetMapping = await _cache.getByMalId(target, sourceMapping.malId!);
+      if (targetMapping != null && targetMapping.isResolved && targetMapping.service == target) {
+        return _usableNativeId(targetMapping.nativeId);
+      }
+    }
+    return null;
   }
 
   /// [manga]'s native id on [target], or null when no id carried by the
@@ -326,15 +354,38 @@ class MediaIdService {
       return _LinkResolution(mapping: await _confirmedLink(sourceMapping, target));
     }
 
-    final int? pivot = await _pivotFor(source, nativeId, sourceMapping, knownMalId);
-    if (pivot != null) {
-      final IdMapping? targetMapping = await _mappingForPivot(source, nativeId, target, pivot);
-      if (targetMapping != null) return _LinkResolution(mapping: targetMapping);
+    HttpException? transportError;
+    try {
+      final int? pivot = await _pivotFor(source, nativeId, sourceMapping, knownMalId);
+      if (pivot != null) {
+        final IdMapping? targetMapping = await _mappingForPivot(source, nativeId, target, pivot);
+        if (targetMapping != null) return _LinkResolution(mapping: targetMapping);
+      }
+    } on HttpException catch (e) {
+      // A transport failure is not a proved miss: keep going with the title
+      // search, and never cache it as `unresolved`.
+      _logger.w(
+        "Mapping lookup for ${source.name}:$nativeId to ${target.name} failed ($e); "
+        "continuing without caching an unresolved row",
+      );
+      transportError = e;
     }
 
     // Step 3: heuristic title search, gated behind a user confirmation.
-    final List<MediaLinkCandidate> candidates = await _titleSearch(target, title);
-    if (candidates.isNotEmpty) return _LinkResolution(candidates: candidates);
+    try {
+      final List<MediaLinkCandidate> candidates = await _titleSearch(target, title);
+      if (candidates.isNotEmpty) return _LinkResolution(candidates: candidates);
+    } on HttpException catch (e) {
+      _logger.w(
+        "Mapping title search for ${source.name}:$nativeId to ${target.name} failed ($e); "
+        "not caching an unresolved row",
+      );
+      transportError ??= e;
+    }
+
+    if (transportError != null) {
+      return _LinkResolution(transportError: transportError);
+    }
 
     final IdMapping unresolved = IdMapping(
       service: source,
