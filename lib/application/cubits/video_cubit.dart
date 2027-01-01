@@ -632,6 +632,10 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
 
   Future<void> _markEpisodeAsWatched() async {
     final int watchedThrough = episodeNumberOf(state.videoInfo);
+    if (watchedThrough < 1) {
+      _logger.d("Extras such as a preview are not list progress.");
+      return;
+    }
     if (state.mediaListEntry.progress >= watchedThrough) {
       _logger.d("Episode $watchedThrough is already marked as watched. No update needed.");
       return;
