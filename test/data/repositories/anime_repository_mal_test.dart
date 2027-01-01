@@ -448,6 +448,15 @@ void main() {
       expect(details.mediaListEntry.status, MediaListEntryModel.empty().status);
     });
 
+    test('a details payload without an id is a failed read, not an empty success', () async {
+      wire.answers = <Object>[(200, '{}')];
+
+      final (bool ok, AnimeDetails details) = await repository.getAnimeDetails(anime(id: 1), malUser());
+
+      expect(ok, isFalse, reason: 'no node means the read failed; the caller must not seed an empty entry');
+      expect(details.mediaListEntry.status, MediaListEntryModel.empty().status);
+    });
+
     test('a non-positive id skips the call instead of letting the service throw', () async {
       final (bool ok, AnimeDetails details) = await repository.getAnimeDetails(anime(id: 0), malUser());
 
@@ -633,6 +642,23 @@ void main() {
       expect(calendar['Monday']!.first.id, 9999, reason: '22:00 sorts before 23:30');
       expect(calendar['Monday']!.first.isAdult, isTrue);
       expect(calendar['Monday']!.last.id, 269);
+    });
+
+    test('stops at the first network failure and keeps the days already fetched', () async {
+      wire.answers = <Object>[
+        (200, jsonEncode(fixture('anime_schedule.json'))),
+        (503, '{"message":"upstream down"}'),
+        (200, jsonEncode(fixture('anime_schedule.json'))),
+      ];
+
+      final Map<String, List<Anime>> calendar = await repository.getCalendarReleases(1, malUser());
+
+      expect(wire.requests, hasLength(2), reason: 'weathering the remaining weekdays would be a hot retry loop');
+      expect(
+        wire.requests.map((RecordedMalRequest request) => request.url.queryParameters['filter']).toList(),
+        <String>['monday', 'tuesday'],
+      );
+      expect(calendar, isNotEmpty, reason: 'the Monday entries fetched before the failure are kept');
     });
 
     test('page 2 is empty because the Jikan week is fetched whole', () async {

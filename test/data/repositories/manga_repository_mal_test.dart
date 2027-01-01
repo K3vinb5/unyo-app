@@ -511,7 +511,13 @@ void main() {
       );
       expect(details.recommendedMangas.first.title.romaji, 'Berserk (2016)');
       expect(details.recommendedMangas.first.idMal, 3009);
+      expect(
+        details.recommendedMangas.first.coverImage,
+        'https://cdn.myanimelist.net/images/manga/2/3009l.jpg',
+        reason: 'the card cover comes from the related node main_picture subfield',
+      );
       expect(details.recommendedMangas.last.format, 'ONE_SHOT');
+      expect(wire.requests, hasLength(1), reason: 'related details ride the same request, within the rate limit');
     });
 
     test('a non-MyAnimeList user reads details anonymously and gets the empty entry', () async {

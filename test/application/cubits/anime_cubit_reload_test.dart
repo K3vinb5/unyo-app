@@ -281,4 +281,40 @@ void main() {
       expect(cubit.state.banners.map((Anime anime) => anime.id), <int>[1]);
     });
   });
+
+  group('AnimeCubit catalogue failures', () {
+    test('a failed browse read sets the failed flag and retry refetches with ignoreCache', () async {
+      when(() => animeRepository.getRecentlyReleasedAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => (false, <Anime>[]));
+      cubit = buildCubit();
+      userStreamController.add(userWith(Service.mal));
+      await pumpEventQueue();
+
+      expect(cubit.state.recentlyReleased.$1, isFalse);
+      expect(cubit.state.recentlyReleasedFailed, isTrue,
+          reason: 'a failed read must show an error with retry, not an endless skeleton');
+
+      when(() => animeRepository.getRecentlyReleasedAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => (true, <Anime>[AnimeModel.empty().copyWith(id: 9)]));
+      await cubit.retryRecentlyReleased();
+      await pumpEventQueue();
+
+      expect(cubit.state.recentlyReleasedFailed, isFalse);
+      expect(cubit.state.recentlyReleased.$1, isTrue);
+      expect(cubit.state.recentlyReleased.$2.single.id, 9);
+      verify(() => animeRepository.getRecentlyReleasedAnimes(1, any(), ignoreCache: true)).called(1);
+    });
+
+    test('a thrown transport error also marks the row failed', () async {
+      when(() => animeRepository.getPopularAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenThrow(Exception('timeout'));
+      cubit = buildCubit();
+      userStreamController.add(userWith(Service.mal));
+      await pumpEventQueue();
+
+      expect(cubit.state.popularFailed, isTrue);
+      expect(cubit.state.popular.$1, isFalse);
+    });
+  });
+
 }

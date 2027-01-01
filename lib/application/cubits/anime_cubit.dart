@@ -44,8 +44,7 @@ class AnimeCubit extends Cubit<AnimeState> with EffectMixin<AnimeState> {
     this._selectedAnimeAdvancedSearchGenresFilters,
     this._selectedMediaListNotifier,
     this._reloadNotifier,
-  )
-    : super(
+  ) : super(
         AnimeState(
           recentlyReleased: (false, []),
           popular: (false, []),
@@ -88,7 +87,9 @@ class AnimeCubit extends Cubit<AnimeState> with EffectMixin<AnimeState> {
         emit(state.copyWith(userLoaded: true, isLoading: false));
       }
     });
-    _reloadSubscription = _reloadNotifier.reloadStream.listen((reloadType) async {
+    _reloadSubscription = _reloadNotifier.reloadStream.listen((
+      reloadType,
+    ) async {
       if (reloadType != ReloadType.newMetadataService) {
         return;
       }
@@ -206,16 +207,26 @@ class AnimeCubit extends Cubit<AnimeState> with EffectMixin<AnimeState> {
     pushRouteEffect(path: "/animedetails");
   }
 
-  Future<void> _fetchRecentlyReleased(int page, User loggedUser, {bool ignoreCache = false}) async {
+  Future<void> _fetchRecentlyReleased(
+    int page,
+    User loggedUser, {
+    bool ignoreCache = false,
+  }) async {
     try {
       _logger.i("Fetching recently released anime");
       (bool, List<Anime>) recentlyReleased = await _animeRepository
-          .getRecentlyReleasedAnimes(page, loggedUser, ignoreCache: ignoreCache);
+          .getRecentlyReleasedAnimes(
+            page,
+            loggedUser,
+            ignoreCache: ignoreCache,
+          );
       if (isClosed) return;
-      emit(state.copyWith(
-        recentlyReleased: recentlyReleased,
-        recentlyReleasedFailed: !recentlyReleased.$1,
-      ));
+      emit(
+        state.copyWith(
+          recentlyReleased: recentlyReleased,
+          recentlyReleasedFailed: !recentlyReleased.$1,
+        ),
+      );
     } on HttpServerException catch (e, stackTrace) {
       if (!isClosed) emit(state.copyWith(recentlyReleasedFailed: true));
       handleError(
@@ -232,30 +243,42 @@ class AnimeCubit extends Cubit<AnimeState> with EffectMixin<AnimeState> {
     }
   }
 
-  Future<void> _fetchTrending(int page, User loggedUser, {bool ignoreCache = false}) async {
+  Future<void> _fetchTrending(
+    int page,
+    User loggedUser, {
+    bool ignoreCache = false,
+  }) async {
     try {
       _logger.i("Fetching trending anime");
-      (bool, List<Anime>) trending = await _animeRepository
-          .getTrendingAnimes(page, loggedUser, ignoreCache: ignoreCache);
+      (bool, List<Anime>) trending = await _animeRepository.getTrendingAnimes(
+        page,
+        loggedUser,
+        ignoreCache: ignoreCache,
+      );
       if (isClosed) return;
       // The home carousel prefers titles that ship a real banner: a cover is
       // only the fallback when the provider has no banners at all (MAL/Jikan
       // v4 always answers `bannerImage: ''`), and the carousel paints that
       // fallback as a contained poster, never a stretched banner.
-      final List<Anime> withBanners =
-          trending.$2.where((Anime anime) => anime.bannerImage.isNotEmpty).toList();
+      final List<Anime> withBanners = trending.$2
+          .where((Anime anime) => anime.bannerImage.isNotEmpty)
+          .toList();
       final List<Anime> heroCandidates = withBanners.isNotEmpty
           ? withBanners
-          : trending.$2.where((Anime anime) => anime.coverImage.isNotEmpty).toList();
+          : trending.$2
+                .where((Anime anime) => anime.coverImage.isNotEmpty)
+                .toList();
       final List<Anime> banners = heroCandidates.sublist(
         0,
         heroCandidates.length > 20 ? 20 : heroCandidates.length,
       );
-      emit(state.copyWith(
-        trending: trending,
-        trendingFailed: !trending.$1,
-        banners: page == 1 && trending.$1 ? banners : state.banners,
-      ));
+      emit(
+        state.copyWith(
+          trending: trending,
+          trendingFailed: !trending.$1,
+          banners: page == 1 && trending.$1 ? banners : state.banners,
+        ),
+      );
     } on HttpServerException catch (e, stackTrace) {
       if (!isClosed) emit(state.copyWith(trendingFailed: true));
       handleError(
@@ -269,11 +292,18 @@ class AnimeCubit extends Cubit<AnimeState> with EffectMixin<AnimeState> {
     }
   }
 
-  Future<void> _fetchPopular(int page, User loggedUser, {bool ignoreCache = false}) async {
+  Future<void> _fetchPopular(
+    int page,
+    User loggedUser, {
+    bool ignoreCache = false,
+  }) async {
     try {
       _logger.i("Fetching popular anime");
-      (bool, List<Anime>) popular = await _animeRepository
-          .getPopularAnimes(page, loggedUser, ignoreCache: ignoreCache);
+      (bool, List<Anime>) popular = await _animeRepository.getPopularAnimes(
+        page,
+        loggedUser,
+        ignoreCache: ignoreCache,
+      );
       if (isClosed) return;
       emit(state.copyWith(popular: popular, popularFailed: !popular.$1));
     } on HttpServerException catch (e, stackTrace) {
@@ -289,16 +319,26 @@ class AnimeCubit extends Cubit<AnimeState> with EffectMixin<AnimeState> {
     }
   }
 
-  Future<void> _fetchRecentlyCompleted(int page, User loggedUser, {bool ignoreCache = false}) async {
+  Future<void> _fetchRecentlyCompleted(
+    int page,
+    User loggedUser, {
+    bool ignoreCache = false,
+  }) async {
     try {
       _logger.i("Fetching recently completed anime");
       (bool, List<Anime>) recentlyCompleted = await _animeRepository
-          .getRecentlyCompletedAnimes(page, loggedUser, ignoreCache: ignoreCache);
+          .getRecentlyCompletedAnimes(
+            page,
+            loggedUser,
+            ignoreCache: ignoreCache,
+          );
       if (isClosed) return;
-      emit(state.copyWith(
-        recentlyCompleted: recentlyCompleted,
-        recentlyCompletedFailed: !recentlyCompleted.$1,
-      ));
+      emit(
+        state.copyWith(
+          recentlyCompleted: recentlyCompleted,
+          recentlyCompletedFailed: !recentlyCompleted.$1,
+        ),
+      );
     } on HttpServerException catch (e, stackTrace) {
       if (!isClosed) emit(state.copyWith(recentlyCompletedFailed: true));
       handleError(
@@ -315,11 +355,18 @@ class AnimeCubit extends Cubit<AnimeState> with EffectMixin<AnimeState> {
     }
   }
 
-  Future<void> _fetchUpcoming(int page, User loggedUser, {bool ignoreCache = false}) async {
+  Future<void> _fetchUpcoming(
+    int page,
+    User loggedUser, {
+    bool ignoreCache = false,
+  }) async {
     try {
       _logger.i("Fetching upcoming anime");
-      (bool, List<Anime>) upcoming = await _animeRepository
-          .getUpcomingAnimes(page, loggedUser, ignoreCache: ignoreCache);
+      (bool, List<Anime>) upcoming = await _animeRepository.getUpcomingAnimes(
+        page,
+        loggedUser,
+        ignoreCache: ignoreCache,
+      );
       if (isClosed) return;
       emit(state.copyWith(upcoming: upcoming, upcomingFailed: !upcoming.$1));
     } on HttpServerException catch (e, stackTrace) {

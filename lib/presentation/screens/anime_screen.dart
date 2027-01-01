@@ -53,7 +53,6 @@ class _AnimeListener extends StatelessWidget {
 }
 
 class _AnimeView extends StatefulWidget {
-
   const _AnimeView();
 
   @override
@@ -98,118 +97,141 @@ class _AnimeViewState extends State<_AnimeView> {
                   onTapAnime: context.read<AnimeCubit>().navigateToAnimeDetails,
                 ),
               },
-              const SizedBox(height: 40,),
+              const SizedBox(height: 40),
               SizedBox(
                 height: 90,
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     MediaButton(
-                      onPressed: () => context.read<AnimeCubit>().navigateToCalendar(context),
-                      image:
-                          state.banners.isNotEmpty ? state.banners[0].heroArt : "",
+                      onPressed: () => context
+                          .read<AnimeCubit>()
+                          .navigateToCalendar(context),
+                      image: state.banners.isNotEmpty
+                          ? state.banners[0].heroArt
+                          : "",
                       text: context.tr('common_calendar'),
                     ),
-                    const SizedBox(width: 30,),
+                    const SizedBox(width: 30),
                     MediaButton(
-                      onPressed: () => context.read<AnimeCubit>().navigateToAdvancedSearch(context),
-                      image:
-                          state.banners.length > 1 ? state.banners[1].heroArt : "",
+                      onPressed: () => context
+                          .read<AnimeCubit>()
+                          .navigateToAdvancedSearch(context),
+                      image: state.banners.length > 1
+                          ? state.banners[1].heroArt
+                          : "",
                       text: context.tr('common_advanced_search'),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 40,),
+              const SizedBox(height: 40),
               state.recentlyReleased.$1
-                ? CardRowFrame.browse(
-                    child: AnimeCardList(
-                      listTitle: context.tr('common_recently_released'),
-                      animeList: state.recentlyReleased.$2,
-                      controller: recentlyReleasedController,
-                      onPressed: context.read<AnimeCubit>().navigateToAnimeDetails,
-                      loadMore: false,
-                    ),
-                  )
-                : state.recentlyReleasedFailed
-                    ? CardRowFrame.browse(
-                      child: CatalogueErrorRetry(
-                        onRetry: () => context.read<AnimeCubit>().retryRecentlyReleased(),
+                  ? CardRowFrame.browse(
+                      child: AnimeCardList(
+                        listTitle: context.tr('common_recently_released'),
+                        animeList: state.recentlyReleased.$2,
+                        controller: recentlyReleasedController,
+                        onPressed: context
+                            .read<AnimeCubit>()
+                            .navigateToAnimeDetails,
+                        loadMore: false,
                       ),
                     )
-                    : const CardRowFrame.browse(child: CardRowSkeleton()),
+                  : state.recentlyReleasedFailed
+                  ? CardRowFrame.browse(
+                      child: CatalogueErrorRetry(
+                        onRetry: () =>
+                            context.read<AnimeCubit>().retryRecentlyReleased(),
+                      ),
+                    )
+                  : const CardRowFrame.browse(child: CardRowSkeleton()),
               const SizedBox(height: 30),
               state.trending.$1
-                ? CardRowFrame.browse(
-                    child: AnimeCardList(
-                      listTitle: context.tr('common_trending_animes'),
-                      animeList: state.trending.$2,
-                      controller: trendingController,
-                      onPressed: context.read<AnimeCubit>().navigateToAnimeDetails,
-                      loadMore: false,
-                    ),
-                  )
-                : state.trendingFailed
-                    ? CardRowFrame.browse(
-                      child: CatalogueErrorRetry(
-                        onRetry: () => context.read<AnimeCubit>().retryTrending(),
+                  ? CardRowFrame.browse(
+                      child: AnimeCardList(
+                        listTitle: context.tr('common_trending_animes'),
+                        animeList: state.trending.$2,
+                        controller: trendingController,
+                        onPressed: context
+                            .read<AnimeCubit>()
+                            .navigateToAnimeDetails,
+                        loadMore: false,
                       ),
                     )
-                    : const CardRowFrame.browse(child: CardRowSkeleton()),
+                  : state.trendingFailed
+                  ? CardRowFrame.browse(
+                      child: CatalogueErrorRetry(
+                        onRetry: () =>
+                            context.read<AnimeCubit>().retryTrending(),
+                      ),
+                    )
+                  : const CardRowFrame.browse(child: CardRowSkeleton()),
               const SizedBox(height: 30),
               state.recentlyCompleted.$1
-                ? CardRowFrame.browse(
-                    child: AnimeCardList(
-                      listTitle: context.tr('common_recently_completed_animes'),
-                      animeList: state.recentlyCompleted.$2,
-                      controller: recentlyCompletedController,
-                      onPressed: context.read<AnimeCubit>().navigateToAnimeDetails,
-                      loadMore: false,
-                    ),
-                  )
-                : state.recentlyCompletedFailed
-                    ? CardRowFrame.browse(
-                      child: CatalogueErrorRetry(
-                        onRetry: () => context.read<AnimeCubit>().retryRecentlyCompleted(),
+                  ? CardRowFrame.browse(
+                      child: AnimeCardList(
+                        listTitle: context.tr(
+                          'common_recently_completed_animes',
+                        ),
+                        animeList: state.recentlyCompleted.$2,
+                        controller: recentlyCompletedController,
+                        onPressed: context
+                            .read<AnimeCubit>()
+                            .navigateToAnimeDetails,
+                        loadMore: false,
                       ),
                     )
-                    : const CardRowFrame.browse(child: CardRowSkeleton()),
+                  : state.recentlyCompletedFailed
+                  ? CardRowFrame.browse(
+                      child: CatalogueErrorRetry(
+                        onRetry: () =>
+                            context.read<AnimeCubit>().retryRecentlyCompleted(),
+                      ),
+                    )
+                  : const CardRowFrame.browse(child: CardRowSkeleton()),
               const SizedBox(height: 30),
               state.popular.$1
-                ? CardRowFrame.browse(
-                    child: AnimeCardList(
-                      listTitle: context.tr('common_popular_animes'),
-                      animeList: state.popular.$2,
-                      controller: popularController,
-                      onPressed: context.read<AnimeCubit>().navigateToAnimeDetails,
-                      loadMore: false,
-                    ),
-                  )
-                : state.popularFailed
-                    ? CardRowFrame.browse(
-                      child: CatalogueErrorRetry(
-                        onRetry: () => context.read<AnimeCubit>().retryPopular(),
+                  ? CardRowFrame.browse(
+                      child: AnimeCardList(
+                        listTitle: context.tr('common_popular_animes'),
+                        animeList: state.popular.$2,
+                        controller: popularController,
+                        onPressed: context
+                            .read<AnimeCubit>()
+                            .navigateToAnimeDetails,
+                        loadMore: false,
                       ),
                     )
-                    : const CardRowFrame.browse(child: CardRowSkeleton()),
+                  : state.popularFailed
+                  ? CardRowFrame.browse(
+                      child: CatalogueErrorRetry(
+                        onRetry: () =>
+                            context.read<AnimeCubit>().retryPopular(),
+                      ),
+                    )
+                  : const CardRowFrame.browse(child: CardRowSkeleton()),
               const SizedBox(height: 30),
               state.upcoming.$1
-                ? CardRowFrame.browse(
-                    child: AnimeCardList(
-                      listTitle: context.tr('common_upcoming_animes'),
-                      animeList: state.upcoming.$2,
-                      controller: upcomingController,
-                      onPressed: context.read<AnimeCubit>().navigateToAnimeDetails,
-                      loadMore: false,
-                    ),
-                  )
-                : state.upcomingFailed
-                    ? CardRowFrame.browse(
-                      child: CatalogueErrorRetry(
-                        onRetry: () => context.read<AnimeCubit>().retryUpcoming(),
+                  ? CardRowFrame.browse(
+                      child: AnimeCardList(
+                        listTitle: context.tr('common_upcoming_animes'),
+                        animeList: state.upcoming.$2,
+                        controller: upcomingController,
+                        onPressed: context
+                            .read<AnimeCubit>()
+                            .navigateToAnimeDetails,
+                        loadMore: false,
                       ),
                     )
-                    : const CardRowFrame.browse(child: CardRowSkeleton()),
+                  : state.upcomingFailed
+                  ? CardRowFrame.browse(
+                      child: CatalogueErrorRetry(
+                        onRetry: () =>
+                            context.read<AnimeCubit>().retryUpcoming(),
+                      ),
+                    )
+                  : const CardRowFrame.browse(child: CardRowSkeleton()),
             ],
           ),
         );

@@ -22,10 +22,7 @@ class CatalogueErrorRetry extends StatelessWidget {
             Text(
               context.tr('error_catalogue_load_failed'),
               textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 16,
-                color: colors.tertiary,
-              ),
+              style: TextStyle(fontSize: 16, color: colors.tertiary),
             ),
             const SizedBox(height: 12),
             DarkUnyoButton(

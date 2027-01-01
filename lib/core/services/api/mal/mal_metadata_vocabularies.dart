@@ -200,19 +200,27 @@ abstract final class MalMetadataVocabularies {
   };
 
   /// Genre labels for the dropdown, sorted by name.
-  static List<String> get animeGenreNames => animeGenreIdsByName.keys.toList()..sort();
+  static List<String> get animeGenreNames =>
+      animeGenreIdsByName.keys.toList()..sort();
 
-  static List<String> get mangaGenreNames => mangaGenreIdsByName.keys.toList()..sort();
+  static List<String> get mangaGenreNames =>
+      mangaGenreIdsByName.keys.toList()..sort();
 
   /// Labels → the comma-joined id list Jikan's `genres=` accepts, or `null` when
   /// nothing matches (an empty filter means "do not filter").
   static String? genreIdsFor(List<String> labels, {required bool manga}) {
-    final Map<String, int> table = manga ? mangaGenreIdsByName : animeGenreIdsByName;
+    final Map<String, int> table = manga
+        ? mangaGenreIdsByName
+        : animeGenreIdsByName;
     final List<int> ids = <int>[];
     for (final String label in labels) {
-      final int? id = table[label.trim()] ??
+      final int? id =
+          table[label.trim()] ??
           table.entries
-              .where((MapEntry<String, int> entry) => entry.key.toLowerCase() == label.trim().toLowerCase())
+              .where(
+                (MapEntry<String, int> entry) =>
+                    entry.key.toLowerCase() == label.trim().toLowerCase(),
+              )
               .map((MapEntry<String, int> entry) => entry.value)
               .firstOrNull;
       if (id != null && !ids.contains(id)) ids.add(id);
@@ -285,7 +293,10 @@ abstract final class MalMetadataVocabularies {
   /// `order_by`/`sort` pair, or `null` for an option Jikan does not define
   /// (both parameters are then dropped and Jikan's own order stands).
   static ({String orderBy, String direction})? orderFor(String sort) {
-    final String normalized = sort.trim().toLowerCase().replaceAll(RegExp(r'[\s-]+'), '_');
+    final String normalized = sort.trim().toLowerCase().replaceAll(
+      RegExp(r'[\s-]+'),
+      '_',
+    );
     if (normalized.isEmpty) return null;
     final bool descending = normalized.endsWith('_desc');
     final String base = normalized.replaceAll(RegExp(r'_(asc|desc)$'), '');
@@ -295,7 +306,10 @@ abstract final class MalMetadataVocabularies {
     // sort, "Popularity" means most members, always descending.
     if (base == 'popularity') return (orderBy: 'members', direction: 'desc');
     for (final MapEntry<String, String> entry in animeSortLabels.entries) {
-      final String label = entry.key.toLowerCase().replaceAll(RegExp(r'[\s-]+'), '_');
+      final String label = entry.key.toLowerCase().replaceAll(
+        RegExp(r'[\s-]+'),
+        '_',
+      );
       if (label == base || entry.value == base) {
         return (orderBy: entry.value, direction: descending ? 'desc' : 'asc');
       }

@@ -21,49 +21,98 @@ void main() {
       expect(MalMetadataVocabularies.animeGenreIdsByName, hasLength(78));
     });
 
-    test('manga ids match /genres/manga and differ where MAL numbers differently', () {
-      expect(MalMetadataVocabularies.mangaGenreIdsByName['Seinen'], 41);
-      expect(MalMetadataVocabularies.mangaGenreIdsByName['Josei'], 42);
-      expect(MalMetadataVocabularies.mangaGenreIdsByName['Crossdressing'], 44);
-      expect(MalMetadataVocabularies.mangaGenreIdsByName['Suspense'], 45);
-      expect(MalMetadataVocabularies.mangaGenreIdsByName['Memoir'], 68);
-      expect(MalMetadataVocabularies.mangaGenreIdsByName['Urban Fantasy'], 83);
-      expect(MalMetadataVocabularies.mangaGenreIdsByName, hasLength(79));
-    });
+    test(
+      'manga ids match /genres/manga and differ where MAL numbers differently',
+      () {
+        expect(MalMetadataVocabularies.mangaGenreIdsByName['Seinen'], 41);
+        expect(MalMetadataVocabularies.mangaGenreIdsByName['Josei'], 42);
+        expect(
+          MalMetadataVocabularies.mangaGenreIdsByName['Crossdressing'],
+          44,
+        );
+        expect(MalMetadataVocabularies.mangaGenreIdsByName['Suspense'], 45);
+        expect(MalMetadataVocabularies.mangaGenreIdsByName['Memoir'], 68);
+        expect(
+          MalMetadataVocabularies.mangaGenreIdsByName['Urban Fantasy'],
+          83,
+        );
+        expect(MalMetadataVocabularies.mangaGenreIdsByName, hasLength(79));
+      },
+    );
 
-    test('genreIdsFor uses the anime or manga table, never one shared table', () {
-      expect(MalMetadataVocabularies.genreIdsFor(<String>['Seinen'], manga: false), '42');
-      expect(MalMetadataVocabularies.genreIdsFor(<String>['Seinen'], manga: true), '41');
-      expect(MalMetadataVocabularies.genreIdsFor(<String>['Josei'], manga: false), '43');
-      expect(MalMetadataVocabularies.genreIdsFor(<String>['Josei'], manga: true), '42');
-      expect(MalMetadataVocabularies.genreIdsFor(<String>['Suspense'], manga: false), '41');
-      expect(MalMetadataVocabularies.genreIdsFor(<String>['Suspense'], manga: true), '45');
-      expect(MalMetadataVocabularies.genreIdsFor(<String>['Action', 'Seinen'], manga: false), '1,42');
-      expect(MalMetadataVocabularies.genreIdsFor(<String>['Action', 'Seinen'], manga: true), '1,41');
-    });
+    test(
+      'genreIdsFor uses the anime or manga table, never one shared table',
+      () {
+        expect(
+          MalMetadataVocabularies.genreIdsFor(<String>['Seinen'], manga: false),
+          '42',
+        );
+        expect(
+          MalMetadataVocabularies.genreIdsFor(<String>['Seinen'], manga: true),
+          '41',
+        );
+        expect(
+          MalMetadataVocabularies.genreIdsFor(<String>['Josei'], manga: false),
+          '43',
+        );
+        expect(
+          MalMetadataVocabularies.genreIdsFor(<String>['Josei'], manga: true),
+          '42',
+        );
+        expect(
+          MalMetadataVocabularies.genreIdsFor(<String>[
+            'Suspense',
+          ], manga: false),
+          '41',
+        );
+        expect(
+          MalMetadataVocabularies.genreIdsFor(<String>[
+            'Suspense',
+          ], manga: true),
+          '45',
+        );
+        expect(
+          MalMetadataVocabularies.genreIdsFor(<String>[
+            'Action',
+            'Seinen',
+          ], manga: false),
+          '1,42',
+        );
+        expect(
+          MalMetadataVocabularies.genreIdsFor(<String>[
+            'Action',
+            'Seinen',
+          ], manga: true),
+          '1,41',
+        );
+      },
+    );
   });
 
   group('MalMetadataVocabularies.orderFor', () {
-    test('Popularity sorts by members descending, never by the popularity rank', () {
-      expect(
-        MalMetadataVocabularies.orderFor('Popularity_Desc'),
-        (orderBy: 'members', direction: 'desc'),
-      );
-      expect(
-        MalMetadataVocabularies.orderFor('POPULARITY_ASC'),
-        (orderBy: 'members', direction: 'desc'),
-      );
-    });
+    test(
+      'Popularity sorts by members descending, never by the popularity rank',
+      () {
+        expect(MalMetadataVocabularies.orderFor('Popularity_Desc'), (
+          orderBy: 'members',
+          direction: 'desc',
+        ));
+        expect(MalMetadataVocabularies.orderFor('POPULARITY_ASC'), (
+          orderBy: 'members',
+          direction: 'desc',
+        ));
+      },
+    );
 
     test('other sorts keep their column and direction', () {
-      expect(
-        MalMetadataVocabularies.orderFor('Score_Desc'),
-        (orderBy: 'score', direction: 'desc'),
-      );
-      expect(
-        MalMetadataVocabularies.orderFor('Members_Asc'),
-        (orderBy: 'members', direction: 'asc'),
-      );
+      expect(MalMetadataVocabularies.orderFor('Score_Desc'), (
+        orderBy: 'score',
+        direction: 'desc',
+      ));
+      expect(MalMetadataVocabularies.orderFor('Members_Asc'), (
+        orderBy: 'members',
+        direction: 'asc',
+      ));
       expect(MalMetadataVocabularies.orderFor('Unknown_Desc'), isNull);
     });
   });

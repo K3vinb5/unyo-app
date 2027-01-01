@@ -75,6 +75,7 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
   /// Resolved on first use so metadata-only tests can build this repository
   /// without the rate service registered (mirror of the Shikimori repos).
   MalUserRateService get _userRateService => sl<MalUserRateService>();
+
   /// The read transport; it takes the shared `MalRateLimiter` grant itself, so
   /// the repository never acquires the budget twice.
   MalMetadataService get _metadataService => sl<MalMetadataService>();
@@ -110,7 +111,9 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
     User loggedUser, {
     bool ignoreCache = false,
   }) async {
-    _logger.i("Fetching User Media List Entry from MyAnimeList for ${selectedAnime.title.userPreferred}");
+    _logger.i(
+      "Fetching User Media List Entry from MyAnimeList for ${selectedAnime.title.userPreferred}",
+    );
     final MalUserModel? account = _malAccount(loggedUser);
     if (account == null) return MediaListEntryModel.empty();
     return _userRateService.getEntry(
@@ -125,7 +128,9 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
   /// anonymously.
   MalUserModel? _malAccount(User loggedUser) {
     if (loggedUser is MalUserModel) return loggedUser;
-    _logger.w("Logged user ${loggedUser.name} is not a MyAnimeList account, skipping the list call");
+    _logger.w(
+      "Logged user ${loggedUser.name} is not a MyAnimeList account, skipping the list call",
+    );
     return null;
   }
 
@@ -209,7 +214,11 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
     return _rankingAnimes('upcoming', page, loggedUser);
   }
 
-  Future<(bool, List<Anime>)> _rankingAnimes(String rankingType, int page, User loggedUser) async {
+  Future<(bool, List<Anime>)> _rankingAnimes(
+    String rankingType,
+    int page,
+    User loggedUser,
+  ) async {
     try {
       final MalAnimeListEntity ranking = await _metadataService.getAnimeRanking(
         rankingType,
@@ -243,23 +252,28 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
     List<int>? genreIds,
   }) async {
     try {
-      final JikanMediaListEntity feed = await _metadataService.getJikanAnimeList(
-        q: q,
-        status: status,
-        type: type,
-        genreIds: genreIds,
-        orderBy: orderBy,
-        sort: direction,
-        nsfwAllowed: loggedUser.settings.enableNsfwContent,
-        page: page,
-        limit: jikanPageSize,
-      );
+      final JikanMediaListEntity feed = await _metadataService
+          .getJikanAnimeList(
+            q: q,
+            status: status,
+            type: type,
+            genreIds: genreIds,
+            orderBy: orderBy,
+            sort: direction,
+            nsfwAllowed: loggedUser.settings.enableNsfwContent,
+            page: page,
+            limit: jikanPageSize,
+          );
       return (true, _visible(_mapJikanNodes(feed), loggedUser));
     } on HttpServerException catch (e) {
-      _logger.e("Jikan $reason failed (${e.statusCode}), status=$status type=$type");
+      _logger.e(
+        "Jikan $reason failed (${e.statusCode}), status=$status type=$type",
+      );
       return (false, <Anime>[]);
     } on HttpException catch (e) {
-      _logger.e("Jikan $reason failed (${e.message}), status=$status type=$type");
+      _logger.e(
+        "Jikan $reason failed (${e.message}), status=$status type=$type",
+      );
       return (false, <Anime>[]);
     }
   }
@@ -276,7 +290,9 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
   List<Anime> _mapNodes(MalAnimeListEntity entity) {
     return entity.data
         .where((MalAnimeListEntityData entry) => entry.node.id > 0)
-        .map((MalAnimeListEntityData entry) => MalAnimeModel.fromNode(entry.node))
+        .map(
+          (MalAnimeListEntityData entry) => MalAnimeModel.fromNode(entry.node),
+        )
         .toList();
   }
 
@@ -284,7 +300,10 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
   /// the user opted in.
   List<Anime> _visible(List<Anime> animes, User loggedUser) {
     return animes
-        .where((Anime anime) => !anime.isAdult || loggedUser.settings.enableNsfwContent)
+        .where(
+          (Anime anime) =>
+              !anime.isAdult || loggedUser.settings.enableNsfwContent,
+        )
         .toList();
   }
 
@@ -298,24 +317,35 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
     User loggedUser, {
     Service? service,
   }) async {
-    _logger.i("Fetching Anime Details from MyAnimeList for ${selectedAnime.title.userPreferred}");
+    _logger.i(
+      "Fetching Anime Details from MyAnimeList for ${selectedAnime.title.userPreferred}",
+    );
     if (selectedAnime.id <= 0) {
-      _logger.w("MyAnimeList details need a positive native id (got ${selectedAnime.id}), skipping the call");
+      _logger.w(
+        "MyAnimeList details need a positive native id (got ${selectedAnime.id}), skipping the call",
+      );
       return (false, MalAnimeDetailsModel.empty());
     }
     final MalUserModel? account = _malAccount(loggedUser);
     try {
-      final MalAnimeNode node = await _metadataService.getAnimeDetails(selectedAnime.id, account);
+      final MalAnimeNode node = await _metadataService.getAnimeDetails(
+        selectedAnime.id,
+        account,
+      );
       if (node.id <= 0) {
         _logger.w("MyAnimeList answered no anime for ${selectedAnime.id}");
         return (false, MalAnimeDetailsModel.empty());
       }
       return (true, MalAnimeDetailsModel.fromNode(node));
     } on HttpServerException catch (e) {
-      _logger.e("MyAnimeList details for ${selectedAnime.id} failed (${e.statusCode})");
+      _logger.e(
+        "MyAnimeList details for ${selectedAnime.id} failed (${e.statusCode})",
+      );
       return (false, MalAnimeDetailsModel.empty());
     } on HttpException catch (e) {
-      _logger.e("MyAnimeList details for ${selectedAnime.id} failed (${e.message})");
+      _logger.e(
+        "MyAnimeList details for ${selectedAnime.id} failed (${e.message})",
+      );
       return (false, MalAnimeDetailsModel.empty());
     }
   }
@@ -329,7 +359,9 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
   /// Jikan's `/anime` search cannot filter by either (the seasonal endpoint is a
   /// separate call), so the screen does not offer them.
   @override
-  Future<Map<String, (bool, List<String>)>> getUserAnimeAdvancedSearchFilters(User loggedUser) async {
+  Future<Map<String, (bool, List<String>)>> getUserAnimeAdvancedSearchFilters(
+    User loggedUser,
+  ) async {
     return MalMetadataVocabularies.animeFilterMap();
   }
 
@@ -358,11 +390,18 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
     final String? genreIds = selectedGenres.isEmpty
         ? null
         : MalMetadataVocabularies.genreIdsFor(selectedGenres, manga: false);
-    final ({String orderBy, String direction})? order = MalMetadataVocabularies.orderFor(sort);
+    final ({String orderBy, String direction})? order =
+        MalMetadataVocabularies.orderFor(sort);
     final (bool _, List<Anime> results) = await _jikanAnimes(
       q: query.trim().isEmpty ? null : query.trim(),
-      status: _wireChoice(selectedAiringStatus, MalMetadataVocabularies.animeStatusLabels),
-      type: _wireChoice(selectedFormat, MalMetadataVocabularies.animeFormatLabels),
+      status: _wireChoice(
+        selectedAiringStatus,
+        MalMetadataVocabularies.animeStatusLabels,
+      ),
+      type: _wireChoice(
+        selectedFormat,
+        MalMetadataVocabularies.animeFormatLabels,
+      ),
       genreIds: genreIds?.split(',').map(int.parse).toList(),
       orderBy: order?.orderBy,
       direction: order?.direction,
@@ -388,7 +427,9 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
     for (final String wire in labels.values) {
       if (wire == normalized) return wire;
     }
-    _logger.w("Unknown MyAnimeList anime filter value '$selected'; sending no filter");
+    _logger.w(
+      "Unknown MyAnimeList anime filter value '$selected'; sending no filter",
+    );
     return null;
   }
 
@@ -397,9 +438,16 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
   /// Mirror of the Shikimori/AniList carousel: popular page 1 → cover images,
   /// empty covers dropped, shuffled.
   @override
-  Future<List<String>> getMediaCoverImages(User loggedUser, {bool ignoreCache = false}) async {
+  Future<List<String>> getMediaCoverImages(
+    User loggedUser, {
+    bool ignoreCache = false,
+  }) async {
     _logger.i("Fetching Media Cover Images from MyAnimeList");
-    final (_, List<Anime> animes) = await getPopularAnimes(1, loggedUser, ignoreCache: ignoreCache);
+    final (_, List<Anime> animes) = await getPopularAnimes(
+      1,
+      loggedUser,
+      ignoreCache: ignoreCache,
+    );
     return animes
         .map((Anime anime) => anime.coverImage)
         .where((String coverImage) => coverImage != "")
@@ -425,19 +473,28 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
   /// filter at a time; a day that fails keeps the rest of the week. `page > 1` is empty for
   /// the same reason as Shikimori's unpaginated calendar.
   @override
-  Future<Map<String, List<Anime>>> getCalendarReleases(int page, User loggedUser) async {
+  Future<Map<String, List<Anime>>> getCalendarReleases(
+    int page,
+    User loggedUser,
+  ) async {
     if (page > 1) return <String, List<Anime>>{};
     _logger.i("Fetching MyAnimeList calendar releases (Jikan schedules)");
-    final List<({String day, String time, Anime anime})> dated = <({String day, String time, Anime anime})>[];
+    final List<({String day, String time, Anime anime})> dated =
+        <({String day, String time, Anime anime})>[];
     final Set<int> seen = <int>{};
     for (final String weekday in _weekdays) {
       try {
-        final JikanScheduleEntity schedule = await _metadataService.getSchedules(day: weekday);
+        final JikanScheduleEntity schedule = await _metadataService
+            .getSchedules(day: weekday);
         for (final JikanScheduleData entry in schedule.data) {
           if (entry.malId <= 0 || !seen.add(entry.malId)) continue;
           final String? day = _weekdayName(entry.broadcast.day);
           if (day == null) continue;
-          dated.add((day: day, time: entry.broadcast.time.trim(), anime: _calendarAnime(entry)));
+          dated.add((
+            day: day,
+            time: entry.broadcast.time.trim(),
+            anime: _calendarAnime(entry),
+          ));
         }
       } on HttpServerException catch (e) {
         _logger.w(
@@ -460,7 +517,8 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
   /// usable weekday (an undated card in a day-grid is worse than none).
   String? _weekdayName(String day) {
     String normalized = day.trim().toLowerCase();
-    if (normalized.endsWith('s')) normalized = normalized.substring(0, normalized.length - 1);
+    if (normalized.endsWith('s'))
+      normalized = normalized.substring(0, normalized.length - 1);
     if (!_weekdays.contains(normalized)) return null;
     return '${normalized[0].toUpperCase()}${normalized.substring(1)}';
   }
@@ -469,8 +527,9 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
   /// are not part of the trimmed schedule node, so they stay unset rather than
   /// invented; the id is the MAL-native id like every other MAL record.
   Anime _calendarAnime(JikanScheduleData entry) {
-    final String medium =
-        entry.images.jpg.imageUrl.isNotEmpty ? entry.images.jpg.imageUrl : entry.images.jpg.smallImageUrl;
+    final String medium = entry.images.jpg.imageUrl.isNotEmpty
+        ? entry.images.jpg.imageUrl
+        : entry.images.jpg.smallImageUrl;
     return MalAnimeModel.fromParts(
       id: entry.malId,
       title: entry.title,
@@ -503,22 +562,30 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
     final Map<String, List<({String time, Anime anime})>> byDay =
         <String, List<({String time, Anime anime})>>{};
     for (final ({String day, String time, Anime anime}) entry in dated) {
-      if (entry.anime.isAdult && !loggedUser.settings.enableNsfwContent) continue;
-      (byDay[entry.day] ??= <({String time, Anime anime})>[])
-          .add((time: entry.time, anime: entry.anime));
+      if (entry.anime.isAdult && !loggedUser.settings.enableNsfwContent)
+        continue;
+      (byDay[entry.day] ??= <({String time, Anime anime})>[]).add((
+        time: entry.time,
+        anime: entry.anime,
+      ));
     }
     final Map<String, List<Anime>> calendar = <String, List<Anime>>{};
     for (final String weekday in _weekdays) {
       final String key = '${weekday[0].toUpperCase()}${weekday.substring(1)}';
       final List<({String time, Anime anime})>? entries = byDay[key];
       if (entries == null || entries.isEmpty) continue;
-      entries.sort((({String time, Anime anime}) a, ({String time, Anime anime}) b) {
+      entries.sort((
+        ({String time, Anime anime}) a,
+        ({String time, Anime anime}) b,
+      ) {
         // Empty slots sort last; `HH:mm` compares correctly as a string.
         final String left = a.time.isEmpty ? '99:99' : a.time;
         final String right = b.time.isEmpty ? '99:99' : b.time;
         return left.compareTo(right);
       });
-      calendar[key] = entries.map((({String time, Anime anime}) entry) => entry.anime).toList();
+      calendar[key] = entries
+          .map((({String time, Anime anime}) entry) => entry.anime)
+          .toList();
     }
     return calendar;
   }

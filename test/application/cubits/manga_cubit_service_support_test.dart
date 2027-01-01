@@ -250,4 +250,39 @@ void main() {
       );
     });
   });
+
+  group('MangaCubit catalogue failures', () {
+    test('a failed browse read sets the failed flag and retry refetches with ignoreCache', () async {
+      when(() => mangaRepository.getPopularMangas(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => (false, <Manga>[]));
+      cubit = buildCubit();
+      userStreamController.add(userWith(Service.mal));
+      await pumpEventQueue();
+
+      expect(cubit.state.popularFailed, isTrue);
+      expect(cubit.state.popular.$1, isFalse);
+
+      when(() => mangaRepository.getPopularMangas(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => (true, <Manga>[MangaModel.empty().copyWith(id: 4)]));
+      await cubit.retryPopular();
+      await pumpEventQueue();
+
+      expect(cubit.state.popularFailed, isFalse);
+      expect(cubit.state.popular.$1, isTrue);
+      expect(cubit.state.popular.$2.single.id, 4);
+      verify(() => mangaRepository.getPopularMangas(1, any(), ignoreCache: true)).called(1);
+    });
+
+    test('a thrown transport error also marks the row failed', () async {
+      when(() => mangaRepository.getUpcomingMangas(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenThrow(Exception('503'));
+      cubit = buildCubit();
+      userStreamController.add(userWith(Service.mal));
+      await pumpEventQueue();
+
+      expect(cubit.state.upcomingFailed, isTrue);
+      expect(cubit.state.upcoming.$1, isFalse);
+    });
+  });
+
 }
