@@ -24,6 +24,7 @@ import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/core/services/api/dto/shikimori/shikimori_token_entity.dart';
 import 'package:unyo/core/services/api/shikimori/shikimori_auth_service.dart';
 import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
+import 'package:unyo/data/oauth/oauth_login_coordinator.dart';
 import 'package:unyo/data/repositories/user_repository_anilist.dart';
 import 'package:unyo/data/repositories/user_repository_shikimori.dart';
 import 'package:unyo/domain/entities/user/settings.dart';
@@ -484,6 +485,8 @@ void main() {
       final Box<AnilistUserModel> box = await Hive.openBox<AnilistUserModel>('anilistUsers');
       final UserRepositoryAnilist repo = newRepository();
       addTearDown(repo.closeLoginServer);
+      final List<OAuthLoginNotice> notices = <OAuthLoginNotice>[];
+      repo.loginNotices!.listen(notices.add);
       await bindLoginServer(repo.attemptCreateUser);
 
       final http.Response first = await http.get(
@@ -491,7 +494,10 @@ void main() {
       );
       expect(first.statusCode, 500);
       expect(first.body, contains("<h1>Sign-in to AniList didn't finish</h1>"));
+      expect(first.body, contains('start the sign-in again from Unyo'));
       expect(box.get('tester'), isNull);
+      expect(notices.any((OAuthLoginNotice n) =>
+          n.type == OAuthLoginNoticeType.failed && n.provider == 'AniList'), isTrue);
 
       final http.Response retry = await http.get(
         callbackUri('?code=good-code&state=$loginState'),
@@ -626,6 +632,8 @@ void main() {
         loginServerTimeout: const Duration(milliseconds: 100),
       );
       addTearDown(repo.closeLoginServer);
+      final List<OAuthLoginNotice> notices = <OAuthLoginNotice>[];
+      repo.loginNotices!.listen(notices.add);
 
       await bindLoginServer(repo.attemptCreateUser);
 
@@ -645,6 +653,55 @@ void main() {
       }
       expect(closedBy, isNotNull, reason: 'the timer must close a login nobody finishes');
       expect(closedBy, anyOf(isA<http.ClientException>(), isA<SocketException>()));
+      expect(notices.any((OAuthLoginNotice n) =>
+          n.type == OAuthLoginNoticeType.timedOut && n.provider == 'AniList'), isTrue);
+    });
+
+    test('two simultaneous valid AniList callbacks share one exchange', () async {
+      final LoginHttpService transport = LoginHttpService()
+        ..delayedCode = 'the-code'
+        ..exchangeGate = Completer<void>()
+        ..exchangeStarted = Completer<void>();
+      replaceHttp(transport);
+      final UserRepositoryAnilist repo = newRepository();
+      addTearDown(repo.closeLoginServer);
+      await bindLoginServer(repo.attemptCreateUser);
+
+      final Future<http.Response> first = http.get(
+        callbackUri('?code=the-code&state=$loginState'),
+      );
+      await transport.exchangeStarted!.future;
+      final Future<http.Response> second = http.get(
+        callbackUri('?code=the-code&state=$loginState'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      expect(transport.tokenExchanges, 1);
+      transport.exchangeGate!.complete();
+      final List<http.Response> responses =
+          await Future.wait(<Future<http.Response>>[first, second]);
+      for (final http.Response response in responses) {
+        expect(response.statusCode, 200, reason: response.body);
+        expect(response.body, contains('<h1>Signed in to AniList</h1>'));
+      }
+      expect(transport.tokenExchanges, 1);
+    });
+
+    test('a failed bind throws without opening the browser', () async {
+      final List<String> channelCalls = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/url_launcher'),
+        (MethodCall call) async {
+          channelCalls.add(call.method);
+          return true;
+        },
+      );
+      final HttpServer blocker = await HttpServer.bind('localhost', 9999);
+      addTearDown(blocker.close);
+      final UserRepositoryAnilist repo = newRepository();
+      addTearDown(repo.closeLoginServer);
+
+      await expectLater(repo.attemptCreateUser(), throwsA(isA<SocketException>()));
+      expect(channelCalls, isEmpty, reason: 'no browser when the callback port is unavailable');
     });
 
     /// WP #164: a brand-new account must browse through its own provider. The

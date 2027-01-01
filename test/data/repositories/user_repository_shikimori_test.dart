@@ -24,6 +24,7 @@ import 'package:unyo/core/services/api/http/http_service.dart';
 import 'package:unyo/core/services/api/shikimori/shikimori_auth_service.dart';
 import 'package:unyo/data/adapters/type_adapters/color_adapter.dart';
 import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
+import 'package:unyo/data/oauth/oauth_login_coordinator.dart';
 import 'package:unyo/data/repositories/user_repository_shikimori.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
 import 'package:unyo/domain/entities/media/manga.dart';
@@ -776,12 +777,17 @@ void main() {
     test('a failed token exchange shows the failure page and allows a retry', () async {
       final UserRepositoryShikimori loginRepository = await startLogin();
       addTearDown(loginRepository.closeLoginServer);
+      final List<OAuthLoginNotice> notices = <OAuthLoginNotice>[];
+      loginRepository.loginNotices!.listen(notices.add);
       loginAuth.failuresRemaining = 1;
 
       final (int first, String firstBody) =
           await getCallback(callbackUri('?code=bad-code&state=$loginState'));
       expect(first, 500, reason: firstBody);
       expect(firstBody, contains("<h1>Sign-in to Shikimori didn't finish</h1>"));
+      expect(firstBody, contains('start the sign-in again from Unyo'));
+      expect(notices.any((OAuthLoginNotice n) =>
+          n.type == OAuthLoginNoticeType.failed && n.provider == 'Shikimori'), isTrue);
       final Box<ShikimoriUserModel> box =
           await Hive.openBox<ShikimoriUserModel>(UserRepositoryShikimori.usersBoxName);
       expect(box.get('tester'), isNull);
@@ -852,6 +858,56 @@ void main() {
       expect(status, 200, reason: body);
       expect(box.get('tester')?.accessToken, 'access-new',
           reason: 'the old exchange must not clear the new attempt state or save over it');
+    });
+
+    test('an abandoned Shikimori login server is reaped by the timeout and reports it', () async {
+      final UserRepositoryShikimori loginRepository = UserRepositoryShikimori(
+        UserNotifier(),
+        UserNotifier(),
+        loginServerTimeout: const Duration(milliseconds: 100),
+        generateState: () => loginState,
+      );
+      addTearDown(loginRepository.closeLoginServer);
+      final List<OAuthLoginNotice> notices = <OAuthLoginNotice>[];
+      loginRepository.loginNotices!.listen(notices.add);
+      await bindLoginServer(loginRepository.attemptCreateUser);
+
+      Object? closedBy;
+      final DateTime deadline = DateTime.now().add(const Duration(seconds: 3));
+      while (DateTime.now().isBefore(deadline)) {
+        try {
+          await getCallback(callbackUri(''));
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        } catch (e) {
+          closedBy = e;
+          break;
+        }
+      }
+      expect(closedBy, isA<Object>(), reason: 'the timer must close a login nobody finishes');
+      expect(notices.any((OAuthLoginNotice n) =>
+          n.type == OAuthLoginNoticeType.timedOut && n.provider == 'Shikimori'), isTrue);
+    });
+
+    test('a failed bind throws without opening the browser', () async {
+      final List<String> channelCalls = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/url_launcher'),
+        (MethodCall call) async {
+          channelCalls.add(call.method);
+          return true;
+        },
+      );
+      final HttpServer blocker = await HttpServer.bind('localhost', 9999);
+      addTearDown(blocker.close);
+      final UserRepositoryShikimori repo = UserRepositoryShikimori(
+        UserNotifier(),
+        UserNotifier(),
+        generateState: () => loginState,
+      );
+      addTearDown(repo.closeLoginServer);
+
+      await expectLater(repo.attemptCreateUser(), throwsA(isA<SocketException>()));
+      expect(channelCalls, isEmpty, reason: 'no browser when the callback port is unavailable');
     });
 
     test('a valid code reaches the viewer query, returns 200 and then closes the server', () async {

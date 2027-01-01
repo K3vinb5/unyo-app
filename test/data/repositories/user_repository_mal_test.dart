@@ -29,6 +29,7 @@ import 'package:unyo/data/adapters/type_adapters/color_adapter.dart';
 import 'package:unyo/data/models/mal/media/mal_anime_model.dart';
 import 'package:unyo/data/models/mal/media/mal_manga_model.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
+import 'package:unyo/data/oauth/oauth_login_coordinator.dart';
 import 'package:unyo/data/repositories/user_repository_anilist.dart';
 import 'package:unyo/data/repositories/user_repository_mal.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
@@ -702,6 +703,8 @@ void main() {
         client: MockClient((http.Request request) async => http.Response('{}', 200, headers: <String, String>{'content-type': 'application/json; charset=utf-8'})),
       );
       addTearDown(repository.closeLoginServer);
+      final List<OAuthLoginNotice> notices = <OAuthLoginNotice>[];
+      repository.loginNotices!.listen(notices.add);
 
       await repository.attemptCreateUser();
       final Uri callback = Uri.parse('http://localhost:9998/mal-auth');
@@ -720,6 +723,8 @@ void main() {
       }
       expect(closedBy, isA<Object>(), reason: 'the timer must close a login nobody finishes');
       expect(closedBy, anyOf(isA<http.ClientException>(), isA<SocketException>()));
+      expect(notices.any((OAuthLoginNotice n) =>
+          n.type == OAuthLoginNoticeType.timedOut && n.provider == 'MyAnimeList'), isTrue);
     });
 
     test('a wrong state is rejected and a later valid state still logs in', () async {
@@ -803,6 +808,8 @@ void main() {
         }),
       );
       addTearDown(repository.closeLoginServer);
+      final List<OAuthLoginNotice> notices = <OAuthLoginNotice>[];
+      repository.loginNotices!.listen(notices.add);
 
       await repository.attemptCreateUser();
       final http.Response first = await http.get(
@@ -810,6 +817,9 @@ void main() {
       );
       expect(first.statusCode, 500);
       expect(first.body, contains("<h1>Sign-in to MyAnimeList didn't finish</h1>"));
+      expect(first.body, contains('start the sign-in again from Unyo'));
+      expect(notices.any((OAuthLoginNotice n) =>
+          n.type == OAuthLoginNoticeType.failed && n.provider == 'MyAnimeList'), isTrue);
 
       final http.Response retry = await http.get(
         Uri.parse('http://localhost:9998/mal-auth?code=good-code&state=${FixedPkceMalAuthService.state}'),

@@ -39,9 +39,9 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
 
   /// Failure/cancel/timeout reports from the OAuth callbacks. Nullable so a
   /// repository mock in tests that do not exercise the callback needs no stub.
-  StreamSubscription<OAuthLoginNotice>? _anilistLoginNoticeSubscription;
-  StreamSubscription<OAuthLoginNotice>? _shikimoriLoginNoticeSubscription;
-  StreamSubscription<OAuthLoginNotice>? _malLoginNoticeSubscription;
+  StreamSubscription<dynamic>? _anilistLoginNoticeSubscription;
+  StreamSubscription<dynamic>? _shikimoriLoginNoticeSubscription;
+  StreamSubscription<dynamic>? _malLoginNoticeSubscription;
 
   // Services
   final ColorImageService _colorImageService;
@@ -84,12 +84,21 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
   }
 
   void _init() {
-    _anilistLoginNoticeSubscription =
-        _listenForLoginNotice(_userRepositoryAnilist.loginNotices);
-    _shikimoriLoginNoticeSubscription =
-        _listenForLoginNotice(_userRepositoryShikimori.loginNotices);
-    _malLoginNoticeSubscription =
-        _listenForLoginNotice(_userRepositoryMal.loginNotices);
+    _anilistLoginNoticeSubscription = _listenForLoginNotice(
+      _userRepositoryAnilist.loginNotices,
+      _userRepositoryAnilist.loginCancellations,
+      'AniList',
+    );
+    _shikimoriLoginNoticeSubscription = _listenForLoginNotice(
+      _userRepositoryShikimori.loginNotices,
+      _userRepositoryShikimori.loginCancellations,
+      'Shikimori',
+    );
+    _malLoginNoticeSubscription = _listenForLoginNotice(
+      _userRepositoryMal.loginNotices,
+      _userRepositoryMal.loginCancellations,
+      'MyAnimeList',
+    );
     _newUserCreatedSubscription = _newUserNotifier.userStream.listen((
         newLoggedUser,
         ) {
@@ -116,24 +125,41 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
     });
   }
 
-  StreamSubscription<OAuthLoginNotice>? _listenForLoginNotice(Stream<OAuthLoginNotice>? stream) {
-    if (stream == null) return null;
-    return stream.listen((OAuthLoginNotice notice) {
-      _logger.i("${notice.provider} login notice: ${notice.type.name}");
-      final String key = switch (notice.type) {
-        OAuthLoginNoticeType.cancelled => 'error_login_cancelled',
-        OAuthLoginNoticeType.failed => 'error_login_failed',
-        OAuthLoginNoticeType.timedOut => 'error_login_timed_out',
-      };
-      final ContentType contentType = notice.type == OAuthLoginNoticeType.failed
-          ? ContentType.failure
-          : ContentType.warning;
-      showSnackBarEffect(
-        key,
-        titleArgs: <String, String>{'provider': notice.provider},
-        contentType: contentType,
-      );
-    });
+  StreamSubscription<dynamic>? _listenForLoginNotice(
+    Stream<OAuthLoginNotice>? notices,
+    Stream<String>? legacyCancellations,
+    String provider,
+  ) {
+    if (notices != null) {
+      return notices.listen(_showLoginNotice);
+    }
+    if (legacyCancellations != null) {
+      // Compatibility for mocks that only stub the older cancellation stream.
+      return legacyCancellations.listen((String _) {
+        _showLoginNotice(OAuthLoginNotice(
+          provider: provider,
+          type: OAuthLoginNoticeType.cancelled,
+        ));
+      });
+    }
+    return null;
+  }
+
+  void _showLoginNotice(OAuthLoginNotice notice) {
+    _logger.i("${notice.provider} login notice: ${notice.type.name}");
+    final String key = switch (notice.type) {
+      OAuthLoginNoticeType.cancelled => 'error_login_cancelled',
+      OAuthLoginNoticeType.failed => 'error_login_failed',
+      OAuthLoginNoticeType.timedOut => 'error_login_timed_out',
+    };
+    final ContentType contentType = notice.type == OAuthLoginNoticeType.failed
+        ? ContentType.failure
+        : ContentType.warning;
+    showSnackBarEffect(
+      key,
+      titleArgs: <String, String>{'provider': notice.provider},
+      contentType: contentType,
+    );
   }
 
   void initiateAccountCreation(BuildContext context) async {
