@@ -60,6 +60,9 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
   final PlaybackSession Function()? _playbackSessionFactory;
   final Future<List<CastDevice>> Function()? _castDevicesLoader;
 
+  /// mDNS cast discovery. Injectable so tests never touch the network.
+  final CastDiscoveryService _castDiscoveryService;
+
   // Notifiers / Subscriptions
   final UserNotifier _loggedUserNotifier;
   final VideoInfoNotifier _videoInfoNotifier;
@@ -106,11 +109,13 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
     this._animeRepository,
     this._reloadNotifier,
     this._videoDisplayModeStore, {
+    CastDiscoveryService? castDiscoveryService,
     @visibleForTesting VideoService Function(VideoInfo videoInfo, int episodeCount, num episodeNumber, num? extensionNumber)? videoServiceFactory,
     @visibleForTesting Future<List<ext.Video>> Function(Extension?, JSEpisode?)? videoListLoader,
     @visibleForTesting PlaybackSession Function()? playbackSessionFactory,
     @visibleForTesting Future<List<CastDevice>> Function()? castDevicesLoader,
-  }) : _videoServiceFactory = videoServiceFactory,
+  }) : _castDiscoveryService = castDiscoveryService ?? CastDiscoveryService(),
+       _videoServiceFactory = videoServiceFactory,
        _videoListLoader = videoListLoader,
        _playbackSessionFactory = playbackSessionFactory,
        _castDevicesLoader = castDevicesLoader,
@@ -474,7 +479,7 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
 
   Future<void> _getAvailableCastDevices() async {
     try {
-      List<CastDevice> availableCastDevices = await (_castDevicesLoader ?? () => CastDiscoveryService().search())();
+      List<CastDevice> availableCastDevices = await (_castDevicesLoader ?? _castDiscoveryService.search)();
       if (isClosed) return;
       emit(state.copyWith(availableCastDevices: availableCastDevices));
     } catch (e, stackTrace) {

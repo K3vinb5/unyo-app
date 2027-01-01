@@ -1,83 +1,98 @@
+// External dependencies
 import 'dart:async';
 
+import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:logger/logger.dart';
 import 'package:mocktail/mocktail.dart';
 
+// Internal dependencies
 import 'package:unyo/application/cubits/calendar_cubit.dart';
-import 'package:unyo/core/di/locator.dart';
-import 'package:unyo/core/enums/service.dart';
-import 'package:unyo/core/notification/anime_notifier.dart';
-import 'package:unyo/core/notification/media_list_notifier.dart';
-import 'package:unyo/core/notification/user_notifier.dart';
+import 'package:unyo/application/effects/app_effects.dart';
+import 'package:unyo/application/states/calendar_state.dart';
+import 'package:unyo/domain/entities/list/media_list.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
-import 'package:unyo/domain/entities/user/settings.dart';
 import 'package:unyo/domain/entities/user/user.dart';
 import 'package:unyo/domain/repositories/anime_repository.dart';
 
-class MockAnimeRepository extends Mock implements AnimeRepository {}
-
-class MockUserNotifier extends Mock implements UserNotifier {}
-
-class MockAnimeNotifier extends Mock implements AnimeNotifier {}
-
-class MockMediaListNotifier extends Mock implements MediaListNotifier {}
-
-class MockLogger extends Mock implements Logger {}
+import '../../support/fakes.dart';
+import '../../support/fixtures.dart';
+import '../../support/test_deps.dart';
 
 void main() {
-  late CalendarCubit cubit;
-  late MockAnimeRepository repository;
-  late MockUserNotifier userNotifier;
-  late StreamController<User> users;
-
-  final User user = const UserModel(
-    id: '1',
-    name: 'tester',
-    settings: SettingsModel(
-      userService: Service.mal,
-      metadataService: Service.mal,
-    ),
-    avatarImage: '',
-    bannerImage: '',
-  );
-
-  setUpAll(() {
-    registerFallbackValue(UserModel.empty());
-  });
+  late TestDeps deps;
+  late MockAnimeRepository animeRepository;
+  late StreamController<User> loggedUsers;
 
   setUp(() async {
-    await sl.reset();
-    sl.registerSingleton<Logger>(MockLogger());
-    repository = MockAnimeRepository();
-    userNotifier = MockUserNotifier();
-    users = StreamController<User>.broadcast();
-    addTearDown(users.close);
-    when(() => userNotifier.userStream).thenAnswer((_) => users.stream);
-    cubit = CalendarCubit(
-      repository,
-      userNotifier,
-      MockAnimeNotifier(),
-      MockMediaListNotifier(),
+    loggedUsers = StreamController<User>.broadcast();
+    deps = await TestDeps.setUp();
+    animeRepository = MockAnimeRepository();
+    deps.animeRepository = animeRepository;
+    when(() => deps.loggedUserNotifier.userStream).thenAnswer(
+      (_) => loggedUsers.stream,
     );
   });
 
   tearDown(() async {
-    await cubit.close();
+    await loggedUsers.close();
+    await TestDeps.tearDown();
   });
+
+  setUpAll(() => registerFallbackValue(Fixtures.emptyUser()));
+
+  Future<void> signIn(CalendarCubit cubit, User user) async {
+    loggedUsers.add(user);
+    await pumpEventQueue();
+  }
+
+  blocTest<CalendarCubit, CalendarState>(
+    'fetches the release calendar for the signed-in user',
+    build: () => deps.cubit<CalendarCubit>(),
+    setUp: () {
+      when(
+        () => animeRepository.getCalendarReleases(1, any()),
+      ).thenAnswer(
+        (_) async => <String, List<Anime>>{
+          'Monday': <Anime>[Fixtures.anime(id: 5)],
+        },
+      );
+    },
+    act: (CalendarCubit cubit) => signIn(cubit, Fixtures.anilistUser()),
+    verify: (CalendarCubit cubit) {
+      expect(cubit.state.animeCalendarReleases['Monday']!.single.id, 5);
+      expect(cubit.state.isLoading, isFalse);
+    },
+  );
+
+  blocTest<CalendarCubit, CalendarState>(
+    'a failed fetch reports a snackbar, marks failed and stops loading',
+    build: () => deps.cubit<CalendarCubit>(),
+    setUp: () {
+      when(
+        () => animeRepository.getCalendarReleases(1, any()),
+      ).thenThrow(Exception('offline'));
+    },
+    act: (CalendarCubit cubit) => signIn(cubit, Fixtures.anilistUser()),
+    verify: (CalendarCubit cubit) {
+      expect(cubit.state.failed, isTrue);
+      expect(cubit.state.effects.whereType<ShowSnackbarEffect>(), isNotEmpty);
+      expect(cubit.state.isLoading, isFalse);
+    },
+  );
 
   test(
     'a partly loaded calendar keeps its days and exposes the failure with retry',
     () async {
-      final List<Anime> monday = <Anime>[AnimeModel.empty().copyWith(id: 1)];
-      when(() => repository.getCalendarReleases(1, any())).thenThrow(
+      final List<Anime> monday = <Anime>[Fixtures.anime(id: 1)];
+      when(() => animeRepository.getCalendarReleases(1, any())).thenThrow(
         CalendarFetchException(<String, List<Anime>>{
           'Monday': monday,
         }, 'upstream down'),
       );
+      final CalendarCubit cubit = deps.cubit<CalendarCubit>();
+      addTearDown(cubit.close);
 
-      users.add(user);
-      await pumpEventQueue();
+      await signIn(cubit, Fixtures.anilistUser());
 
       expect(cubit.state.isLoading, isFalse);
       expect(cubit.state.failed, isTrue);
@@ -87,19 +102,35 @@ void main() {
         reason: 'days fetched before the failure are kept',
       );
 
-      when(() => repository.getCalendarReleases(1, any())).thenAnswer(
+      when(() => animeRepository.getCalendarReleases(1, any())).thenAnswer(
         (_) async => <String, List<Anime>>{
           'Monday': monday,
-          'Tuesday': <Anime>[AnimeModel.empty().copyWith(id: 2)],
+          'Tuesday': <Anime>[Fixtures.anime(id: 2)],
         },
       );
       await cubit.retry();
 
       expect(cubit.state.failed, isFalse);
+      expect(cubit.state.isLoading, isFalse);
       expect(cubit.state.animeCalendarReleases.keys, <String>[
         'Monday',
         'Tuesday',
       ]);
     },
   );
+
+  test('navigateToAnimeDetails pushes the details route', () async {
+    final CalendarCubit cubit = deps.cubit<CalendarCubit>();
+    addTearDown(cubit.close);
+
+    cubit.navigateToAnimeDetails(
+      Fixtures.anime(),
+      MediaListModel.empty(),
+    );
+
+    expect(
+      cubit.state.effects.whereType<PushRouteEffect>().single.routeName,
+      '/animedetails',
+    );
+  });
 }
