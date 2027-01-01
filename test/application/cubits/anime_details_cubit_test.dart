@@ -1466,6 +1466,88 @@ void main() {
       expect(previousStatus, 'PAUSED');
     }
 
+    test('a second save after a failed write still preserves untouched fields', () async {
+      stubCommon();
+      when(() => animeRepository.getAnimeDetails(any(), any(), service: any(named: 'service')))
+          .thenThrow(Exception('metadata down'));
+      when(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenThrow(Exception('read down'));
+      cubit = buildCubit();
+      await pumpEventQueue();
+      userStreamController.add(malUser().copyWith(
+        settings: (malUser().settings as SettingsModel).copyWith(metadataService: Service.anilist),
+      ));
+      await pumpEventQueue();
+      animeStreamController.add(firstAnime);
+      await pumpEventQueue();
+      await cubit.updateMediaListEntryScore(9);
+
+      const MediaListEntry live = MediaListEntryModel(
+        progress: 11,
+        progressVolumes: -1,
+        score: 5,
+        repeat: 2,
+        status: 'PAUSED',
+        startedAt: <String>['1', '1', '2020'],
+        completedAt: <String>['', '', ''],
+      );
+      when(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => live);
+      when(() => animeRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+          .thenThrow(HttpServerException(500, 'boom'));
+      final MockBuildContext buildContext = MockBuildContext();
+      when(() => buildContext.mounted).thenReturn(false);
+      await cubit.updateMediaListEntry(buildContext);
+
+      when(() => animeRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+          .thenAnswer((Invocation invocation) async => invocation.positionalArguments.first as MediaListEntry);
+      await cubit.updateMediaListEntry(buildContext);
+
+      final List<dynamic> written = verify(() => animeRepository.updateMediaListEntry(
+            captureAny(),
+            any(),
+            any(),
+            previousStatus: any(named: 'previousStatus'),
+          )).captured;
+      expect(written, hasLength(2));
+      for (final MediaListEntry entry in written.cast<MediaListEntry>()) {
+        expect(entry, (live as MediaListEntryModel).copyWith(score: 9));
+      }
+    });
+
+    test('a saved status is the baseline of the next save even when the reload fails', () async {
+      stubCommon();
+      when(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => entryWith(progress: 3, status: 'PAUSED'));
+      cubit = buildCubit();
+      await pumpEventQueue();
+      userStreamController.add(malUser().copyWith(
+        settings: (malUser().settings as SettingsModel).copyWith(metadataService: Service.anilist),
+      ));
+      await pumpEventQueue();
+      animeStreamController.add(firstAnime);
+      await pumpEventQueue();
+      when(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenThrow(Exception('reload down'));
+      when(() => animeRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+          .thenAnswer((Invocation invocation) async => invocation.positionalArguments.first as MediaListEntry);
+      final MockBuildContext buildContext = MockBuildContext();
+      when(() => buildContext.mounted).thenReturn(false);
+
+      await cubit.updateMediaListEntryStatus('CURRENT');
+      await cubit.updateMediaListEntry(buildContext);
+      await cubit.updateMediaListEntryStatus('PAUSED');
+      await cubit.updateMediaListEntry(buildContext);
+
+      final List<dynamic> previous = verify(() => animeRepository.updateMediaListEntry(
+            any(),
+            any(),
+            any(),
+            previousStatus: captureAny(named: 'previousStatus'),
+          )).captured;
+      expect(previous, <String>['PAUSED', 'CURRENT']);
+    });
+
     test('switching titles resets both mediaListEntry and newMediaListEntry', () async {
       stubCommon();
       final Completer<(bool, AnimeDetails)> secondDetails = Completer<(bool, AnimeDetails)>();

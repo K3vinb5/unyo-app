@@ -198,7 +198,7 @@ class _MangaDetailsViewState extends State<_MangaDetailsView> {
                                                     borderRadius: BorderRadius.circular(8.0),
                                                   ),
                                                   child: Text(
-                                                    context.tr('details_link_metadata_entry'),
+                                                    context.tr('details_no_match_found'),
                                                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                                                   ),
                                                 ),

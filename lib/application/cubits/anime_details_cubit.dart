@@ -200,6 +200,11 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
     });
     _reloadSubscription = _reloadNotifier.reloadStream.listen((reloadType) {
       if (reloadType == ReloadType.videoMediaListEntryUpdated) {
+        // Show what the player saved first: the reload below may fail, and an
+        // edit based on the old entry would undo that progress.
+        if (_mediaListEntryNotifier.currentEntryRead) {
+          _emitMediaListEntry(_mediaListEntryNotifier.currentMediaListEntry);
+        }
         _logger.i("Reloading Anime Details due to video media list entry update");
         _getUserMediaListEntry(state.loggedUser, state.selectedAnime, ignoreCache: true);
       }
@@ -509,8 +514,6 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
   }
 
   Future<void> updateMediaListEntry(BuildContext context) async {
-    final MediaListEntry baseline = state.mediaListEntry;
-    final MediaListEntry draft = state.newMediaListEntry;
     if (!await _ensureEntryReadForSave()) {
       _logger.w("Refusing to save the list entry before it was read successfully");
       showSnackBarEffect(
@@ -520,13 +523,9 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
       );
       return;
     }
-    final MediaListEntry currentEntry = state.mediaListEntry;
-    final String previousStatus = currentEntry.status;
-    MediaListEntry desiredMediaListEntry = _mergeDraftOntoEntry(
-      current: currentEntry,
-      draft: draft,
-      baseline: baseline,
-    );
+    final Anime savedAnime = state.selectedAnime;
+    final String previousStatus = state.mediaListEntry.status;
+    MediaListEntry desiredMediaListEntry = state.newMediaListEntry;
     // The list editor clamps progress into the resolved episode range for
     // display and its slider never reports that clamped initial value back, so
     // persist what the user actually saw instead of an out-of-range value.
@@ -543,12 +542,15 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
     }
     try {
       _logger.i("Updating Media List Entry to $desiredMediaListEntry");
-      await _animeRepository.updateMediaListEntry(
+      final MediaListEntry savedEntry = await _animeRepository.updateMediaListEntry(
         desiredMediaListEntry,
-        state.selectedAnime,
+        savedAnime,
         state.loggedUser,
         previousStatus: previousStatus,
       );
+      // The provider now holds this entry. Keep it even if the reload below
+      // fails, so the next save is compared against what is really stored.
+      if (!isClosed && state.selectedAnime.id == savedAnime.id) _emitMediaListEntry(savedEntry);
       _reloadNotifier.emitReload(ReloadType.animeMediaListEntryUpdated);
       // Home renders the user's current list (and its progress), so *every*
       // successful write has to reload it — a new entry, a status change and a
@@ -580,8 +582,10 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
   }
 
   /// Ensures the editor has a successfully read entry before saving. If the
-  /// metadata load left it unread, retry the read once; the retried entry never
-  /// replaces the draft the user typed.
+  /// metadata load left it unread, retry the read once. The draft is rebased on
+  /// the entry just read: fields the user edited stay, all others take the live
+  /// value. Entry and draft change together, so a second save after a failed
+  /// write does not mistake the empty defaults for edits.
   Future<bool> _ensureEntryReadForSave() async {
     if (_entryReadSucceeded) return true;
     final Anime requestedAnime = state.selectedAnime;
@@ -595,7 +599,14 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
       );
       if (isClosed || state.selectedAnime.id != requestedAnime.id) return false;
       _entryReadSucceeded = true;
-      emit(state.copyWith(mediaListEntry: read));
+      emit(state.copyWith(
+        mediaListEntry: read,
+        newMediaListEntry: _mergeDraftOntoEntry(
+          current: read,
+          draft: state.newMediaListEntry,
+          baseline: state.mediaListEntry,
+        ),
+      ));
       _mediaListEntryNotifier.updateSelectedMediaListEntry(read, entryRead: true);
       return true;
     } catch (e, stackTrace) {
