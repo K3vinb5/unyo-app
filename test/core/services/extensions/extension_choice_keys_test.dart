@@ -11,6 +11,7 @@ import 'package:unyo/data/models/mal/media/mal_manga_model.dart';
 import 'package:unyo/data/models/shikimori/media/shikimori_anime_model.dart';
 import 'package:unyo/domain/entities/extension/extension.dart';
 import 'package:unyo/domain/entities/media/airing_episode.dart';
+import 'package:unyo/domain/entities/media/anime.dart';
 import 'package:unyo/domain/entities/media/title.dart';
 import 'package:unyo/domain/entities/user/settings.dart';
 import 'package:unyo/domain/entities/user/user.dart';
@@ -283,4 +284,73 @@ void main() {
       );
     },
   );
+
+  test('choose on AniList metadata, change on MAL metadata, switch back -> the changed choice', () async {
+    final InMemoryMediaIdCache cache = InMemoryMediaIdCache();
+    await cache.put(const IdMapping(
+      service: Service.mal,
+      nativeId: '58514',
+      malId: 58514,
+      state: IdMappingState.authoritative,
+      source: IdMappingSource.providerField,
+    ));
+    await cache.put(const IdMapping(
+      service: Service.anilist,
+      nativeId: '170942',
+      malId: 58514,
+      state: IdMappingState.authoritative,
+      source: IdMappingSource.providerField,
+    ));
+    final MediaIdService mediaIdService = MediaIdService(cache: cache);
+    final User anilistUser = user(userService: Service.anilist, metadataService: Service.anilist);
+    final User malMetadataUser = user(userService: Service.anilist, metadataService: Service.mal);
+    final Map<String, Extension> saved = <String, Extension>{};
+
+    // Choose extA while on AniList metadata (AniList record id 170942).
+    final Anime anilistRecord = AnimeModel.empty().copyWith(id: 170942, idMal: 58514);
+    for (final String key in await ExtensionChoiceKeys.writeKeysAnime(
+      anime: anilistRecord,
+      loggedUser: anilistUser,
+      mediaIdService: mediaIdService,
+    )) {
+      saved[key] = extA;
+    }
+    expect(saved['170942'], same(extA));
+
+    // Switch to MAL metadata (MAL record id 58514): the old choice is found via
+    // the cached user-provider mapping, then changed to extB.
+    final MalAnimeModel malRecord = malAnime(58514);
+    expect(
+      await ExtensionChoiceKeys.readAnime(
+        settings: SettingsModel.empty().copyWith(mediaExtensionConfigs: saved),
+        anime: malRecord,
+        loggedUser: malMetadataUser,
+        mediaIdService: mediaIdService,
+      ),
+      same(extA),
+    );
+    final List<String> malKeys = await ExtensionChoiceKeys.writeKeysAnime(
+      anime: malRecord,
+      loggedUser: malMetadataUser,
+      mediaIdService: mediaIdService,
+    );
+    expect(malKeys, containsAll(<String>['mal:anime:58514', '170942']));
+    for (final String key in malKeys) {
+      saved[key] = extB;
+    }
+
+    // Back on AniList metadata: reading prefers the user-provider key, so the
+    // changed choice wins over the record key.
+    expect(
+      await ExtensionChoiceKeys.readAnime(
+        settings: SettingsModel.empty().copyWith(mediaExtensionConfigs: saved),
+        anime: anilistRecord,
+        loggedUser: anilistUser,
+        mediaIdService: mediaIdService,
+      ),
+      same(extB),
+      reason: 'the change made on MAL metadata must win after switching back',
+    );
+  });
+
 }

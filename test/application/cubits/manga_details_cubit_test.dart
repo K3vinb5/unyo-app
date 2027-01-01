@@ -500,6 +500,7 @@ void main() {
         expect(cubit.state.selectedExtension, same(testExtension));
         expect(searchQueries, contains(secondTitle.userPreferred));
         expect(noExtensionPrompts(), 0);
+        verifyNever(() => userRepository.updateUserInfo(any()));
       },
     );
 

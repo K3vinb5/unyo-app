@@ -32,6 +32,58 @@ class ExtensionChoiceKeys {
     return '${provenance.name}:${manga ? 'manga' : 'anime'}:$id';
   }
 
+  /// Keys a real (user-chosen) anime selection writes: the record's key and,
+  /// when the id at the user's provider is already cached, that key too.
+  static Future<List<String>> writeKeysAnime({
+    required Anime anime,
+    required User loggedUser,
+    required MediaIdService mediaIdService,
+  }) async {
+    final Service provenance = MediaProvenance.ofAnime(anime);
+    final Service userService = loggedUser.settings.userService;
+    final List<String> keys = <String>[
+      keyFor(provenance: provenance, manga: false, id: anime.id),
+    ];
+    final int? userProviderId = await mediaIdService.cachedNativeIdForAnime(
+      anime,
+      userService,
+    );
+    if (userProviderId != null) {
+      final String providerKey = keyFor(
+        provenance: userService,
+        manga: false,
+        id: userProviderId,
+      );
+      if (!keys.contains(providerKey)) keys.add(providerKey);
+    }
+    return keys;
+  }
+
+  /// Manga counterpart of [writeKeysAnime]; manga never use the anime cache.
+  static List<String> writeKeysManga({
+    required Manga manga,
+    required User loggedUser,
+  }) {
+    final Service provenance = MediaProvenance.ofManga(manga);
+    final Service userService = loggedUser.settings.userService;
+    final List<String> keys = <String>[
+      keyFor(provenance: provenance, manga: true, id: manga.id),
+    ];
+    final int? userProviderId = MediaIdService.mangaNativeIdFromRecord(
+      manga,
+      userService,
+    );
+    if (userProviderId != null) {
+      final String providerKey = keyFor(
+        provenance: userService,
+        manga: true,
+        id: userProviderId,
+      );
+      if (!keys.contains(providerKey)) keys.add(providerKey);
+    }
+    return keys;
+  }
+
   static Future<Extension?> readAnime({
     required SettingsModel settings,
     required Anime anime,
@@ -41,10 +93,9 @@ class ExtensionChoiceKeys {
     final Service provenance = MediaProvenance.ofAnime(anime);
     final Service userService = loggedUser.settings.userService;
     final Map<String, Extension> saved = settings.mediaExtensionConfigs;
-    final Extension? primary =
-        saved[keyFor(provenance: provenance, manga: false, id: anime.id)];
-    if (primary != null) return primary;
 
+    // User-provider key first: a selection made under another metadata
+    // provider is found there even when the record key differs.
     final int? userProviderId = await mediaIdService.cachedNativeIdForAnime(
       anime,
       userService,
@@ -58,6 +109,9 @@ class ExtensionChoiceKeys {
           )];
       if (mapped != null) return mapped;
     }
+    final Extension? primary =
+        saved[keyFor(provenance: provenance, manga: false, id: anime.id)];
+    if (primary != null) return primary;
     if (provenance == userService) {
       final Extension? legacy = saved['${anime.id}'];
       if (legacy != null) return legacy;
@@ -73,9 +127,6 @@ class ExtensionChoiceKeys {
     final Service provenance = MediaProvenance.ofManga(manga);
     final Service userService = loggedUser.settings.userService;
     final Map<String, Extension> saved = settings.mediaExtensionConfigs;
-    final Extension? primary =
-        saved[keyFor(provenance: provenance, manga: true, id: manga.id)];
-    if (primary != null) return primary;
 
     // Manga never use the shared anime id cache: only the record's own id
     // (same provider) or its published idMal for MAL is trustworthy.
@@ -92,6 +143,9 @@ class ExtensionChoiceKeys {
           )];
       if (mapped != null) return mapped;
     }
+    final Extension? primary =
+        saved[keyFor(provenance: provenance, manga: true, id: manga.id)];
+    if (primary != null) return primary;
     if (provenance == userService) {
       final Extension? legacy = saved['${manga.id}'];
       if (legacy != null) return legacy;

@@ -22,7 +22,6 @@ import 'package:unyo/core/services/api/http/http_exception.dart';
 import 'package:unyo/core/services/extensions/extension_choice_keys.dart';
 import 'package:unyo/core/services/extensions/extension_identity.dart';
 import 'package:unyo/core/services/media/media_link_exception.dart';
-import 'package:unyo/core/services/media/media_provenance.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/data/models/local/user/local_user_model.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
@@ -272,24 +271,70 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState>
     }
   }
 
-  Future<void> _selectMangaExtension(Extension selectedExtension) async {
+  Future<void> _selectMangaExtension(
+    Extension selectedExtension, {
+    bool persist = true,
+  }) async {
     emit(state.copyWith(selectedExtension: selectedExtension));
-    switch (state.loggedUser) {
-      case AnilistUserModel anilistUserModel:
-        // Persisting the choice must never block fetching from the extension.
-        try {
-          SettingsModel userSettings =
-              anilistUserModel.settings as SettingsModel;
-          Map<String, Extension> mediaExtensionsConfigUpdated = Map.from(
-            userSettings.mediaExtensionConfigs,
-          );
-          mediaExtensionsConfigUpdated.addAll({
-            ExtensionChoiceKeys.keyFor(
-              provenance: MediaProvenance.ofManga(state.selectedManga),
-              manga: true,
-              id: state.selectedManga.id,
-            ): selectedExtension,
-          });
+    final User loggedUser = state.loggedUser;
+    final Manga selectedManga = state.selectedManga;
+    if (persist) {
+      // Persisting the choice must never block fetching from the extension.
+      try {
+        final List<String> keys = ExtensionChoiceKeys.writeKeysManga(
+          manga: selectedManga,
+          loggedUser: loggedUser,
+        );
+        if (isClosed || state.selectedManga.id != selectedManga.id) return;
+        switch (loggedUser) {
+          case AnilistUserModel anilistUserModel:
+            await _persistMangaExtension(
+              anilistUserModel,
+              anilistUserModel.settings as SettingsModel,
+              keys,
+              selectedExtension,
+            );
+          case ShikimoriUserModel shikimoriUserModel:
+            await _persistMangaExtension(
+              shikimoriUserModel,
+              shikimoriUserModel.settings as SettingsModel,
+              keys,
+              selectedExtension,
+            );
+          case MalUserModel malUserModel:
+            await _persistMangaExtension(
+              malUserModel,
+              malUserModel.settings as SettingsModel,
+              keys,
+              selectedExtension,
+            );
+          case LocalUserModel _:
+        }
+      } catch (e, stackTrace) {
+        _logger.w(
+          "Failed to persist the selected extension: $e",
+          stackTrace: stackTrace,
+        );
+      }
+    }
+    if (isClosed || state.selectedManga.id != selectedManga.id) return;
+    await _getMangaInfoFromSelectedExtension(selectedExtension);
+  }
+
+  Future<void> _persistMangaExtension(
+    User user,
+    SettingsModel userSettings,
+    List<String> keys,
+    Extension selectedExtension,
+  ) async {
+    try {
+      final Map<String, Extension> mediaExtensionsConfigUpdated =
+          Map.from(userSettings.mediaExtensionConfigs);
+      for (final String key in keys) {
+        mediaExtensionsConfigUpdated[key] = selectedExtension;
+      }
+      switch (user) {
+        case AnilistUserModel anilistUserModel:
           await _userRepository.updateUserInfo(
             anilistUserModel.copyWith(
               settings: userSettings.copyWith(
@@ -297,26 +342,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState>
               ),
             ),
           );
-        } catch (e, stackTrace) {
-          _logger.w(
-            "Failed to persist the selected extension: $e",
-            stackTrace: stackTrace,
-          );
-        }
-      case ShikimoriUserModel shikimoriUserModel:
-        try {
-          SettingsModel userSettings =
-              shikimoriUserModel.settings as SettingsModel;
-          Map<String, Extension> mediaExtensionsConfigUpdated = Map.from(
-            userSettings.mediaExtensionConfigs,
-          );
-          mediaExtensionsConfigUpdated.addAll({
-            ExtensionChoiceKeys.keyFor(
-              provenance: MediaProvenance.ofManga(state.selectedManga),
-              manga: true,
-              id: state.selectedManga.id,
-            ): selectedExtension,
-          });
+        case ShikimoriUserModel shikimoriUserModel:
           await _userRepository.updateUserInfo(
             shikimoriUserModel.copyWith(
               settings: userSettings.copyWith(
@@ -324,25 +350,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState>
               ),
             ),
           );
-        } catch (e, stackTrace) {
-          _logger.w(
-            "Failed to persist the selected extension: $e",
-            stackTrace: stackTrace,
-          );
-        }
-      case MalUserModel malUserModel:
-        try {
-          SettingsModel userSettings = malUserModel.settings as SettingsModel;
-          Map<String, Extension> mediaExtensionsConfigUpdated = Map.from(
-            userSettings.mediaExtensionConfigs,
-          );
-          mediaExtensionsConfigUpdated.addAll({
-            ExtensionChoiceKeys.keyFor(
-              provenance: MediaProvenance.ofManga(state.selectedManga),
-              manga: true,
-              id: state.selectedManga.id,
-            ): selectedExtension,
-          });
+        case MalUserModel malUserModel:
           await _userRepository.updateUserInfo(
             malUserModel.copyWith(
               settings: userSettings.copyWith(
@@ -350,16 +358,14 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState>
               ),
             ),
           );
-        } catch (e, stackTrace) {
-          _logger.w(
-            "Failed to persist the selected extension: $e",
-            stackTrace: stackTrace,
-          );
-        }
-      case LocalUserModel _:
+        case LocalUserModel _:
+      }
+    } catch (e, stackTrace) {
+      _logger.w(
+        "Failed to persist the selected extension: $e",
+        stackTrace: stackTrace,
+      );
     }
-    if (isClosed) return;
-    await _getMangaInfoFromSelectedExtension(selectedExtension);
   }
 
   Future<void> _getMangaDetails(User loggedUser, Manga selectedManga) async {
@@ -619,6 +625,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState>
     Manga selectedManga, {
     Extension? carriedExtension,
   }) async {
+    final int requestedMangaId = selectedManga.id;
     try {
       Extension? savedExtension;
       switch (loggedUser) {
@@ -633,6 +640,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState>
           );
         case LocalUserModel _:
       }
+      if (isClosed || state.selectedManga.id != requestedMangaId) return;
       final Extension? resolvedSaved = ExtensionIdentity.resolveChoice(
         state.installedExtensions,
         savedExtension,
@@ -643,7 +651,8 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState>
         );
       }
       if (resolvedSaved != null) {
-        await _selectMangaExtension(resolvedSaved);
+        if (state.selectedExtension != null) return;
+        await _selectMangaExtension(resolvedSaved, persist: false);
         return;
       }
       // An unresolved saved choice is ignored without persisting a fallback:
