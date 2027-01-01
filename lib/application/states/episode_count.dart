@@ -63,35 +63,6 @@ class EpisodeCount {
     return normalized > episodeCount ? episodeCount : normalized;
   }
 
-  /// The 1-based episode number each rendered row stands for — exactly [count]
-  /// numbers, in ascending order.
-  ///
-  /// Rows built from an extension list are labelled and navigated by the
-  /// numbers the extension returned — a list can start at 13 or skip numbers —
-  /// so their position is never used as the episode number. When the extension
-  /// proves fewer episodes than the metadata total, the remaining rows continue
-  /// the numbering after the last extension number (a 4-episode answer for a
-  /// 12-episode series yields 1-4 from the extension and 5-12 from the
-  /// metadata). Without extension results the rows count from 1.
-  static List<int> episodeNumbers({required List<int> extensionEpisodeNumbers, required int count}) {
-    if (count <= 0) return const <int>[];
-    final List<int> labels = <int>[];
-    final Set<int> seen = <int>{};
-    int highest = 0;
-    for (final int number in extensionEpisodeNumbers) {
-      if (labels.length >= count) break;
-      if (number <= 0 || !seen.add(number)) continue;
-      labels.add(number);
-      if (number > highest) highest = number;
-    }
-    int next = highest == 0 ? 1 : highest + 1;
-    while (labels.length < count) {
-      if (seen.add(next)) labels.add(next);
-      next++;
-    }
-    labels.sort();
-    return labels;
-  }
 }
 
 /// Release state of the rendered episode rows — one rule for every provider.

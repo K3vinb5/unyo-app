@@ -46,6 +46,7 @@ import 'package:unyo/domain/repositories/media_id_cache.dart';
 import 'package:unyo/domain/repositories/user_repository.dart';
 import 'package:unyo/domain/repositories/anime_repository.dart';
 import 'package:logger/logger.dart';
+import 'package:unyo/domain/utils/episode_list.dart';
 
 class MockLogger extends Mock implements Logger {}
 
@@ -99,6 +100,12 @@ class TestableVideoCubit extends VideoCubit {
   void seed(VideoState state) => emit(state);
 }
 
+JSEpisode _numbered(double number) {
+  final JSEpisode episode = MockJSEpisode();
+  when(() => episode.getEpisode_number()).thenReturn(number);
+  return episode;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late MockUserNotifier userNotifier;
@@ -143,6 +150,10 @@ void main() {
         completedAt: const <String>['~', '~', '~'],
       );
 
+  EpisodeList episodeList(List<double> numbers) => EpisodeList.fromEpisodes(<JSEpisode>[
+        for (final double number in numbers) _numbered(number),
+      ]);
+
   VideoState videoState({required MediaListEntry entry, int episodeIndex = 0}) => VideoState(
         loggedUser: malUser(),
         videoInfo: VideoInfoModel(
@@ -155,7 +166,7 @@ void main() {
         episodesInfo: const [],
         episodesLoaded: false,
         selectedExtension: ExtensionModel.empty(),
-        extensionEpisodeResults: const [],
+        extensionEpisodeResults: episodeList(<double>[for (int i = 1; i <= 24; i++) i.toDouble()]),
         mediaListEntry: entry,
         availableCastDevices: const [],
         openingSkipTimes: AniskipTimesResults(),
@@ -367,16 +378,10 @@ void main() {
     });
 
     test('a preview in the extension list does not shift the saved progress', () async {
-      JSEpisode numbered(double number) {
-        final JSEpisode episode = MockJSEpisode();
-        when(() => episode.getEpisode_number()).thenReturn(number);
-        return episode;
-      }
-
       mediaListEntryNotifier.updateSelectedMediaListEntry(MediaListEntryModel.empty(), entryRead: true);
       when(() => animeRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
           .thenAnswer((Invocation invocation) async => invocation.positionalArguments.first as MediaListEntry);
-      final List<JSEpisode> episodes = <JSEpisode>[numbered(0), numbered(1), numbered(2)];
+      final EpisodeList episodes = episodeList(<double>[0, 1, 2]);
 
       cubit.seed(videoState(entry: MediaListEntryModel.empty()).copyWith(extensionEpisodeResults: episodes));
       await cubit.markEpisodeAsWatched();

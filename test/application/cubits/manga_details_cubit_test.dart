@@ -198,6 +198,55 @@ void main() {
       final MalUserModel saved = verify(() => userRepository.updateUserInfo(captureAny())).captured.single as MalUserModel;
       expect(saved.settings.mediaExtensionConfigs[cubit.state.selectedManga.id.toString()], same(testExtension));
     });
+
+    test('shows the extension check notice when the extension is stopped by a captcha check', () async {
+      when(() => userRepository.updateUserInfo(any())).thenAnswer((_) async {});
+      when(() => extensionRepository.getMangaSearchResults(any(), any())).thenThrow(
+        'Exception in Java code called through JNI: java.lang.IllegalStateException: '
+        "Captcha needs interaction, but the app isn't in the foreground\n\n"
+        "java.lang.IllegalStateException: Captcha needs interaction, but the app isn't in the foreground",
+      );
+
+      userStreamController.add(anilistUser);
+      await Future<void>.delayed(Duration.zero);
+
+      await cubit.selectMangaExtension(testExtension.name);
+
+      final List<ShowSnackbarEffect> snackbars =
+          cubit.state.effects.whereType<ShowSnackbarEffect>().toList();
+      expect(
+        snackbars.any(
+          (effect) =>
+              effect.titleKey == 'error_extension_check_title' &&
+              effect.messageKey == 'error_extension_check_message',
+        ),
+        isTrue,
+      );
+      expect(snackbars.any((effect) => effect.titleKey == 'error_generic_title'), isFalse);
+    });
+
+    test('keeps the generic notice for other extension errors', () async {
+      when(() => userRepository.updateUserInfo(any())).thenAnswer((_) async {});
+      when(() => extensionRepository.getMangaSearchResults(any(), any()))
+          .thenThrow(Exception('broken extension'));
+
+      userStreamController.add(anilistUser);
+      await Future<void>.delayed(Duration.zero);
+
+      await cubit.selectMangaExtension(testExtension.name);
+
+      final List<ShowSnackbarEffect> snackbars =
+          cubit.state.effects.whereType<ShowSnackbarEffect>().toList();
+      expect(
+        snackbars.any(
+          (effect) =>
+              effect.titleKey == 'error_generic_title' &&
+              effect.messageKey == 'error_generic_message',
+        ),
+        isTrue,
+      );
+      expect(snackbars.any((effect) => effect.titleKey == 'error_extension_check_title'), isFalse);
+    });
   });
 
   group('MangaDetailsCubit.openMangaServerSelectionDrawer', () {
