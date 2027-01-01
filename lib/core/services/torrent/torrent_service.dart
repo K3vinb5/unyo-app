@@ -178,7 +178,7 @@ class TorrentService {
   /// null when that takes longer than [attempts] tries.
   Future<TorrentStatus?> waitForFiles(
     String hash, {
-    int attempts = 40,
+    int attempts = 120,
     Duration interval = const Duration(milliseconds: 500),
     bool Function()? isCancelled,
   }) async {

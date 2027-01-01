@@ -259,6 +259,7 @@ void main() {
     required String url,
     int playlistIndex = 0,
     Set<double>? magnetEpisodes,
+    Set<double> withoutVideos = const <double>{},
     bool pump = true,
   }) async {
     final EpisodeList list = EpisodeList.fromEpisodes(episodes, total: anime.episodes);
@@ -309,6 +310,7 @@ void main() {
       },
       videoListLoader: (Extension? extension, JSEpisode? episode) async {
         final double number = episode!.getEpisode_number();
+        if (withoutVideos.contains(number)) return <ext.Video>[];
         final bool wantsMagnet = url.startsWith('magnet:') &&
             (magnetEpisodes == null || magnetEpisodes.contains(number));
         if (wantsMagnet) return <ext.Video>[_videoWithUrl(url)];
@@ -538,6 +540,67 @@ void main() {
       await slow;
       expect(cubitOrNull!.episodeNumberOf(cubitOrNull!.state.videoInfo), 3);
       expect(savedProgress, <int>[3]);
+    });
+
+    test('a batch without the chosen episode keeps the previous one and its progress', () async {
+      torrentService.fileStats = <TorrentFileStat>[
+        for (int i = 1; i <= 11; i++) TorrentFileStat(id: i, length: 100, path: 'Show/Show - $i.mkv'),
+      ];
+      await startCubit(
+        episodes: doubles(1, 12),
+        anime: animeWithEpisodes(12),
+        url: 'magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01',
+        playlistIndex: 10,
+        magnetEpisodes: <double>{12},
+      );
+      await cubitOrNull!.navigateToEpisode(11);
+      expect(player.mediaWrites, isEmpty);
+      expect(cubitOrNull!.episodeNumberOf(cubitOrNull!.state.videoInfo), 11);
+      await cubitOrNull!.markEpisodeAsWatched();
+      expect(savedProgress, <int>[11]);
+    });
+
+    test('a slow episode never starts after a later choice without videos', () async {
+      final Completer<void> entered = Completer<void>();
+      final Completer<TorrentStatus?> pending = Completer<TorrentStatus?>();
+      torrentService.waitEntered = entered;
+      torrentService.pendingWait = pending;
+      await startCubit(
+        episodes: doubles(1, 12),
+        anime: animeWithEpisodes(12),
+        url: 'magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01',
+        magnetEpisodes: <double>{12},
+        withoutVideos: <double>{5},
+      );
+      final Future<void> slow = cubitOrNull!.navigateToEpisode(11);
+      await entered.future;
+      await cubitOrNull!.navigateToEpisode(4);
+      pending.complete(await torrentService.getTorrent(''));
+      await slow;
+      expect(player.mediaWrites, isEmpty);
+      expect(cubitOrNull!.episodeNumberOf(cubitOrNull!.state.videoInfo), 1);
+    });
+
+    testWidgets('every listed episode can be opened when the total is unknown', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1920, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await startCubit(episodes: doubles(13, 24), anime: animeWithEpisodes(0), url: 'https://x/ep.mp4', pump: false);
+      await tester.pumpWidget(ScreenUtilInit(
+        designSize: const Size(1920, 2400),
+        child: localizedApp(home: Scaffold(body: EpisodeListDrawer(cubit: cubitOrNull!))),
+      ));
+      await tester.pump();
+      await tester.pump();
+      final List<UnyoEpisodeButton> rows =
+          tester.widgetList<UnyoEpisodeButton>(find.byType(UnyoEpisodeButton)).toList();
+      expect(rows.map((UnyoEpisodeButton b) => b.episodeNumber), contains(13));
+      expect(rows.every((UnyoEpisodeButton b) => b.released >= b.episodeNumber), isTrue);
+      await tester.pumpWidget(const SizedBox());
+      await cubitOrNull!.close();
+      cubitOrNull = null;
+      await tester.pump(const Duration(seconds: 1));
     });
 
     testWidgets('rows for 13-24 of 12 are labelled 1-12', (WidgetTester tester) async {

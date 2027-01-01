@@ -11,13 +11,14 @@ List<TorrentFileStat> files(List<String> paths, {List<int>? lengths}) => <Torren
 List<String> named(int from, int to, String Function(String number) name) =>
     <String>[for (int i = from; i <= to; i++) name('$i'.padLeft(2, '0'))];
 
-int pick(List<TorrentFileStat> list, num episode, {num? extension, int? index, int count = 99}) =>
+int pick(List<TorrentFileStat> list, num episode, {num? extension, int? index, int count = 99, bool single = false}) =>
     TorrentFileSelector.select(
       list,
       episodeIndex: index ?? episode.toInt() - 1,
       episodeCount: count,
       episodeNumber: episode,
       extensionNumber: extension,
+      isSingleEpisode: single,
     );
 
 void main() {
@@ -40,6 +41,8 @@ void main() {
       (String n) => '$n. Title.mkv',
       (String n) => 'Show - $n [FLAC 2.0].mkv',
       (String n) => 'Show - $n DDP5.1 (2021).mkv',
+      (String n) => 'Show.$n.1080p.WEB.mkv',
+      (String n) => 'Show.S01E$n.100.Days.1080p.mkv',
     ]) {
       final List<TorrentFileStat> list = files(named(1, 12, name));
       for (final int episode in <int>[1, 2, 4, 5, 12]) {
@@ -66,10 +69,31 @@ void main() {
     expect(pick(files(named(1, 12, (String n) => 'Show S02E$n.mkv')), 2, extension: 14), 2);
   });
 
+  test('a list with only the newest episode still goes by the name', () {
+    expect(pick(files(named(1, 12, (String n) => 'Show - $n.mkv')), 5, index: 0, count: 1), 5);
+  });
+
+  test('openings, specials and menus do not hide the episodes', () {
+    final List<TorrentFileStat> list = files(<String>[
+      ...named(1, 12, (String n) => 'Kaiju No 8 - $n.mkv'),
+      'Kaiju No 8 - NCOP 01.mkv', 'Kaiju No 8 - NCED1.mkv', 'Kaiju No 8 OVA - 01.mkv', 'Kaiju No 8 S00E02.mkv', 'Menu.mkv',
+    ]);
+    for (final int episode in <int>[1, 2, 8, 12]) {
+      expect(pick(list, episode), episode);
+    }
+    expect(pick(files(named(1, 3, (String n) => 'Show OVA - $n.mkv')), 2), 2);
+  });
+
+  test('a number in an episode title is not its number', () {
+    final List<TorrentFileStat> list = files(<String>['Show - 05 - 12 Angry Men.mkv', 'Show - 06 - Rain.mkv']);
+    expect(pick(list, 5), 1);
+    expect(() => pick(list, 12), throwsFormatException);
+  });
+
   test('a movie plays its largest video', () {
     final List<TorrentFileStat> list =
         files(<String>['Trailer.mkv', 'Movie (2016) [1080p].mkv'], lengths: <int>[5, 900]);
-    expect(pick(list, 1, count: 1), 2);
+    expect(pick(list, 1, count: 1, single: true), 2);
   });
 
   test('uses the place only for unnumbered files of an equally long list', () {

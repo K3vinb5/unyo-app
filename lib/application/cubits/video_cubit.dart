@@ -22,6 +22,7 @@ import 'package:unyo/core/notification/reload/reload_notifier.dart';
 import 'package:unyo/core/notification/reload/reload_type.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/notification/video_info_notifier.dart';
+import 'package:unyo/core/services/extensions/extension_check_error.dart';
 import 'package:unyo/core/services/api/dto/aniskip/aniskip_times_entity.dart';
 import 'package:unyo/core/services/api/http/api_response.dart';
 import 'package:unyo/core/services/api/http/http_exception.dart';
@@ -223,6 +224,7 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
           videoIndex: videoInfo.videoIndex,
           episodeIndex: index,
           episodeCount: episodeCount,
+          isSingleEpisode: list.isSingleEpisode,
           episodeNumber: episodeNumber,
           extensionNumber: extensionNumber,
           onErrorCallback: _handleVideoError,
@@ -326,7 +328,7 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
     _logger.i("Selecting new episode: Index ${videoInfo.playlistIndex}");
     final EpisodeList list = state.extensionEpisodeResults;
     final int index = videoInfo.playlistIndex;
-    await _videoService.changeVideo(
+    final bool changed = await _videoService.changeVideo(
       video: videoInfo.currentVideo,
       alternativeVideos: videoInfo.alternativeVideos,
       videoIndex: videoInfo.videoIndex,
@@ -334,8 +336,15 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
       episodeCount: list.length,
       episodeNumber: list.numbering.numberAt(index),
       extensionNumber: list.numbering.extensionNumberAt(index),
+      isSingleEpisode: list.isSingleEpisode,
     );
     if (isClosed || generation != _episodeNavigationGeneration) return;
+    if (!changed) {
+      // The previous episode is still loaded, so its header stays and its own
+      // progress keeps counting.
+      _triggerUserMediaEntryUpdate();
+      return;
+    }
     emit(state.copyWith(videoInfo: videoInfo));
     _attachPlaybackSession(videoInfo);
     _initVideoMetadata(videoInfo);
@@ -587,10 +596,17 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
         state.extensionEpisodeResults[episodeIndex],
       );
       if (isClosed || generation != _episodeNavigationGeneration) return;
+      if (alternativeVideos.isEmpty) {
+        // The user has been told why.
+        _keepCurrentEpisode();
+        return;
+      }
+      // Another episode may offer fewer servers.
+      final int videoIndex = currentVideoInfo.videoIndex.clamp(0, alternativeVideos.length - 1);
       VideoInfo videoInfo = VideoInfoModel(
-        currentVideo: alternativeVideos[currentVideoInfo.videoIndex],
+        currentVideo: alternativeVideos[videoIndex],
         alternativeVideos: alternativeVideos,
-        videoIndex: currentVideoInfo.videoIndex,
+        videoIndex: videoIndex,
         playlistIndex: episodeIndex,
       );
       await _selectNewEpisode(videoInfo, generation);
@@ -598,7 +614,14 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
       if (isClosed || generation != _episodeNavigationGeneration) return;
       logger.e("Error navigating to episode $e", stackTrace: stackTrace);
       handleError("Error navigating to episode", stackTrace: stackTrace);
+      _keepCurrentEpisode();
     }
+  }
+
+  /// A switch that failed before anything was loaded.
+  void _keepCurrentEpisode() {
+    _videoService.keepCurrentMedia();
+    _triggerUserMediaEntryUpdate();
   }
 
   Future<List<ext.Video>> _getVideosFromSelectedExtension(
@@ -648,7 +671,15 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
         return [];
       }
     } catch (e, stackTrace) {
-      handleError("Error fetching Videos Info from selected extension: $e", stackTrace: stackTrace);
+      if (isExtensionCheckError(e)) {
+        showSnackBarEffect(
+          'error_extension_check_title',
+          messageKey: 'error_extension_check_message',
+          contentType: ContentType.failure,
+        );
+      } else {
+        handleError("Error fetching Videos Info from selected extension: $e", stackTrace: stackTrace);
+      }
       return [];
     }
   }

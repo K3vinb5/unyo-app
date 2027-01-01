@@ -112,10 +112,10 @@ class EpisodeNumbering {
 
   /// The entry of the next (or previous) distinct episode, never another dub of
   /// the same one. Among dubs the one for which [sameGroup] holds is preferred,
-  /// then the first. Null at the end of the list, and for extras.
+  /// then the first. After an extra comes the lowest episode. Null at the end.
   int? adjacentTo(int index, {bool forward = true, bool Function(int candidate)? sameGroup}) {
     final num current = numberAt(index);
-    if (current <= 0) return null;
+    if (index < 0 || index >= _raw.length || (current <= 0 && !forward)) return null;
     num? target;
     for (int i = 0; i < _raw.length; i++) {
       final num number = numberAt(i);

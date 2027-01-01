@@ -80,11 +80,12 @@ void main() {
     expect(numbering.adjacentTo(0, forward: false), isNull);
   });
 
-  test('next and previous work on a newest-first list and skip extras', () {
+  test('next and previous work on a newest-first list and leave extras', () {
     final EpisodeNumbering numbering = EpisodeNumbering(<double>[3, 2, 1, 0], total: 12);
     expect(numbering.adjacentTo(2), 1);
     expect(numbering.adjacentTo(2, forward: false), isNull);
-    expect(numbering.adjacentTo(3), isNull);
+    expect(numbering.adjacentTo(3), 2);
+    expect(numbering.adjacentTo(3, forward: false), isNull);
   });
 
   test('the empty numbering knows nothing', () {

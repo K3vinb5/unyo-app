@@ -57,10 +57,13 @@ class EpisodeListDrawer extends StatelessWidget {
               : state.selectedAnime.coverImage,
           episodeNumber: episodeNumber,
           progress: state.mediaListEntry.progress,
-          released: EpisodeRelease.releasedThrough(
+          // What the extension lists is out, whatever the metadata says.
+          released: state.extensionEpisodeResults.numbering.indexOf(episodeNumber) >= 0
+              ? episodeNumber
+              : EpisodeRelease.releasedThrough(
             nextAiringEpisode: state.selectedAnime.nextAiringEpisode,
             airingStatus: state.selectedAnime.status,
-            episodeCount: numEpisodes,
+            episodeCount: episodeNumbers.last,
           ),
           showDivider: i != 0,
           onPressed: ()

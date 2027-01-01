@@ -703,9 +703,10 @@ void main() {
       }
     });
 
-    test('sends only the valid btih under a lowercase xt', () async {
+    test('keeps trackers and peers, and only one valid btih under a lowercase xt', () async {
       final video.Video media = magnetVideo(
-        'magnet:?XT=urn:btih:abcdef0123456789abcdef0123456789abcdef01&btmh=1220abcdef&dn=Show',
+        'magnet:?XT=urn:btih:abcdef0123456789abcdef0123456789abcdef01&xt=urn:btmh:1220abcdef&dn=Show%20%2B%201'
+        '&tr=http%3A%2F%2Fnyaa.tracker.wf%3A7777%2Fannounce&tr.1=udp%3A%2F%2Fopen.example%3A1337&x.pe=1.2.3.4',
       );
       final VideoService service = serviceWithVideo(media);
       await service.changeVideo(
@@ -714,7 +715,47 @@ void main() {
         videoIndex: 0,
         episodeIndex: 0,
       );
-      expect(torrentService.addedLinks.last, 'magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01');
+      final String sent = torrentService.addedLinks.last;
+      expect(sent, startsWith('magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01&'));
+      final Map<String, List<String>> query = Uri.parse(sent).queryParametersAll;
+      expect(query['xt'], hasLength(1));
+      expect(query['dn'], <String>['Show + 1']);
+      expect(query['tr'], <String>['http://nyaa.tracker.wf:7777/announce', 'udp://open.example:1337']);
+      expect(query.keys, unorderedEquals(<String>['xt', 'dn', 'tr']));
+    });
+
+    test('a failed change reports it, and events of the old media do not count for the new one', () async {
+      void loaded() => player.mediaStatusController.add((
+            oldValue: const mdk.MediaStatus(mdk.MediaStatus.noMedia),
+            newValue: const mdk.MediaStatus(mdk.MediaStatus.loaded),
+          ));
+      final video.Video bad = magnetVideo('magnet:?dn=Show');
+      final video.Video good = magnetVideo('https://example.com/2.mp4');
+      final VideoService service = serviceWithVideo(good);
+      loaded();
+      await pumpEventQueue();
+      expect(service.isVideoReady, isTrue);
+
+      service.resetService();
+      loaded();
+      await pumpEventQueue();
+      expect(service.isVideoReady, isFalse, reason: 'the old media must not look like the new one');
+      expect(
+        await service.changeVideo(video: bad, alternativeVideos: <video.Video>[bad], videoIndex: 0, episodeIndex: 1),
+        isFalse,
+      );
+      expect(player.mediaWrites, isEmpty);
+      expect(service.isVideoReady, isTrue, reason: 'the old episode can go on');
+      expect(service.play(), isTrue);
+
+      expect(
+        await service.changeVideo(video: good, alternativeVideos: <video.Video>[good], videoIndex: 0, episodeIndex: 1),
+        isTrue,
+      );
+      expect(service.isVideoReady, isFalse);
+      loaded();
+      await pumpEventQueue();
+      expect(service.isVideoReady, isTrue);
     });
 
     test('with no file list errors for a multi-episode title and uses file 1 for a movie', () async {
@@ -749,6 +790,7 @@ void main() {
         videoIndex: 0,
         episodeIndex: 0,
         episodeCount: 1,
+        isSingleEpisode: true,
         episodeNumber: 1,
       );
       expect(errors, isEmpty);

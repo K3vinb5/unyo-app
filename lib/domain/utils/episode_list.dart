@@ -39,6 +39,11 @@ class EpisodeList {
   bool get isNotEmpty => episodes.isNotEmpty;
   JSEpisode operator [](int index) => episodes[index];
 
+  /// Whether the title has one episode, such as a movie. A list with one entry
+  /// is no proof: it may hold only the newest episode of a show.
+  bool get isSingleEpisode =>
+      total == 1 || (total == null && length == 1 && (numbering.extensionNumberAt(0) ?? 1) == 1);
+
   /// Rebuilds the numbering once when the title's total becomes known.
   EpisodeList withTotal(int? newTotal) {
     if (episodes.isEmpty) return empty;
