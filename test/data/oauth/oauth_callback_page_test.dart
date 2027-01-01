@@ -1,4 +1,5 @@
 // External dependencies
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,7 @@ import 'package:shelf/shelf.dart' as shelf;
 // Internal dependencies
 import 'package:unyo/data/oauth/oauth_callback_handler.dart';
 import 'package:unyo/data/oauth/oauth_callback_page.dart';
+import 'package:unyo/data/oauth/oauth_login_coordinator.dart';
 
 /// Keeps the logger quiet; the handler's log lines are not under test.
 class _SilentLogger implements Logger {
@@ -87,6 +89,7 @@ void main() {
       expect(response.statusCode, 500);
       expect(body, contains('<title>Sign-in failed · Unyo</title>'));
       expect(body, contains("<h1>Sign-in to AniList didn't finish</h1>"));
+      expect(body, contains('start the sign-in again from Unyo'));
     });
 
     test('state mismatch is a neutral 400 page that does not echo the state', () async {
@@ -128,11 +131,20 @@ void main() {
 
       expect(response.headers['content-type'], 'text/html; charset=utf-8');
       expect(response.headers['cache-control'], 'no-store');
+      expect(response.headers['content-security-policy'],
+          contains("default-src 'none'"));
+      expect(response.headers['content-security-policy'],
+          contains("style-src 'unsafe-inline'"));
+      expect(response.headers['x-content-type-options'], 'nosniff');
+      expect(response.headers['referrer-policy'], 'no-referrer');
       expect(
         response.headers.keys.toSet().difference(<String>{
           'content-type',
           'cache-control',
           'content-length',
+          'content-security-policy',
+          'x-content-type-options',
+          'referrer-policy',
         }),
         isEmpty,
         reason: 'shelf only adds content-length; nothing else may be attached',
@@ -174,29 +186,37 @@ void main() {
 
   group('OAuthCallbackHandler', () {
     late int succeededCalls;
+    late int failedCalls;
     late List<String> cancelledErrors;
-    late String expectedState;
+    late OAuthLoginAttempt? current;
     late Logger logger;
 
     OAuthCallbackHandler handler({String provider = OAuthCallbackPage.anilistProviderName}) {
       succeededCalls = 0;
+      failedCalls = 0;
       cancelledErrors = <String>[];
-      expectedState = 'expected-state';
+      current = OAuthLoginAttempt(id: 1, provider: provider, state: 'expected-state');
       return OAuthCallbackHandler(
         providerName: provider,
         logger: logger,
-        currentState: () => expectedState,
-        onLoginSucceeded: () {
+        currentAttempt: () => current,
+        redirectPath: '/auth',
+        onLoginSucceeded: (OAuthLoginAttempt attempt) {
           succeededCalls++;
+          if (identical(current, attempt)) current = null;
         },
-        onLoginCancelled: (String error) {
+        onLoginCancelled: (OAuthLoginAttempt attempt, String error) {
           cancelledErrors.add(error);
+          if (identical(current, attempt)) current = null;
+        },
+        onLoginFailed: (OAuthLoginAttempt attempt) {
+          failedCalls++;
         },
       );
     }
 
-    shelf.Request request(String query) {
-      return shelf.Request('GET', Uri.parse('http://localhost:9999/auth$query'));
+    shelf.Request request(String query, {String path = '/auth'}) {
+      return shelf.Request('GET', Uri.parse('http://localhost:9999$path$query'));
     }
 
     setUp(() {
@@ -209,7 +229,7 @@ void main() {
 
       final shelf.Response response = await callback.handle(
         request('?code=fake-code&state=expected-state'),
-        (String code) async {
+        (String code, OAuthLoginAttempt attempt) async {
           exchangedCodes.add(code);
         },
       );
@@ -226,7 +246,7 @@ void main() {
 
       final shelf.Response response = await callback.handle(
         request('?error=access_denied&error_description=secret-detail&state=expected-state'),
-        (String code) async {
+        (String code, OAuthLoginAttempt attempt) async {
           fail('the exchange must not run without a code');
         },
       );
@@ -243,12 +263,16 @@ void main() {
     test('a bare hit with no state lands on the neutral state page and keeps listening', () async {
       final OAuthCallbackHandler callback = handler();
 
-      final shelf.Response response = await callback.handle(request(''), (String code) async {});
+      final shelf.Response response = await callback.handle(
+        request(''),
+        (String code, OAuthLoginAttempt attempt) async {},
+      );
 
       expect(response.statusCode, 400);
       expect(await response.readAsString(), contains("<h1>This sign-in link didn't match</h1>"));
       expect(succeededCalls, 0);
       expect(cancelledErrors, isEmpty, reason: 'a stray request must not end the login');
+      expect(failedCalls, 0);
     });
 
     test('a wrong state lands on the neutral state page and keeps listening', () async {
@@ -256,7 +280,7 @@ void main() {
 
       final shelf.Response response = await callback.handle(
         request('?code=fake-code&state=wrong-state'),
-        (String code) async {
+        (String code, OAuthLoginAttempt attempt) async {
           fail('a wrong state must not exchange the code');
         },
       );
@@ -265,6 +289,7 @@ void main() {
       expect(await response.readAsString(), contains("<h1>This sign-in link didn't match</h1>"));
       expect(succeededCalls, 0);
       expect(cancelledErrors, isEmpty);
+      expect(failedCalls, 0);
     });
 
     test('a valid state without a code lands on the fallback page and keeps listening', () async {
@@ -272,7 +297,7 @@ void main() {
 
       final shelf.Response response = await callback.handle(
         request('?state=expected-state'),
-        (String code) async {
+        (String code, OAuthLoginAttempt attempt) async {
           fail('there is no code to exchange');
         },
       );
@@ -281,15 +306,16 @@ void main() {
       expect(await response.readAsString(), contains("<h1>This page isn't a sign-in</h1>"));
       expect(succeededCalls, 0);
       expect(cancelledErrors, isEmpty);
+      expect(failedCalls, 0);
     });
 
-    test('a failed exchange lands on the error page and allows a retry', () async {
+    test('a failed exchange lands on the error page, reports failure and allows a retry', () async {
       final OAuthCallbackHandler callback = handler();
       int attempts = 0;
 
       final shelf.Response first = await callback.handle(
         request('?code=fake-code&state=expected-state'),
-        (String code) async {
+        (String code, OAuthLoginAttempt attempt) async {
           attempts++;
           throw StateError('AniList said no');
         },
@@ -298,19 +324,156 @@ void main() {
 
       expect(first.statusCode, 500);
       expect(firstBody, contains('<h1>Sign-in to AniList didn\'t finish</h1>'));
+      expect(firstBody, contains('start the sign-in again from Unyo'));
       expect(firstBody, isNot(contains('AniList said no')));
       expect(firstBody, isNot(contains('Authorization successful')));
       expect(succeededCalls, 0);
+      expect(failedCalls, 1);
 
       final shelf.Response retry = await callback.handle(
         request('?code=fake-code&state=expected-state'),
-        (String code) async {
+        (String code, OAuthLoginAttempt attempt) async {
           attempts++;
         },
       );
       expect(retry.statusCode, 200);
       expect(attempts, 2);
       expect(succeededCalls, 1);
+    });
+
+    test('error before code: a valid state error cancels without exchanging a supplied code', () async {
+      final OAuthCallbackHandler callback = handler();
+
+      final shelf.Response response = await callback.handle(
+        request('?error=access_denied&code=unused&state=expected-state'),
+        (String code, OAuthLoginAttempt attempt) async {
+          fail('error must be checked before code');
+        },
+      );
+
+      expect(response.statusCode, 200);
+      expect(await response.readAsString(), contains('<h1>Sign-in was cancelled</h1>'));
+      expect(cancelledErrors, <String>['access_denied']);
+    });
+
+    test('state before error: a wrong state error does not cancel the login', () async {
+      final OAuthCallbackHandler callback = handler();
+
+      final shelf.Response response = await callback.handle(
+        request('?error=access_denied&state=wrong'),
+        (String code, OAuthLoginAttempt attempt) async {
+          fail('no exchange');
+        },
+      );
+
+      expect(response.statusCode, 400);
+      expect(cancelledErrors, isEmpty);
+      expect(succeededCalls, 0);
+      expect(failedCalls, 0);
+      expect(current, isNotNull, reason: 'the login attempt stays pending');
+    });
+
+    test('state before code: a code with no state is neutral and does not exchange', () async {
+      final OAuthCallbackHandler callback = handler();
+
+      final shelf.Response response = await callback.handle(
+        request('?code=unused'),
+        (String code, OAuthLoginAttempt attempt) async {
+          fail('state must be checked before code');
+        },
+      );
+
+      expect(response.statusCode, 400);
+      expect(await response.readAsString(), contains("<h1>This sign-in link didn't match</h1>"));
+      expect(cancelledErrors, isEmpty);
+    });
+
+    test('a request on another path is neutral even with valid state and code', () async {
+      final OAuthCallbackHandler callback = handler();
+
+      final shelf.Response response = await callback.handle(
+        request('?code=unused&state=expected-state', path: '/favicon.ico'),
+        (String code, OAuthLoginAttempt attempt) async {
+          fail('wrong path must not exchange');
+        },
+      );
+
+      expect(response.statusCode, 400);
+      expect(await response.readAsString(), contains("<h1>This sign-in link didn't match</h1>"));
+    });
+
+    test('two simultaneous valid callbacks share one exchange and both show success', () async {
+      final OAuthCallbackHandler callback = handler();
+      final Completer<void> gate = Completer<void>();
+      final Completer<void> started = Completer<void>();
+      int exchangeCalls = 0;
+
+      Future<void> exchange(String code, OAuthLoginAttempt attempt) async {
+        exchangeCalls++;
+        started.complete();
+        await gate.future;
+      }
+
+      final Future<shelf.Response> first = callback.handle(
+        request('?code=fake-code&state=expected-state'),
+        exchange,
+      );
+      await started.future;
+      final Future<shelf.Response> second = callback.handle(
+        request('?code=fake-code&state=expected-state'),
+        exchange,
+      );
+      gate.complete();
+      final List<shelf.Response> responses = await Future.wait(<Future<shelf.Response>>[first, second]);
+
+      expect(exchangeCalls, 1);
+      expect(succeededCalls, 1);
+      for (final shelf.Response response in responses) {
+        expect(response.statusCode, 200);
+        expect(await response.readAsString(), contains('<h1>Signed in to AniList</h1>'));
+      }
+    });
+
+    test('a shared failure is cleared so both pages fail and a retry works', () async {
+      final OAuthCallbackHandler callback = handler();
+      final Completer<void> gate = Completer<void>();
+      final Completer<void> started = Completer<void>();
+      int exchangeCalls = 0;
+
+      Future<void> failingExchange(String code, OAuthLoginAttempt attempt) async {
+        exchangeCalls++;
+        started.complete();
+        await gate.future;
+        throw StateError('exchange failed');
+      }
+
+      final Future<shelf.Response> first = callback.handle(
+        request('?code=fake-code&state=expected-state'),
+        failingExchange,
+      );
+      await started.future;
+      final Future<shelf.Response> second = callback.handle(
+        request('?code=fake-code&state=expected-state'),
+        failingExchange,
+      );
+      gate.complete();
+      final List<shelf.Response> responses = await Future.wait(<Future<shelf.Response>>[first, second]);
+
+      expect(exchangeCalls, 1);
+      expect(failedCalls, 1);
+      for (final shelf.Response response in responses) {
+        expect(response.statusCode, 500);
+        expect(await response.readAsString(), contains('start the sign-in again from Unyo'));
+      }
+
+      final shelf.Response retry = await callback.handle(
+        request('?code=fake-code&state=expected-state'),
+        (String code, OAuthLoginAttempt attempt) async {
+          exchangeCalls++;
+        },
+      );
+      expect(retry.statusCode, 200);
+      expect(exchangeCalls, 2);
     });
 
     test('an injected script in error_description is escaped and never rendered', () async {
@@ -321,7 +484,7 @@ void main() {
           '?state=expected-state&error=access_denied'
           '&error_description=%3Cscript%3Ealert(1)%3C%2Fscript%3E',
         ),
-        (String code) async {
+        (String code, OAuthLoginAttempt attempt) async {
           fail('a denied login must not exchange a code');
         },
       );
@@ -341,11 +504,11 @@ void main() {
       final _RecordingLogger recorder = _RecordingLogger();
       logger = recorder;
       final OAuthCallbackHandler callback = handler();
-      expectedState = state;
+      current = OAuthLoginAttempt(id: 2, provider: 'AniList', state: state);
 
       final shelf.Response response = await callback.handle(
         request('?code=$code&state=$state'),
-        (String code) async {
+        (String code, OAuthLoginAttempt attempt) async {
           throw StateError('exchange failed: $accessToken $refreshToken $code $state');
         },
       );

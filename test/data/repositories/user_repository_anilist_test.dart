@@ -1,4 +1,5 @@
 // External dependencies
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -20,7 +21,11 @@ import 'package:unyo/core/services/api/http/api_response.dart';
 import 'package:unyo/core/services/api/http/http_service.dart';
 import 'package:unyo/data/adapters/type_adapters/color_adapter.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
+import 'package:unyo/core/services/api/dto/shikimori/shikimori_token_entity.dart';
+import 'package:unyo/core/services/api/shikimori/shikimori_auth_service.dart';
+import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
 import 'package:unyo/data/repositories/user_repository_anilist.dart';
+import 'package:unyo/data/repositories/user_repository_shikimori.dart';
 import 'package:unyo/domain/entities/user/settings.dart';
 import 'package:unyo/hive_registrar.g.dart';
 
@@ -93,6 +98,20 @@ class UnusedHttpService implements HttpService {
   }
 }
 
+class LoginShikimoriAuthService extends ShikimoriAuthService {
+  int exchanges = 0;
+
+  @override
+  Future<ShikimoriTokenEntity> exchangeAuthorizationCode(String code) async {
+    exchanges++;
+    return ShikimoriTokenEntity()
+      ..accessToken = 'shikimori-access'
+      ..refreshToken = 'shikimori-refresh'
+      ..tokenType = 'Bearer'
+      ..expiresIn = 3600;
+  }
+}
+
 /// Answers the two posts an AniList login makes: the OAuth token exchange and
 /// the `Viewer` query. The viewer payload keeps AniList's top-level `Viewer`
 /// key, which is what `ViewerGraphqlEntity.fromJson` reads.
@@ -103,6 +122,12 @@ class LoginHttpService implements HttpService {
 
   /// How many times the token endpoint was posted to.
   int tokenExchanges = 0;
+
+  /// Optional delay for one authorization code, so a test can supersede the
+  /// attempt while its token exchange is still in flight.
+  String? delayedCode;
+  Completer<void>? exchangeGate;
+  Completer<void>? exchangeStarted;
 
   @override
   http.Client get client => throw UnimplementedError('the fake answers post() only');
@@ -140,10 +165,37 @@ class LoginHttpService implements HttpService {
         tokenFailuresRemaining--;
         throw StateError('AniList said no');
       }
+      final Object? requestCode =
+          body is Map<dynamic, dynamic> ? body['code'] : null;
+      if (delayedCode != null && requestCode == delayedCode) {
+        if (exchangeStarted != null && !exchangeStarted!.isCompleted) {
+          exchangeStarted!.complete();
+        }
+        await exchangeGate!.future;
+      }
+      final bool isNew = requestCode == 'new-code';
       return ApiResponse<T>(
         data: fromJson(<String, dynamic>{
-          'access_token': 'access-1',
-          'refresh_token': 'refresh-1',
+          'access_token': isNew ? 'access-new' : 'access-1',
+          'refresh_token': isNew ? 'refresh-new' : 'refresh-1',
+        }),
+        bodyBytes: Uint8List(0),
+        statusCode: 200,
+        headers: const <String, String>{},
+      );
+    }
+    if (endpoint == config.shikimoriGraphQLEndpoint) {
+      return ApiResponse<T>(
+        data: fromJson(<String, dynamic>{
+          'data': <String, dynamic>{
+            'currentUser': <String, dynamic>{
+              'id': '23456789',
+              'nickname': 'tester',
+              'avatarUrl': 'https://shikimori.io/avatars/23456789.jpg',
+              'url': 'https://shikimori.io/tester',
+              'lastOnlineAt': '2026-01-01T00:00:00.000+00:00',
+            },
+          },
         }),
         bodyBytes: Uint8List(0),
         statusCode: 200,
@@ -276,6 +328,14 @@ void main() {
       ),
       instanceName: config.anilistGraphQlService,
     );
+    sl.registerLazySingleton<GraphQLService>(
+      () => GraphQLService(
+        httpService: sl<HttpService>(),
+        endpoint: config.shikimoriGraphQLEndpoint,
+      ),
+      instanceName: config.shikimoriGraphQlService,
+    );
+    sl.registerSingleton<ShikimoriAuthService>(LoginShikimoriAuthService());
     // `attemptCreateUser` binds the callback before opening the browser; under
     // `flutter test` there is none, so the channel answers "cannot launch".
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -465,6 +525,100 @@ void main() {
       }
       expect(box.length, 1);
       expect(transport.tokenExchanges, 1);
+    });
+
+    test('abandoned AniList listener does not answer the Shikimori callback', () async {
+      replaceHttp(LoginHttpService());
+      final UserRepositoryAnilist anilistRepo = newRepository();
+      final UserRepositoryShikimori shikimoriRepo = UserRepositoryShikimori(
+        UserNotifier(),
+        UserNotifier(),
+        generateState: () => 'shikimori-state',
+      );
+      addTearDown(anilistRepo.closeLoginServer);
+      addTearDown(shikimoriRepo.closeLoginServer);
+
+      await bindLoginServer(anilistRepo.attemptCreateUser);
+      await bindLoginServer(shikimoriRepo.attemptCreateUser);
+
+      final http.Response redirect = await http.get(
+        Uri.parse('${config.shikimoriRedirectUri}?code=shikimori-code&state=shikimori-state'),
+      );
+      expect(redirect.statusCode, 200, reason: redirect.body);
+      expect(redirect.body, contains('<h1>Signed in to Shikimori</h1>'));
+      final Box<ShikimoriUserModel> box =
+          await Hive.openBox<ShikimoriUserModel>(UserRepositoryShikimori.usersBoxName);
+      expect(box.get('tester'), isNotNull);
+      await expectLater(
+        http.get(Uri.parse(config.anilistRedirectUri)),
+        throwsA(anyOf(isA<http.ClientException>(), isA<SocketException>())),
+        reason: 'the abandoned AniList listener is closed before Shikimori binds',
+      );
+    });
+
+    test('abandoned Shikimori listener does not answer the AniList callback', () async {
+      final LoginHttpService transport = LoginHttpService();
+      replaceHttp(transport);
+      final UserRepositoryShikimori shikimoriRepo = UserRepositoryShikimori(
+        UserNotifier(),
+        UserNotifier(),
+        generateState: () => 'shikimori-state',
+      );
+      final UserRepositoryAnilist anilistRepo = newRepository();
+      addTearDown(shikimoriRepo.closeLoginServer);
+      addTearDown(anilistRepo.closeLoginServer);
+
+      await bindLoginServer(shikimoriRepo.attemptCreateUser);
+      await bindLoginServer(anilistRepo.attemptCreateUser);
+
+      final http.Response redirect = await http.get(
+        Uri.parse('${config.anilistRedirectUri}?code=anilist-code&state=$loginState'),
+      );
+      expect(redirect.statusCode, 200, reason: redirect.body);
+      expect(redirect.body, contains('<h1>Signed in to AniList</h1>'));
+      expect(transport.tokenExchanges, 1);
+    });
+
+    test('a superseded AniList exchange does not save or clear the new attempt', () async {
+      final LoginHttpService transport = LoginHttpService()
+        ..delayedCode = 'old-code'
+        ..exchangeGate = Completer<void>()
+        ..exchangeStarted = Completer<void>();
+      replaceHttp(transport);
+      final List<String> states = <String>['state-old', 'state-new'];
+      final UserRepositoryAnilist repo = UserRepositoryAnilist(
+        UserNotifier(),
+        UserNotifier(),
+        generateState: () => states.removeAt(0),
+      );
+      addTearDown(repo.closeLoginServer);
+      await bindLoginServer(repo.attemptCreateUser);
+
+      final Future<http.Response> oldRequest = http.get(
+        callbackUri('?code=old-code&state=state-old'),
+      );
+      await transport.exchangeStarted!.future;
+
+      await bindLoginServer(repo.attemptCreateUser);
+      transport.exchangeGate!.complete();
+      final http.Response oldResponse;
+      try {
+        oldResponse = await oldRequest;
+        expect(oldResponse.statusCode, isNot(200));
+        expect(oldResponse.body, isNot(contains('Signed in')));
+      } catch (_) {
+        // The superseded listener may already have closed its connection.
+      }
+
+      final Box<AnilistUserModel> box = await Hive.openBox<AnilistUserModel>('anilistUsers');
+      expect(box.get('tester'), isNull, reason: 'the superseded exchange must not save');
+
+      final http.Response fresh = await http.get(
+        callbackUri('?code=new-code&state=state-new'),
+      );
+      expect(fresh.statusCode, 200, reason: fresh.body);
+      expect(box.get('tester')?.accessToken, 'access-new',
+          reason: 'the old exchange must not clear the new attempt state or save over it');
     });
 
     test('an abandoned login server is reaped by the timeout', () async {

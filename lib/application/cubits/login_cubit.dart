@@ -18,6 +18,7 @@ import 'package:unyo/core/services/api/http/api_response.dart';
 import 'package:unyo/core/theme/color_image_service.dart';
 import 'package:unyo/core/theme/theme_service.dart';
 import 'package:unyo/data/models/models.dart';
+import 'package:unyo/data/oauth/oauth_login_coordinator.dart';
 import 'package:unyo/data/repositories/repositories.dart';
 import 'package:unyo/application/effects/app_effects.dart';
 import 'package:unyo/domain/entities/user/user.dart';
@@ -36,11 +37,11 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
   final UserNotifier _newUserNotifier;
   late StreamSubscription<User> _newUserCreatedSubscription;
 
-  /// Cancellation reports from the OAuth callbacks. Nullable so a repository
-  /// mock in tests that do not exercise the callback needs no stub.
-  StreamSubscription<String>? _anilistLoginCancellationSubscription;
-  StreamSubscription<String>? _shikimoriLoginCancellationSubscription;
-  StreamSubscription<String>? _malLoginCancellationSubscription;
+  /// Failure/cancel/timeout reports from the OAuth callbacks. Nullable so a
+  /// repository mock in tests that do not exercise the callback needs no stub.
+  StreamSubscription<OAuthLoginNotice>? _anilistLoginNoticeSubscription;
+  StreamSubscription<OAuthLoginNotice>? _shikimoriLoginNoticeSubscription;
+  StreamSubscription<OAuthLoginNotice>? _malLoginNoticeSubscription;
 
   // Services
   final ColorImageService _colorImageService;
@@ -76,19 +77,19 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
   @override
   Future<void> close() {
     _newUserCreatedSubscription.cancel();
-    _anilistLoginCancellationSubscription?.cancel();
-    _shikimoriLoginCancellationSubscription?.cancel();
-    _malLoginCancellationSubscription?.cancel();
+    _anilistLoginNoticeSubscription?.cancel();
+    _shikimoriLoginNoticeSubscription?.cancel();
+    _malLoginNoticeSubscription?.cancel();
     return super.close();
   }
 
   void _init() {
-    _anilistLoginCancellationSubscription =
-        _listenForLoginCancellation(_userRepositoryAnilist.loginCancellations, 'AniList');
-    _shikimoriLoginCancellationSubscription =
-        _listenForLoginCancellation(_userRepositoryShikimori.loginCancellations, 'Shikimori');
-    _malLoginCancellationSubscription =
-        _listenForLoginCancellation(_userRepositoryMal.loginCancellations, 'MyAnimeList');
+    _anilistLoginNoticeSubscription =
+        _listenForLoginNotice(_userRepositoryAnilist.loginNotices);
+    _shikimoriLoginNoticeSubscription =
+        _listenForLoginNotice(_userRepositoryShikimori.loginNotices);
+    _malLoginNoticeSubscription =
+        _listenForLoginNotice(_userRepositoryMal.loginNotices);
     _newUserCreatedSubscription = _newUserNotifier.userStream.listen((
         newLoggedUser,
         ) {
@@ -115,11 +116,23 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
     });
   }
 
-  StreamSubscription<String>? _listenForLoginCancellation(Stream<String>? stream, String provider) {
+  StreamSubscription<OAuthLoginNotice>? _listenForLoginNotice(Stream<OAuthLoginNotice>? stream) {
     if (stream == null) return null;
-    return stream.listen((String error) {
-      _logger.i("$provider login was cancelled");
-      showSnackBarEffect('error_login_cancelled', contentType: ContentType.warning);
+    return stream.listen((OAuthLoginNotice notice) {
+      _logger.i("${notice.provider} login notice: ${notice.type.name}");
+      final String key = switch (notice.type) {
+        OAuthLoginNoticeType.cancelled => 'error_login_cancelled',
+        OAuthLoginNoticeType.failed => 'error_login_failed',
+        OAuthLoginNoticeType.timedOut => 'error_login_timed_out',
+      };
+      final ContentType contentType = notice.type == OAuthLoginNoticeType.failed
+          ? ContentType.failure
+          : ContentType.warning;
+      showSnackBarEffect(
+        key,
+        titleArgs: <String, String>{'provider': notice.provider},
+        contentType: contentType,
+      );
     });
   }
 

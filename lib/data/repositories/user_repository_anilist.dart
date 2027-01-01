@@ -13,6 +13,7 @@ import 'package:unyo/data/models/anilist/media/anilist_manga_model.dart';
 import 'package:meta/meta.dart';
 import 'package:unyo/data/oauth/oauth_callback_handler.dart';
 import 'package:unyo/data/oauth/oauth_callback_page.dart';
+import 'package:unyo/data/oauth/oauth_login_coordinator.dart';
 import 'package:unyo/data/oauth/oauth_state.dart';
 import 'package:unyo/data/repositories/repository_mixin.dart';
 import 'package:unyo/data/repositories/user_box_removal.dart';
@@ -64,10 +65,11 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
   /// [_closeLoginServer], and replaced by the next [attemptCreateUser].
   Timer? _loginServerTimer;
 
-  /// The CSRF `state` of the login attempt currently in flight. Empty before
-  /// the first attempt and after a success/cancel; compared against every
-  /// callback request.
-  String _state = '';
+  /// The login attempt currently in flight, or `null` once it ends.
+  OAuthLoginAttempt? _attempt;
+
+  /// Global owner: only one provider may own a login attempt at a time.
+  late final OAuthLoginCoordinator _coordinator;
 
   /// Creates a fresh random `state` for each attempt (injectable for tests).
   final String Function() _generateState;
@@ -77,12 +79,20 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
 
   Stream<String>? get loginCancellations => _loginCancellations.stream;
 
+  /// Reports cancellations, exchange failures and timeouts with their provider.
+  final StreamController<OAuthLoginNotice> _loginNotices =
+      StreamController<OAuthLoginNotice>.broadcast();
+
+  Stream<OAuthLoginNotice>? get loginNotices => _loginNotices.stream;
+
   late final OAuthCallbackHandler _loginCallbackHandler = OAuthCallbackHandler(
     providerName: OAuthCallbackPage.anilistProviderName,
     logger: _logger,
-    currentState: () => _state,
+    currentAttempt: () => _currentAttempt,
+    redirectPath: Uri.parse(config.anilistRedirectUri).path,
     onLoginSucceeded: _handleLoginSucceeded,
     onLoginCancelled: _handleLoginCancelled,
+    onLoginFailed: _handleLoginFailed,
   );
 
   UserRepositoryAnilist(
@@ -90,8 +100,30 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
     this._loggedUserNotifier, {
     Duration loginServerTimeout = const Duration(minutes: 10),
     String Function()? generateState,
+    OAuthLoginCoordinator? coordinator,
   })  : _loginServerTimeout = loginServerTimeout,
-        _generateState = generateState ?? OAuthState.generate;
+        _generateState = generateState ?? OAuthState.generate,
+        _coordinator = coordinator ?? OAuthLoginCoordinator.resolve();
+
+  OAuthLoginAttempt? get _currentAttempt {
+    final OAuthLoginAttempt? attempt = _attempt;
+    return _coordinator.isCurrent(attempt) ? attempt : null;
+  }
+
+  bool _isCurrent(OAuthLoginAttempt? attempt) => _coordinator.isCurrent(attempt);
+
+  void _ensureCurrent(OAuthLoginAttempt? attempt) {
+    if (attempt != null && !_isCurrent(attempt)) {
+      throw const OAuthAttemptSuperseded();
+    }
+  }
+
+  void _notify(OAuthLoginNoticeType type) {
+    _loginNotices.add(OAuthLoginNotice(
+      provider: OAuthCallbackPage.anilistProviderName,
+      type: type,
+    ));
+  }
 
   @override
   Future<List<User>> fetchAllLoggedInUsers() async {
@@ -107,26 +139,33 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
   @override
   Future<void> attemptCreateUser() async {
     _logger.i("Creating Anilist user");
-    // LoginCubit re-invokes this on every dialog confirm: close the previous
-    // shared listener first, or it stays bound forever and its timer would
-    // later close the new one.
-    await _closeLoginServer();
-    _state = _generateState();
-    final Uri authUri = config.anilistAuthorizationUri(_state);
+    final String state = _generateState();
+    final OAuthLoginAttempt attempt = await _coordinator.start(
+      provider: OAuthCallbackPage.anilistProviderName,
+      state: state,
+      cancel: _cancelActiveLogin,
+    );
+    _attempt = attempt;
+    final Uri authUri = config.anilistAuthorizationUri(state);
     try {
       _logger.d("Opening Anilist login server at http://localhost:9999");
-      _server = await shelfio.serve(_handleLoginRequest, 'localhost', 9999, shared: true);
-      _loginServerTimer = Timer(_loginServerTimeout, () {
-        _logger.i("Anilist login server timed out, closing it");
-        unawaited(_closeLoginServer());
-      });
+      // Only one provider owns a login at a time (dropped `shared: true`), so
+      // the callback can never be load-balanced to a stale listener.
+      _server = await shelfio.serve(_handleLoginRequest, 'localhost', 9999);
+      if (!_isCurrent(attempt)) {
+        await _closeLoginServer();
+        return;
+      }
+      _loginServerTimer = Timer(_loginServerTimeout, () => _onLoginTimeout(attempt));
     } catch (e, stackTrace) {
       _logger.e("Error attempting to open server: $e", stackTrace: stackTrace);
-      if (await canLaunchUrl(authUri)) {
-        await launchUrl(authUri);
-      } else {
-        _logger.e("Could not launch the AniList authorization page");
+      if (_isCurrent(attempt)) {
+        _coordinator.finish(attempt);
+        _attempt = null;
+        await _closeLoginServer();
       }
+      // Binding failed: the browser has nowhere to redirect to, so it is not
+      // opened. The rethrow lets LoginCubit report the failure in the app.
       rethrow;
     }
 
@@ -298,30 +337,70 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
 
   /// Closes the OAuth callback server early. Safe before the login server was
   /// started and idempotent; used by tests/teardown.
-  Future<void> closeLoginServer() => _closeLoginServer();
+  Future<void> closeLoginServer() async {
+    final OAuthLoginAttempt? attempt = _attempt;
+    _attempt = null;
+    if (attempt != null) {
+      _coordinator.finish(attempt);
+    }
+    await _closeLoginServer();
+  }
 
-  void _handleLoginSucceeded() {
-    // A completed login consumes the attempt: a replayed callback with the old
-    // state must not add a second account.
-    _state = '';
+  Future<void> _cancelActiveLogin() async {
+    _attempt = null;
+    // Do not await the socket close: it waits for an in-flight callback
+    // response, and this cancel runs before the next attempt binds the port.
+    unawaited(_closeLoginServer());
+    await Future<void>.delayed(Duration.zero);
+  }
+
+  void _onLoginTimeout(OAuthLoginAttempt attempt) {
+    if (!_isCurrent(attempt)) return;
+    _logger.i("Anilist login server timed out, closing it");
+    _coordinator.finish(attempt);
+    _attempt = null;
+    _notify(OAuthLoginNoticeType.timedOut);
     unawaited(_closeLoginServer());
   }
 
-  void _handleLoginCancelled(String error) {
-    _state = '';
+  void _handleLoginSucceeded(OAuthLoginAttempt attempt) {
+    if (!_isCurrent(attempt)) return;
+    // A completed login consumes the attempt: a replayed callback with the old
+    // state must not add a second account.
+    _coordinator.finish(attempt);
+    _attempt = null;
+    unawaited(_closeLoginServer());
+  }
+
+  void _handleLoginCancelled(OAuthLoginAttempt attempt, String error) {
+    if (!_isCurrent(attempt)) return;
+    _coordinator.finish(attempt);
+    _attempt = null;
+    _notify(OAuthLoginNoticeType.cancelled);
     _loginCancellations.add(error);
     unawaited(_closeLoginServer());
   }
 
+  void _handleLoginFailed(OAuthLoginAttempt attempt) {
+    if (!_isCurrent(attempt)) return;
+    _notify(OAuthLoginNoticeType.failed);
+  }
+
   Future<shelf.Response> _handleLoginRequest(shelf.Request request) {
-    return _loginCallbackHandler.handle(request, createUserFromAccessCode);
+    return _loginCallbackHandler.handle(
+      request,
+      (String code, OAuthLoginAttempt attempt) =>
+          createUserFromAccessCode(code, attempt: attempt),
+    );
   }
 
   /// Completes OAuth account creation from the redirect [accessCode]: exchanges
   /// it for tokens, reads the viewer and saves the new row.
   @visibleForTesting
-  Future<void> createUserFromAccessCode(String accessCode) async {
+  Future<void> createUserFromAccessCode(String accessCode, {OAuthLoginAttempt? attempt}) async {
+    _ensureCurrent(attempt);
     ApiResponse<AuthTokenEntity> authToken = await getAuthToken(accessCode);
+    _ensureCurrent(attempt);
     Map<String, String> graphQlHeaders = {"Authorization": "Bearer ${authToken.data.accessToken}"};
     ApiGraphQLResponse<ViewerGraphqlEntity> viewerDto = await _anilistGraphQLService
         .query<ViewerGraphqlEntity>(
@@ -330,6 +409,7 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
           headers: graphQlHeaders,
         );
     throwIfGraphQlError(viewerDto);
+    _ensureCurrent(attempt);
     AnilistUserModel newAnilistUser = AnilistUserModel(
       id: viewerDto.data.viewer.id.toString(),
       name: viewerDto.data.viewer.name,
@@ -348,6 +428,7 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
     // Account creation is the only path allowed to insert a row: a stale
     // in-flight update must never resurrect an unlinked account.
     _anilistUsersBox = await Hive.openBox<AnilistUserModel>(usersBoxName);
+    _ensureCurrent(attempt);
     await _anilistUsersBox.put(newAnilistUser.name, newAnilistUser);
     _logger.i("Adding new user ${newAnilistUser.name} to the registered anilist users");
     _loggedUserNotifier.updateUser(newAnilistUser);
