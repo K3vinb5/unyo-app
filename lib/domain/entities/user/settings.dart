@@ -8,6 +8,7 @@ import 'package:unyo/data/adapters/adapters_names.dart' as names;
 import 'package:unyo/data/adapters/adapters_types.dart' as types;
 import 'package:unyo/config/config.dart' as config;
 import 'package:unyo/data/adapters/type_adapters/color_adapter.dart';
+import 'package:unyo/core/services/extensions/extension_repository_urls.dart';
 import 'package:unyo/domain/entities/extension/extension.dart';
 
 part 'settings.freezed.dart';
@@ -114,7 +115,9 @@ abstract class SettingsModel with _$SettingsModel implements Settings {
   /// [userService] keeps its AniList default. Key presence — not the value —
   /// decides whether this install was ever migrated.
   factory SettingsModel.fromJson(Map<String, dynamic> json) =>
-      migrateLanguage(reconcileLegacyService(_$SettingsModelFromJson(_migrateLegacyServiceKeys(json))));
+      reconcileExtensionRepositories(
+        migrateLanguage(reconcileLegacyService(_$SettingsModelFromJson(_migrateLegacyServiceKeys(json)))),
+      );
 
   static Map<String, dynamic> _migrateLegacyServiceKeys(Map<String, dynamic> json) {    if (json.containsKey('metadataService') || !json.containsKey('service') || json['service'] == null) {
       return json;
@@ -146,6 +149,56 @@ abstract class SettingsModel with _$SettingsModel implements Settings {
     if (settings.metadataService != Service.anilist) return settings;
     if (settings.service == Service.anilist) return settings;
     return settings.copyWith(metadataService: settings.service);
+  }
+
+  /// Read-time rule for the account provider (WP #123): the account record that
+  /// owns these settings — which user box and model it was read from — is the
+  /// source of truth for [userService], not the persisted value. Rows written
+  /// before the field existed (or before a provider existed) carry the AniList
+  /// default even when the account is Shikimori-backed.
+  static SettingsModel reconcileUserService(SettingsModel settings, Service provider) {
+    if (settings.userService == provider) return settings;
+    return settings.copyWith(userService: provider);
+  }
+
+  /// Read-time rule for the removed extension mirrors: stored settings still
+  /// point at the two deleted Gitea repositories (which answer HTTP 200 with a
+  /// login page). Each legacy URL is swapped for its live replacement, and
+  /// duplicate URLs are dropped while the first occurrence order is kept.
+  /// Every other URL is left alone, and running it twice is a no-op.
+  static SettingsModel reconcileExtensionRepositories(SettingsModel settings) {
+    final List<String> aniyomi = _reconcileExtensionRepositoryList(
+      settings.aniyomiExtensionsRepositories,
+    );
+    final List<String> tachiyomi = _reconcileExtensionRepositoryList(
+      settings.tachiyomiExtensionsRepositories,
+    );
+    if (_sameStringList(aniyomi, settings.aniyomiExtensionsRepositories) &&
+        _sameStringList(tachiyomi, settings.tachiyomiExtensionsRepositories)) {
+      return settings;
+    }
+    return settings.copyWith(
+      aniyomiExtensionsRepositories: aniyomi,
+      tachiyomiExtensionsRepositories: tachiyomi,
+    );
+  }
+
+  static List<String> _reconcileExtensionRepositoryList(List<String> urls) {
+    final List<String> reconciled = <String>[];
+    final Set<String> seen = <String>{};
+    for (final String url in urls) {
+      final String replaced = ExtensionRepositoryUrls.replaceLegacy(url);
+      if (seen.add(replaced)) reconciled.add(replaced);
+    }
+    return reconciled;
+  }
+
+  static bool _sameStringList(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   /// Keeps the legacy `service` field a mirror of [metadataService] on every

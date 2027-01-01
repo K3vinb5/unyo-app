@@ -335,18 +335,20 @@ class HttpService {
           headers: response.headers,
         );
       }
-      if (json.decode(response.body) is List<dynamic>) {
-        final jsonList = json.decode(response.body) as List<dynamic>;
+      final Object? decoded = json.decode(response.body);
+      if (decoded is List<dynamic>) {
         return ApiResponse(
-            data: fromJson({'list': jsonList}),
-            bodyBytes: response.bodyBytes,
-            statusCode: status,
-            headers: response.headers
+          data: fromJson({'list': decoded}),
+          bodyBytes: response.bodyBytes,
+          statusCode: status,
+          headers: response.headers,
         );
       }
-      final jsonMap = json.decode(response.body) as Map<String, dynamic>;
+      if (decoded is! Map<String, dynamic>) {
+        throw FormatException('Expected a JSON object or array', response.body);
+      }
       return ApiResponse(
-        data: fromJson(jsonMap),
+        data: fromJson(decoded),
         bodyBytes: response.bodyBytes,
         statusCode: status,
         headers: response.headers,

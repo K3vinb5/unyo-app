@@ -18,6 +18,7 @@ abstract class ExtensionsState with _$ExtensionsState implements HasEffects{
     required bool extensionsLoaded,
     @Default({}) Map<String, Extension> animeExtensionUpdates,
     @Default({}) Map<String, Extension> mangaExtensionUpdates,
+    @Default(<String>{}) Set<String> busyExtensionPkgs,
     @Default(<AppEffect>[]) List<AppEffect> effects,
   }) = _ExtensionsState;
 

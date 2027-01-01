@@ -13,6 +13,8 @@ import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/core/notification/manga_genres_notifier.dart';
 import 'package:unyo/core/notification/manga_notifier.dart';
 import 'package:unyo/core/notification/media_list_notifier.dart';
+import 'package:unyo/core/notification/reload/reload_notifier.dart';
+import 'package:unyo/core/notification/reload/reload_type.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
@@ -307,6 +309,8 @@ void main() {
       Map<String, Extension> savedMappings, {
       Completer<Set<Extension>>? pendingExtensions,
       User? loggedUser,
+      Set<Extension>? installedExtensions,
+      ReloadNotifier? reloadNotifier,
     }) async {
       await cubit.close();
       mangaStreamController = StreamController<Manga>.broadcast();
@@ -323,7 +327,7 @@ void main() {
       when(() => mangaRepository.getMediaCoverImages(any())).thenAnswer((_) async => <String>[]);
       when(() => userRepository.updateUserInfo(any())).thenAnswer((_) async {});
       when(() => extensionRepository.getInstalledMangaExtensions(any())).thenAnswer(
-        (_) => pendingExtensions?.future ?? Future.value(<Extension>{testExtension}),
+        (_) => pendingExtensions?.future ?? Future.value(installedExtensions ?? <Extension>{testExtension}),
       );
       when(() => extensionRepository.getMangaSearchResults(any(), any())).thenAnswer((invocation) async {
         final String query = invocation.positionalArguments.first as String;
@@ -339,6 +343,7 @@ void main() {
         mediaListNotifier,
         extensionRepository,
         userRepository,
+        reloadNotifier: reloadNotifier,
       );
       await pumpEventQueue();
       userStreamController.add(loggedUser ?? anilistUserWith(savedMappings));
@@ -521,6 +526,102 @@ void main() {
         <JSManga>[secondTitleResult],
         reason: 'results fetched for the previous title must be discarded, not emitted onto the new one',
       );
+    });
+
+    test('a saved choice picks the matching package among same-name language editions', () async {
+      const ExtensionModel arEdition = ExtensionModel(
+        name: 'MangaCloud',
+        pkg: 'eu.kanade.tachiyomi.extension.ar.mangacloud',
+        apk: 'ar.jar',
+        icon: 'ar.png',
+        lang: 'ar',
+        version: '1.6.4',
+        nsfw: 0,
+        type: 'tachiyomi',
+        repositoryUrl: 'https://dead.test/index.min.json',
+      );
+      const ExtensionModel enEdition = ExtensionModel(
+        name: 'MangaCloud',
+        pkg: 'eu.kanade.tachiyomi.extension.en.mangacloud',
+        apk: 'en.jar',
+        icon: 'en.png',
+        lang: 'en',
+        version: '1.6.4',
+        nsfw: 0,
+        type: 'tachiyomi',
+        repositoryUrl: 'https://live.test/index.json',
+      );
+      const ExtensionModel savedOldEn = ExtensionModel(
+        name: 'MangaCloud',
+        pkg: 'eu.kanade.tachiyomi.extension.en.mangacloud',
+        apk: 'old-en.jar',
+        icon: 'en.png',
+        lang: 'en',
+        version: '1.6.3',
+        nsfw: 0,
+        type: 'tachiyomi',
+        repositoryUrl: 'https://dead.test/index.min.json',
+      );
+      await startDetailsPage(
+        <String, Extension>{firstManga.id.toString(): savedOldEn},
+        installedExtensions: <Extension>{arEdition, enEdition},
+      );
+      mangaStreamController.add(firstManga);
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedExtension, same(enEdition));
+      expect(searchQueries.last, firstTitle.userPreferred);
+    });
+
+    test('an installed-extensions reload event refreshes the list and selected row', () async {
+      final ReloadNotifier reloadNotifier = ReloadNotifier();
+      addTearDown(reloadNotifier.dispose);
+      await startDetailsPage(<String, Extension>{}, reloadNotifier: reloadNotifier);
+      mangaStreamController.add(firstManga);
+      await pumpEventQueue();
+      await cubit.selectMangaExtension(testExtension.name);
+      await pumpEventQueue();
+
+      const ExtensionModel updated = ExtensionModel(
+        name: 'TestExtension',
+        pkg: 'com.test.extension',
+        apk: 'https://live.test/test-2.apk',
+        icon: 'icon.png',
+        lang: 'en',
+        version: '2.0.0',
+        nsfw: 0,
+        type: 'tachiyomi',
+        repositoryUrl: 'https://live.test/index.json',
+      );
+      when(() => extensionRepository.getInstalledMangaExtensions(any())).thenAnswer(
+        (_) async => <Extension>{updated},
+      );
+      reloadNotifier.emitReload(ReloadType.installedExtensionsChanged);
+      await pumpEventQueue();
+
+      expect(cubit.state.installedExtensions, contains(updated));
+      expect(cubit.state.selectedExtension, same(updated));
+    });
+
+    test('an unresolvable saved choice is treated as unsaved and never overwritten', () async {
+      const ExtensionModel savedWrongLanguage = ExtensionModel(
+        name: 'TestExtension',
+        pkg: 'other.pkg',
+        apk: 'old.apk',
+        icon: 'icon.png',
+        lang: 'ja',
+        version: '0.1.0',
+        nsfw: 0,
+        type: 'tachiyomi',
+        repositoryUrl: 'https://dead.test/index.min.json',
+      );
+      await startDetailsPage(<String, Extension>{firstManga.id.toString(): savedWrongLanguage});
+      mangaStreamController.add(firstManga);
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedExtension, isNull);
+      expect(searchQueries, isEmpty);
+      verifyNever(() => userRepository.updateUserInfo(any()));
     });
 
     test('shows an error when no verified AniList record matches the MAL id', () async {

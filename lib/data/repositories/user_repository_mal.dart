@@ -26,6 +26,8 @@ import 'package:unyo/data/models/mal/media/mal_manga_model.dart';
 import 'package:unyo/data/models/mal/media/mal_media_mapper.dart';
 import 'package:unyo/core/services/api/mal/mal_rate_limiter.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
+import 'package:unyo/data/repositories/user_box_removal.dart';
+import 'package:unyo/data/repositories/user_provider_reconciliation.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
 import 'package:unyo/domain/entities/media/manga.dart';
 import 'package:unyo/domain/entities/media/title.dart';
@@ -126,7 +128,12 @@ class UserRepositoryMal implements UserRepository {
   @override
   Future<List<User>> fetchAllLoggedInUsers() async {
     _malUsersBox = await Hive.openBox<MalUserModel>(usersBoxName);
-    return [..._malUsersBox.values];
+    return UserProviderReconciliation.reconcile<MalUserModel>(
+      box: _malUsersBox,
+      provider: Service.mal,
+      logger: _logger,
+      withSettings: (MalUserModel user, SettingsModel settings) => user.copyWith(settings: settings),
+    );
   }
 
   /// Opens the MAL callback on its own port and sends the user to the
@@ -164,13 +171,25 @@ class UserRepositoryMal implements UserRepository {
       throw StateError("UserRepositoryMal only stores MalUserModel, got ${user.runtimeType}");
     }
     _malUsersBox = await Hive.openBox<MalUserModel>(usersBoxName);
-    if (_malUsersBox.containsKey(user.name)) {
-      _logger.w("User ${user.name} already exists in the registered MyAnimeList users, updating info");
-    } else {
-      _logger.i("Adding new user ${user.name} to the registered MyAnimeList users");
+    if (!_malUsersBox.containsKey(user.name)) {
+      _logger.w("User ${user.name} is no longer stored in the registered MyAnimeList users, skipping update");
+      return;
     }
+    _logger.w("User ${user.name} already exists in the registered MyAnimeList users, updating info");
     await _malUsersBox.put(user.name, user);
     _loggedUserNotifier.updateUser(user);
+  }
+
+  /// Drops the row [updateUserInfo] wrote: the box is keyed by `user.name`.
+  @override
+  Future<void> removeUser(User user) async {
+    _malUsersBox = await Hive.openBox<MalUserModel>(usersBoxName);
+    await UserBoxRemoval.remove<MalUserModel>(
+      box: _malUsersBox,
+      name: user.name,
+      boxLabel: 'registered MyAnimeList users',
+      logger: _logger,
+    );
   }
 
   @override
@@ -475,7 +494,12 @@ class UserRepositoryMal implements UserRepository {
       token: token,
       expiresAt: _authService.expiresAtFor(token),
     );
-    await updateUserInfo(account);
+    // Account creation is the only path allowed to insert a row: a stale
+    // in-flight update must never resurrect an unlinked account.
+    _malUsersBox = await Hive.openBox<MalUserModel>(usersBoxName);
+    await _malUsersBox.put(account.name, account);
+    _logger.i("Adding new user ${account.name} to the registered MyAnimeList users");
+    _loggedUserNotifier.updateUser(account);
     _newUserNotifier.updateUser(account);
   }
 

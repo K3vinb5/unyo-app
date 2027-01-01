@@ -4,14 +4,16 @@ import 'dart:io';
 import 'package:hive_ce/hive.dart';
 import 'package:logger/logger.dart';
 import 'package:unyo/core/di/locator.dart';
-import 'package:unyo/core/enums/service.dart';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf_io.dart' as shelfio;
 import 'package:unyo/core/services/api/dto/anilist/auth_token_dto.dart';
 import 'package:unyo/core/services/api/dto/anilist/media_collection_graphql_entity.dart';
 import 'package:unyo/data/models/anilist/media/anilist_anime_model.dart';
 import 'package:unyo/data/models/anilist/media/anilist_manga_model.dart';
+import 'package:meta/meta.dart';
 import 'package:unyo/data/repositories/repository_mixin.dart';
+import 'package:unyo/data/repositories/user_box_removal.dart';
+import 'package:unyo/data/repositories/user_provider_reconciliation.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
 import 'package:unyo/domain/entities/media/manga.dart';
 import 'package:unyo/domain/entities/user/settings.dart';
@@ -26,11 +28,14 @@ import 'package:unyo/core/services/api/graphql/graphql_response.dart';
 import 'package:unyo/core/services/api/graphql/graphql_service.dart';
 import 'package:unyo/core/services/api/http/api_response.dart';
 import 'package:unyo/core/services/api/http/http_service.dart';
+import 'package:unyo/core/enums/service.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/domain/repositories/repositories.dart';
 import 'package:unyo/domain/entities/user/user.dart';
 
 class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
+  static const String usersBoxName = "anilistUsers";
+
   final Logger _logger = sl<Logger>();
   final HttpService _httpService = sl<HttpService>();
   final GraphQLService _anilistGraphQLService = sl<GraphQLService>(
@@ -39,7 +44,6 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
   final UserNotifier _newUserNotifier;
   final UserNotifier _loggedUserNotifier;
   late Box<AnilistUserModel> _anilistUsersBox;
-
   /// The callback listener while a login is in flight, `null` once it is closed
   /// (or before the first login).
   HttpServer? _server;
@@ -65,8 +69,13 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
 
   @override
   Future<List<User>> fetchAllLoggedInUsers() async {
-    _anilistUsersBox = await Hive.openBox<AnilistUserModel>("anilistUsers");
-    return [..._anilistUsersBox.values];
+    _anilistUsersBox = await Hive.openBox<AnilistUserModel>(usersBoxName);
+    return UserProviderReconciliation.reconcile<AnilistUserModel>(
+      box: _anilistUsersBox,
+      provider: Service.anilist,
+      logger: _logger,
+      withSettings: (AnilistUserModel user, SettingsModel settings) => user.copyWith(settings: settings),
+    );
   }
 
   @override
@@ -103,15 +112,27 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
 
   @override
   Future<void> updateUserInfo(User user) async {
-    _anilistUsersBox = await Hive.openBox<AnilistUserModel>("anilistUsers");
-    if (_anilistUsersBox.containsKey(user.name)) {
-      _logger.w("User ${user.name} already exists in the registered anilist users, updating info");
-      await _anilistUsersBox.put(user.name, user as AnilistUserModel);
-    } else {
-      _logger.i("Adding new user ${user.name} to the registered anilist users");
-      await _anilistUsersBox.put(user.name, user as AnilistUserModel);
+    final AnilistUserModel anilistUser = user as AnilistUserModel;
+    _anilistUsersBox = await Hive.openBox<AnilistUserModel>(usersBoxName);
+    if (!_anilistUsersBox.containsKey(user.name)) {
+      _logger.w("User ${user.name} is no longer stored in the registered anilist users, skipping update");
+      return;
     }
+    _logger.w("User ${user.name} already exists in the registered anilist users, updating info");
+    await _anilistUsersBox.put(user.name, anilistUser);
     _loggedUserNotifier.updateUser(user);
+  }
+
+  /// Drops the row [updateUserInfo] wrote: the box is keyed by `user.name`.
+  @override
+  Future<void> removeUser(User user) async {
+    _anilistUsersBox = await Hive.openBox<AnilistUserModel>(usersBoxName);
+    await UserBoxRemoval.remove<AnilistUserModel>(
+      box: _anilistUsersBox,
+      name: user.name,
+      boxLabel: 'registered anilist users',
+      logger: _logger,
+    );
   }
 
   @override
@@ -263,7 +284,7 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
           body: "Anilist did not send an authorization code: ${request.requestedUri.query}",
         );
       }
-      await _createUser(accessCode);
+      await createUserFromAccessCode(accessCode);
     } catch (e, stackTrace) {
       // Keep serving on a failed exchange: the redirect can be replayed.
       _logger.e("Error Handling login request: $e", stackTrace: stackTrace);
@@ -276,8 +297,10 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
     return shelf.Response.ok('Authorization successful. You can close this window.');
   }
 
-  Future<void> _createUser(String accessCode) async {
-    _anilistUsersBox = await Hive.openBox<AnilistUserModel>("anilistUsers");
+  /// Completes OAuth account creation from the redirect [accessCode]: exchanges
+  /// it for tokens, reads the viewer and saves the new row.
+  @visibleForTesting
+  Future<void> createUserFromAccessCode(String accessCode) async {
     ApiResponse<AuthTokenEntity> authToken = await getAuthToken(accessCode);
     Map<String, String> graphQlHeaders = {"Authorization": "Bearer ${authToken.data.accessToken}"};
     ApiGraphQLResponse<ViewerGraphqlEntity> viewerDto = await _anilistGraphQLService
@@ -302,7 +325,12 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
       accessToken: authToken.data.accessToken,
       refreshToken: authToken.data.refreshToken,
     );
-    await updateUserInfo(newAnilistUser);
+    // Account creation is the only path allowed to insert a row: a stale
+    // in-flight update must never resurrect an unlinked account.
+    _anilistUsersBox = await Hive.openBox<AnilistUserModel>(usersBoxName);
+    await _anilistUsersBox.put(newAnilistUser.name, newAnilistUser);
+    _logger.i("Adding new user ${newAnilistUser.name} to the registered anilist users");
+    _loggedUserNotifier.updateUser(newAnilistUser);
     _newUserNotifier.updateUser(newAnilistUser);
   }
 }

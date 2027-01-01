@@ -2,6 +2,18 @@
 // Update check configuration
 const String unyoReleasesEndpoint = 'https://api.github.com/repos/K3vinb5/Unyo/releases/latest';
 const String unyoReleasesFallbackUrl = 'https://github.com/K3vinb5/Unyo/releases/latest';
+// Canonical destinations shown in Settings -> About (WP #150). Kept here next
+// to the release URLs so the dialog never hardcodes a link.
+const String unyoSourceUrl = 'https://github.com/K3vinb5/Unyo';
+const String unyoIssuesUrl = 'https://github.com/K3vinb5/Unyo/issues';
+const String unyoReleasesUrl = 'https://github.com/K3vinb5/Unyo/releases';
+/// Public documentation site (unyo-web Docusaurus site).
+const String unyoDocumentationUrl = 'https://unyo.k3vinb5.dev/docs/intro';
+// Identity shown by the in-app licence browser. The product name and the
+// licence are proper nouns, so they are not translatable copy (i18n §3).
+const String unyoAppName = 'Unyo';
+/// The licence `LICENSE` grants at the repository root.
+const String unyoLicenceName = 'BSD 3-Clause License';
 // Locator configuration
 const String applicationSupportDirectory = "applicationSupportDirectory";
 const String loggedUserNotifier = 'loggedUserNotifier';
@@ -90,6 +102,10 @@ const Set<String> cacheDisabledHosts = <String>{
 const Set<String> cacheIgnoredHeaders = <String>{
   'Authorization'
 };
-// Extensions condiguration
-const String aniyomiExtensionsDefaultRepositoryUrl = 'https://gitea.k3vinb5.dev/Backups/kohi-den-extensions/raw/branch/main/index.min.json';
-const String tachiyomiExtensionsDefaultRepositoryUrl = 'https://gitea.k3vinb5.dev/Backups/keiyoushi-extensions/raw/branch/repo/index.min.json';
+// Extensions configuration
+const String aniyomiExtensionsDefaultRepositoryUrl = 'https://raw.githubusercontent.com/yuzono/anime-repo/repo/index.json';
+const String tachiyomiExtensionsDefaultRepositoryUrl = 'https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json';
+/// Removed Gitea mirrors kept only so stored settings and installed-extension
+/// rows can be migrated away from them on read/startup.
+const String aniyomiExtensionsLegacyRepositoryUrl = 'https://gitea.k3vinb5.dev/Backups/kohi-den-extensions/raw/branch/main/index.min.json';
+const String tachiyomiExtensionsLegacyRepositoryUrl = 'https://gitea.k3vinb5.dev/Backups/keiyoushi-extensions/raw/branch/repo/index.min.json';

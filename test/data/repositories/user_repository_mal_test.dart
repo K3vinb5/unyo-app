@@ -158,6 +158,11 @@ void main() {
     );
   }
 
+  Future<void> seedAccount(MalUserModel user) async {
+    final Box<MalUserModel> box = await Hive.openBox<MalUserModel>(UserRepositoryMal.usersBoxName);
+    await box.put(user.name, user);
+  }
+
   Map<String, dynamic> animeNode(int id) {
     return <String, dynamic>{
       'id': id,
@@ -933,7 +938,7 @@ void main() {
         UserNotifier(),
         client: MockClient((http.Request request) async => http.Response('{}', 200, headers: <String, String>{'content-type': 'application/json; charset=utf-8'})),
       );
-      await repository.updateUserInfo(account(expiresAt: '2000-01-01T00:00:00.000'));
+      await seedAccount(account(expiresAt: '2000-01-01T00:00:00.000'));
 
       final MalUserModel fresh = await repository.ensureFreshAccessToken(
         account(expiresAt: '2000-01-01T00:00:00.000'),
@@ -981,7 +986,7 @@ void main() {
         client: MockClient((http.Request request) async => http.Response('{}', 200)),
       );
       final MalUserModel expired = account(expiresAt: '2000-01-01T00:00:00.000');
-      await repository.updateUserInfo(expired);
+      await seedAccount(expired);
 
       final Future<MalUserModel> first = repository.ensureFreshAccessToken(expired);
       final Future<MalUserModel> second = repository.ensureFreshAccessToken(expired);
@@ -1018,7 +1023,7 @@ void main() {
         client: MockClient((http.Request request) async => http.Response('{}', 200)),
       );
       final MalUserModel expired = account(expiresAt: '2000-01-01T00:00:00.000');
-      await repository.updateUserInfo(expired);
+      await seedAccount(expired);
 
       final Future<MalUserModel> refresh = repository.ensureFreshAccessToken(expired);
       await tokenRequested.future;
@@ -1066,12 +1071,12 @@ void main() {
         client: MockClient((http.Request request) async => http.Response('{}', 200)),
       );
       final MalUserModel expired = account(expiresAt: '2000-01-01T00:00:00.000');
-      await repository.updateUserInfo(expired);
+      await seedAccount(expired);
 
       final Future<MalUserModel> refresh = repository.ensureFreshAccessToken(expired);
       await tokenRequested.future;
+      await repository.removeUser(expired);
       final Box<MalUserModel> box = await Hive.openBox<MalUserModel>(UserRepositoryMal.usersBoxName);
-      await box.delete('tester');
       gate.complete(http.Response(
         jsonEncode(<String, dynamic>{
           'token_type': 'Bearer',
@@ -1133,6 +1138,39 @@ void main() {
       expect(listCalls, 2);
       expect(listAuthHeaders, <String>['Bearer stored-access', 'Bearer fresh-access']);
       expect(watching.single.id, 16001);
+    });
+  });
+
+  group('account persistence', () {
+    test('fetchAllLoggedInUsers reconciles a legacy AniList default to MyAnimeList', () async {
+      await seedAccount(account().copyWith(
+        settings: (account().settings as SettingsModel).copyWith(userService: Service.anilist),
+      ));
+      final UserRepositoryMal repository = UserRepositoryMal(
+        UserNotifier(),
+        UserNotifier(),
+        client: MockClient((http.Request request) async => http.Response('{}', 200)),
+      );
+
+      final List<User> users = await repository.fetchAllLoggedInUsers();
+
+      expect(users, hasLength(1));
+      expect(users.single.settings.userService, Service.mal);
+      final Box<MalUserModel> box = await Hive.openBox<MalUserModel>(UserRepositoryMal.usersBoxName);
+      expect(box.get('tester')!.settings.userService, Service.mal);
+    });
+
+    test('updateUserInfo does not add an absent account', () async {
+      final UserRepositoryMal repository = UserRepositoryMal(
+        UserNotifier(),
+        UserNotifier(),
+        client: MockClient((http.Request request) async => http.Response('{}', 200)),
+      );
+
+      await repository.updateUserInfo(account());
+
+      final Box<MalUserModel> box = await Hive.openBox<MalUserModel>(UserRepositoryMal.usersBoxName);
+      expect(box.containsKey('tester'), isFalse);
     });
   });
 }

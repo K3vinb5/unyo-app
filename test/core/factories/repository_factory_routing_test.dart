@@ -850,5 +850,16 @@ void main() {
       verifyNever(() => anilistAnime.getAnimeDetails(any(), any()));
       verifyNever(() => shikimoriAnime.getAnimeDetails(any(), any()));
     });
+
+    test('removeUser dispatches a MyAnimeList account to the MAL repository', () async {
+      when(() => malUser.removeUser(any())).thenAnswer((_) async {});
+      final MalUserModel user = malAccount();
+
+      await userFactory.removeUser(user);
+
+      verify(() => malUser.removeUser(user)).called(1);
+      verifyNever(() => anilistUser.removeUser(any()));
+      verifyNever(() => shikimoriUser.removeUser(any()));
+    });
   });
 }
