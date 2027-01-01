@@ -240,7 +240,7 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
     final session = _playbackSession;
     if (session == null) return;
     final animeTitle = state.selectedAnime.title.userPreferred;
-    final int episode = episodeNumberOf(videoInfo);
+    final num episode = episodeNumberOf(videoInfo);
     final cover = state.selectedAnime.coverImage;
     _publishedDuration = duration;
     session.publishMetadata(
@@ -257,11 +257,15 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
 
   /// Episode number shown and saved as progress for [videoInfo]. The extension
   /// list may hold extras, so the position in it is not always the number.
-  int episodeNumberOf(VideoInfo videoInfo) => EpisodeIndex.episodeNumberAt(
+  num episodeNumberOf(VideoInfo videoInfo) => EpisodeIndex.episodeNumberAt(
         state.extensionEpisodeResults
-            .map((JSEpisode episode) => episode.getEpisode_number().toInt())
+            .map((JSEpisode episode) => episode.getEpisode_number())
             .toList(growable: false),
         videoInfo.playlistIndex,
+        knownEpisodeCount: EpisodeIndex.knownCount(
+          totalEpisodes: state.selectedAnime.episodes,
+          nextAiringEpisode: state.selectedAnime.nextAiringEpisode.episode,
+        ),
       );
 
   /// OS "next": advance one episode in the list. MPRIS hardcodes CanGoNext to
@@ -420,7 +424,7 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
   void _sendMediaToCastSession(CastSession session) {
     final video = state.videoInfo.currentVideo;
     final anime = state.selectedAnime;
-    final int episodeNumber = episodeNumberOf(state.videoInfo);
+    final num episodeNumber = episodeNumberOf(state.videoInfo);
 
     // Determine the content type based on the video URL
     final contentType = _getContentType(video.videoUrl);
@@ -631,7 +635,12 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
   }
 
   Future<void> _markEpisodeAsWatched() async {
-    final int watchedThrough = episodeNumberOf(state.videoInfo);
+    final num episode = episodeNumberOf(state.videoInfo);
+    if (episode < 1 || episode != episode.truncate()) {
+      _logger.d("Episode $episode is not a whole list episode; not list progress.");
+      return;
+    }
+    final int watchedThrough = episode.toInt();
     if (watchedThrough < 1) {
       _logger.d("Extras such as a preview are not list progress.");
       return;

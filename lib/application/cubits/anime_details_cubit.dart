@@ -433,6 +433,10 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
       int resolvedEpisodeIndex = EpisodeIndex.resolveExtensionEpisodeIndex(
         state.extensionEpisodeResults,
         episodeNumber,
+        knownEpisodeCount: EpisodeIndex.knownCount(
+          totalEpisodes: state.selectedAnime.episodes,
+          nextAiringEpisode: state.selectedAnime.nextAiringEpisode.episode,
+        ),
       );
       if (resolvedEpisodeIndex < 0) {
         _logger.w("Episode $episodeNumber is not part of the extension episode results.");
@@ -928,7 +932,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
       // the previous title; it must not land on the title that is open now.
       if (isClosed || state.selectedAnime.id != requestedAnimeId) return false;
       if (episodeResults.isNotEmpty) {
-        List<JSEpisode> sortedEpisodes = episodeResults.sorted((animeEpisode1, animeEpisode2) => animeEpisode1.getEpisode_number().toInt() - animeEpisode2.getEpisode_number().toInt());
+        List<JSEpisode> sortedEpisodes = episodeResults.sorted((animeEpisode1, animeEpisode2) => animeEpisode1.getEpisode_number().compareTo(animeEpisode2.getEpisode_number()));
         emit(state.copyWith(extensionEpisodeResults: sortedEpisodes));
         _selectedEpisodesNotifier.updateSelectedJSEpisodes(sortedEpisodes);
         return true;

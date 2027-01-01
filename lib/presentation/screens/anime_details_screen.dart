@@ -10,6 +10,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:unyo/application/cubits/anime_details_cubit.dart';
 import 'package:unyo/application/states/anime_details_state.dart';
 import 'package:unyo/application/states/episode_count.dart';
+import 'package:unyo/domain/utils/episode_index.dart';
 import 'package:unyo/core/di/locator.dart';
 import 'package:unyo/core/services/effects/app_effect_handler.dart';
 import 'package:unyo/core/services/extensions/extension_identity.dart';
@@ -99,9 +100,13 @@ class _AnimeDetailsViewState extends State<_AnimeDetailsView> {
     List<Widget> episodeButtons = [];
     final List<int> episodeNumbers = EpisodeCount.episodeNumbers(
       extensionEpisodeNumbers: state.extensionEpisodeResults
-          .map((episode) => episode.getEpisode_number().toInt())
+          .map((episode) => episode.getEpisode_number())
           .toList(growable: false),
       count: numEpisodes,
+      knownEpisodeCount: EpisodeIndex.knownCount(
+        totalEpisodes: state.selectedAnime.episodes,
+        nextAiringEpisode: state.selectedAnime.nextAiringEpisode.episode,
+      ),
     );
     for (int i = 0; i < numEpisodes; i++) {
       final int episodeNumber = episodeNumbers[i];

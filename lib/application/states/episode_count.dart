@@ -71,14 +71,31 @@ class EpisodeCount {
   /// the numbering after the last extension number (a 4-episode answer for a
   /// 12-episode series yields 1-4 from the extension and 5-12 from the
   /// metadata). Without extension results the rows count from 1.
-  static List<int> episodeNumbers({required List<int> extensionEpisodeNumbers, required int count}) {
+  static List<int> episodeNumbers({
+    required List<num> extensionEpisodeNumbers,
+    required int count,
+    int? knownEpisodeCount,
+  }) {
     if (count <= 0) return const <int>[];
+    final List<num> realNumbers = extensionEpisodeNumbers.where((num n) => n > 0).toList(growable: false);
+    bool continuation = false;
+    num lowest = 0;
+    if (realNumbers.isNotEmpty &&
+        knownEpisodeCount != null &&
+        knownEpisodeCount > 0 &&
+        realNumbers.every((num n) => n > knownEpisodeCount)) {
+      continuation = true;
+      lowest = realNumbers.reduce((num a, num b) => a < b ? a : b);
+    }
     final List<int> labels = <int>[];
     final Set<int> seen = <int>{};
     int highest = 0;
-    for (final int number in extensionEpisodeNumbers) {
+    for (final num rawNumber in extensionEpisodeNumbers) {
       if (labels.length >= count) break;
-      if (number <= 0 || !seen.add(number)) continue;
+      if (rawNumber <= 0) continue;
+      final num mapped = continuation ? rawNumber - lowest + 1 : rawNumber;
+      final int number = mapped.round();
+      if (!seen.add(number)) continue;
       labels.add(number);
       if (number > highest) highest = number;
     }

@@ -43,9 +43,13 @@ class EpisodeListDrawer extends StatelessWidget {
     List<Widget> episodeButtons = [];
     final List<int> episodeNumbers = EpisodeCount.episodeNumbers(
       extensionEpisodeNumbers: state.extensionEpisodeResults
-          .map((episode) => episode.getEpisode_number().toInt())
+          .map((episode) => episode.getEpisode_number())
           .toList(growable: false),
       count: numEpisodes,
+      knownEpisodeCount: EpisodeIndex.knownCount(
+        totalEpisodes: state.selectedAnime.episodes,
+        nextAiringEpisode: state.selectedAnime.nextAiringEpisode.episode,
+      ),
     );
     for (int i = 0; i < numEpisodes; i++) {
       final int episodeNumber = episodeNumbers[i];
@@ -79,6 +83,10 @@ class EpisodeListDrawer extends StatelessWidget {
             final int episodeIndex = EpisodeIndex.resolveExtensionEpisodeIndex(
               state.extensionEpisodeResults,
               episodeNumber,
+              knownEpisodeCount: EpisodeIndex.knownCount(
+                totalEpisodes: state.selectedAnime.episodes,
+                nextAiringEpisode: state.selectedAnime.nextAiringEpisode.episode,
+              ),
             );
             if (episodeIndex < 0) return;
             context.read<VideoCubit>().navigateToEpisode(episodeIndex);

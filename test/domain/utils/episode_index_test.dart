@@ -26,9 +26,28 @@ void main() {
       expect(EpisodeIndex.resolveEpisodeIndexFromNumbers([1, 2, 4], 3), -1);
     });
 
-    test('falls back to the position when the list is not numbered from 1', () {
+    test('falls back to the position only when the list sets no numbers', () {
       expect(EpisodeIndex.resolveEpisodeIndexFromNumbers([-1, -1, -1], 3), 2);
-      expect(EpisodeIndex.resolveEpisodeIndexFromNumbers([13, 14, 15], 3), 2);
+      expect(
+        EpisodeIndex.resolveEpisodeIndexFromNumbers([13, 14, 15], 3),
+        -1,
+        reason: 'without a known count the real numbers are authoritative, so missing episode 3 is missing',
+      );
+    });
+
+    test('uses the real numbers when the list starts mid-series but the count covers them', () {
+      final List<int> numbers = List<int>.generate(12, (int i) => 13 + i);
+      for (final int? knownCount in <int?>[24, null]) {
+        expect(EpisodeIndex.resolveEpisodeIndexFromNumbers(numbers, 3, knownEpisodeCount: knownCount), -1);
+        expect(EpisodeIndex.resolveEpisodeIndexFromNumbers(numbers, 14, knownEpisodeCount: knownCount), 1);
+        expect(EpisodeIndex.episodeNumberAt(numbers, 1, knownEpisodeCount: knownCount), 14);
+      }
+    });
+
+    test('converts a continuation-season number when every number is past the title count', () {
+      final List<int> numbers = List<int>.generate(12, (int i) => 13 + i);
+      expect(EpisodeIndex.resolveEpisodeIndexFromNumbers(numbers, 2, knownEpisodeCount: 12), 1);
+      expect(EpisodeIndex.episodeNumberAt(numbers, 1, knownEpisodeCount: 12), 2);
     });
 
     test('returns -1 when the episode is out of range', () {
@@ -44,8 +63,9 @@ void main() {
       expect(EpisodeIndex.episodeNumberAt([1, 2, 4], 2), 4);
     });
 
-    test('uses the position otherwise', () {
-      expect(EpisodeIndex.episodeNumberAt([13, 14, 15], 1), 2);
+    test('uses the real number otherwise', () {
+      expect(EpisodeIndex.episodeNumberAt([13, 14, 15], 1), 14);
+      expect(EpisodeIndex.episodeNumberAt([13, 14, 15], 1, knownEpisodeCount: 12), 2);
       expect(EpisodeIndex.episodeNumberAt([-1, -1], 1), 2);
       expect(EpisodeIndex.episodeNumberAt([], 3), 4);
     });

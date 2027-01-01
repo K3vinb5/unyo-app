@@ -1,49 +1,114 @@
 import 'package:unyo_lib/jmodels/jsepisode.dart';
 
 /// Namespace for the episode-number → extension-list-index resolution used
-/// when opening the anime server selection drawer. The methods are static so
-/// every call site names where the resolution logic lives.
+/// when opening the anime server selection drawer and when recording progress.
+/// The methods are static so every call site names where the resolution logic
+/// lives.
 class EpisodeIndex {
-  /// Resolves a 1-based [episodeNumber] against the episode list returned by the
+  /// The number of episodes the title is known to have, used to recognise an
+  /// extension list that continues the numbering from earlier seasons.
+  ///
+  /// A known total wins; when the total is unknown the number aired so far
+  /// ([nextAiringEpisode] - 1) is used when it is known. Returns null when
+  /// neither is known.
+  static int? knownCount({required int totalEpisodes, required int nextAiringEpisode}) {
+    if (totalEpisodes > 0) return totalEpisodes;
+    if (nextAiringEpisode > 1) return nextAiringEpisode - 1;
+    return null;
+  }
+
+  /// Resolves a [episodeNumber] against the episode list returned by the
   /// selected extension and returns the index of that episode inside that list.
-  ///
-  /// The extension list is expected to be sorted by episode number (see
-  /// `AnimeDetailsCubit._getEpisodesFromSelectedExtension`), but it is not
-  /// guaranteed to start at 1 nor to be contiguous, so the episode number must
-  /// never be used as an index directly.
-  ///
-  /// Resolution order:
-  /// 1. exact match on the episode number;
-  /// 2. by position (`episodeNumber - 1`), only when the list is not numbered
-  ///    from episode 1: some extensions leave every number unset, others number
-  ///    a later season on from the previous one;
-  /// 3. `-1` when the episode is not part of the extension list.
-  static int resolveExtensionEpisodeIndex(List<JSEpisode> episodes, int episodeNumber) {
+  static int resolveExtensionEpisodeIndex(
+    List<JSEpisode> episodes,
+    num episodeNumber, {
+    int? knownEpisodeCount,
+  }) {
     return resolveEpisodeIndexFromNumbers(
-      episodes.map((episode) => episode.getEpisode_number().toInt()).toList(growable: false),
+      episodes.map((episode) => episode.getEpisode_number()).toList(growable: false),
       episodeNumber,
+      knownEpisodeCount: knownEpisodeCount,
     );
   }
 
   /// Pure index resolution logic behind [resolveExtensionEpisodeIndex], kept
   /// separate so it can be tested without instantiating JNI objects.
-  static int resolveEpisodeIndexFromNumbers(List<int> episodeNumbers, int episodeNumber) {
-    final int exactIndex = episodeNumbers.indexOf(episodeNumber);
-    if (exactIndex != -1) return exactIndex;
-    if (episodeNumbers.contains(1)) return -1;
-    final int legacyIndex = episodeNumber - 1;
-    if (legacyIndex >= 0 && legacyIndex < episodeNumbers.length) return legacyIndex;
-    return -1;
+  ///
+  /// Rules:
+  /// * no numbers set in the list: use the position (`episodeNumber - 1`);
+  /// * every real number in the list is greater than the title's known episode
+  ///   count: the extension continues the numbering from earlier seasons, so
+  ///   episode n is number `(lowest + n - 1)`;
+  /// * otherwise the real number is authoritative and a missing number is -1.
+  static int resolveEpisodeIndexFromNumbers(
+    List<num> episodeNumbers,
+    num episodeNumber, {
+    int? knownEpisodeCount,
+  }) {
+    final _Numbering numbering = _Numbering.of(episodeNumbers, knownEpisodeCount);
+    if (!numbering.numbered) {
+      final double position = episodeNumber.toDouble() - 1;
+      if (position.isNaN || position != position.truncateToDouble()) return -1;
+      final int index = position.toInt();
+      if (index >= 0 && index < episodeNumbers.length) return index;
+      return -1;
+    }
+    final num target = numbering.continuation
+        ? numbering.lowest + episodeNumber - 1
+        : episodeNumber;
+    return episodeNumbers.indexWhere((num number) => number > 0 && number == target);
   }
 
-  /// The inverse: the 1-based episode number of the entry at [index], used as
-  /// watched progress. A list numbered from episode 1 may also hold extras such
-  /// as a preview numbered 0, so its position says nothing; any other list only
-  /// has its position.
-  static int episodeNumberAt(List<int> episodeNumbers, int index) {
-    if (index >= 0 && index < episodeNumbers.length && episodeNumbers.contains(1)) {
-      return episodeNumbers[index] < 0 ? 0 : episodeNumbers[index];
+  /// The inverse: the episode number of the entry at [index], used for the
+  /// header and as watched progress. A list numbered from episode 1 may also
+  /// hold extras such as a preview numbered 0, so its position says nothing;
+  /// a continuation-season list is converted back to the title's numbering.
+  static num episodeNumberAt(
+    List<num> episodeNumbers,
+    int index, {
+    int? knownEpisodeCount,
+  }) {
+    if (index < 0 || index >= episodeNumbers.length) return index + 1;
+    final _Numbering numbering = _Numbering.of(episodeNumbers, knownEpisodeCount);
+    if (!numbering.numbered) return index + 1;
+    final num number = episodeNumbers[index];
+    if (number <= 0) return 0;
+    final num resolved = numbering.continuation ? number - numbering.lowest + 1 : number;
+    return _normalize(resolved);
+  }
+
+  /// Formats an episode number without a trailing `.0` for whole values.
+  static String format(num number) => '${_normalize(number)}';
+
+  static num _normalize(num value) {
+    if (value is int) return value;
+    final double doubleValue = value.toDouble();
+    if (doubleValue == doubleValue.truncateToDouble()) return doubleValue.toInt();
+    return doubleValue;
+  }
+}
+
+class _Numbering {
+  const _Numbering({required this.numbered, required this.continuation, this.lowest = 0});
+
+  final bool numbered;
+  final bool continuation;
+  final num lowest;
+
+  static _Numbering of(List<num> numbers, int? knownEpisodeCount) {
+    final List<num> realNumbers = numbers.where((num number) => number > 0).toList(growable: false);
+    if (realNumbers.isEmpty) {
+      return const _Numbering(numbered: false, continuation: false);
     }
-    return index + 1;
+    if (knownEpisodeCount != null &&
+        knownEpisodeCount > 0 &&
+        realNumbers.every((num number) => number > knownEpisodeCount)) {
+      num lowest = realNumbers.first;
+      for (final num number in realNumbers) {
+        if (number < lowest) lowest = number;
+      }
+      return _Numbering(numbered: true, continuation: true, lowest: lowest);
+    }
+    return const _Numbering(numbered: true, continuation: false);
   }
 }
