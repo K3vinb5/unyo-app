@@ -186,13 +186,20 @@ class FakePlayer implements mdk.Player {
     mdk.SeekFlag flags = const mdk.SeekFlag(mdk.SeekFlag.defaultFlags),
   }) async => 0;
 
-  /// How many media were set before each texture request.
-  final List<int> textureRequests = <int>[];
+  /// The size the media reports; null when another media was set first.
+  Size? videoSize = const Size(640, 360);
+  final List<(int?, int?)> textures = <(int?, int?)>[];
+
+  @override
+  final ValueNotifier<int?> textureId = ValueNotifier<int?>(null);
+
+  @override
+  Future<Size?> get textureSize async => videoSize;
 
   @override
   Future<int> updateTexture({int? width, int? height, bool? tunnel, bool? fit}) async {
-    textureRequests.add(mediaWrites.length);
-    return 1;
+    textures.add((width, height));
+    return textureId.value = textures.length;
   }
 
   @override
