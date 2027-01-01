@@ -4,6 +4,7 @@ import 'package:logger/logger.dart';
 // Internal dependencies
 import 'package:unyo/core/di/locator.dart';
 import 'package:unyo/core/enums/service.dart';
+import 'package:unyo/core/services/media/media_id_service.dart';
 import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/core/services/media/media_provenance.dart';
 import 'package:unyo/data/repositories/manga_repository_anilist.dart';
@@ -24,6 +25,7 @@ import 'package:unyo/domain/repositories/manga_repository.dart';
 class MangaRepositoryFactory implements MangaRepository {
   final MangaRepositoryAnilist _mangaRepositoryAnilist = sl<MangaRepositoryAnilist>();
   final MangaRepositoryShikimori _mangaRepositoryShikimori = sl<MangaRepositoryShikimori>();
+  final MediaIdService _mediaIdService = sl<MediaIdService>();
   final Logger _logger = sl<Logger>();
 
   /// Whether [service] can serve manga browse lists at all.
@@ -173,6 +175,21 @@ class MangaRepositoryFactory implements MangaRepository {
     if (!MangaRepositoryFactory.supportsMetadataService(metadataService)) {
       _logger.i("Manga Details are not available with ${metadataService.name} for ${selectedManga.title.userPreferred}");
       return (false, MangaDetailsModel.empty());
+    }
+    // A record from another provider (e.g. a MAL list entry opened under
+    // AniList metadata) carries that provider's native id, never the metadata
+    // provider's: translate it through the MAL-pivot chain and refuse the read
+    // when no verified match exists.
+    final Service provenance = MediaProvenance.ofManga(selectedManga);
+    if (provenance != metadataService) {
+      final int? nativeId = await _mediaIdService.mangaNativeIdFor(selectedManga, metadataService);
+      if (nativeId == null) {
+        throw MediaLinkUnresolvedException(
+          "No verified ${metadataService.name} entry for ${selectedManga.title.userPreferred} "
+          "(${provenance.name}:${selectedManga.id}); refusing to send a foreign id as a ${metadataService.name} id",
+        );
+      }
+      selectedManga = MediaFields.withNativeIdManga(selectedManga, nativeId);
     }
     switch (metadataService) {
       case Service.anilist:

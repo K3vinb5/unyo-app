@@ -605,6 +605,35 @@ void main() {
     });
   });
 
+  group('poisoned cache row healing', () {
+    test('a positive idMal on the record beats a wrong cached pivot and rewrites the row', () async {
+      await cache.put(const IdMapping(
+        service: Service.anilist,
+        nativeId: '170942',
+        malId: 999,
+        state: IdMappingState.authoritative,
+        source: IdMappingSource.providerField,
+      ));
+      lookup.probeResult = candidate('65261', malId: 58514, service: Service.shikimori);
+
+      final MediaDetailsSource source = await service.detailsSource(
+        anilistAnime(id: 170942, idMal: 58514),
+        userWith(metadataService: Service.shikimori),
+      );
+
+      expect(lookup.lastProbedMalId, 58514,
+          reason: 'the record own idMal must win over the cached pivot');
+      expect(source.service, Service.shikimori);
+      expect(source.anime.id, 65261);
+      final IdMapping healed = (await cache.getByNativeId(Service.anilist, '170942'))!;
+      expect(healed.malId, 58514);
+      expect(healed.state, IdMappingState.authoritative);
+      expect(healed.source, IdMappingSource.providerField);
+      expect(await cache.getByMalId(Service.anilist, 999), isNull,
+          reason: 'the stale pivot index must be removed when the row is corrected');
+    });
+  });
+
   group('cache rows', () {
     test('round-trip through toMap/fromMap keeps every field', () {
       const IdMapping mapping = IdMapping(

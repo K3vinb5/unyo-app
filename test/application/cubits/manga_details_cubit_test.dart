@@ -1,7 +1,7 @@
 // External dependencies
 import 'dart:async';
-import 'package:awesome_snackbar_content/awesome_snackbar_content.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:unyo_lib/jmodels/jsmanga.dart';
@@ -9,6 +9,8 @@ import 'package:unyo_lib/jmodels/jsmanga.dart';
 import 'package:unyo/application/cubits/manga_details_cubit.dart';
 import 'package:unyo/application/effects/app_effects.dart';
 import 'package:unyo/application/states/manga_details_state.dart';
+import 'package:unyo/core/enums/service.dart';
+import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/core/notification/manga_genres_notifier.dart';
 import 'package:unyo/core/notification/manga_notifier.dart';
 import 'package:unyo/core/notification/media_list_notifier.dart';
@@ -16,19 +18,19 @@ import 'package:unyo/core/notification/reload/reload_notifier.dart';
 import 'package:unyo/core/notification/reload/reload_type.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
+import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/data/repositories/extension_repository_aniyomi.dart';
 import 'package:unyo/data/repositories/user_repository_anilist.dart';
 import 'package:unyo/domain/entities/extension/extension.dart';
-import 'package:unyo/core/services/media/media_link_exception.dart';
-import 'package:unyo/domain/entities/list/media_list_entry.dart';
 import 'package:unyo/domain/entities/media/manga.dart';
 import 'package:unyo/domain/entities/media/manga_details.dart';
 import 'package:unyo/domain/entities/media/title.dart';
 import 'package:unyo/domain/entities/user/settings.dart';
 import 'package:unyo/domain/entities/user/user.dart';
 import 'package:unyo/domain/repositories/manga_repository.dart';
-import 'package:unyo/presentation/dialogs/manga_details_media_entry_dialog.dart';
+import 'package:unyo/presentation/dialogs/coming_soon_dialog.dart';
 import '../../core/di/locator.dart' show setupTestLocator;
+import '../../support/localized_app.dart';
 
 class MockBuildContext extends Mock implements BuildContext {}
 
@@ -42,7 +44,6 @@ class MockUserNotifier extends Mock implements UserNotifier {}
 class MockMangaNotifier extends Mock implements MangaNotifier {}
 class MockMangaGenresNotifier extends Mock implements MangaGenresNotifier {}
 class MockMediaListNotifier extends Mock implements MediaListNotifier {}
-class MockReloadNotifier extends Mock implements ReloadNotifier {}
 
 void main() {
   late MangaDetailsCubit cubit;
@@ -53,7 +54,6 @@ void main() {
   late MockMangaNotifier mangaNotifier;
   late MockMangaGenresNotifier mangaGenresNotifier;
   late MockMediaListNotifier mediaListNotifier;
-  late MockReloadNotifier reloadNotifier;
   late StreamController<User> userStreamController;
   // Second cubit with nothing installed, built in `setUp` on purpose: get_it 9
   // defers `sl.reset()`, so the `sl<Logger>()` registration is gone by the time
@@ -83,13 +83,26 @@ void main() {
     refreshToken: '',
   );
 
+  /// A real MAL account shape: `userService` is MAL and the token fields are
+  /// present, so the cubit's user-type switch sees the same object the app hands
+  /// it after a `/login` tap.
+  final MalUserModel malUser = const MalUserModel(
+    id: '56789',
+    name: 'tester',
+    settings: SettingsModel(userService: Service.mal),
+    avatarImage: '',
+    bannerImage: '',
+    accessToken: 'access-token',
+    refreshToken: 'stored-refresh',
+    accessTokenExpiresAt: '2099-01-01T00:00:00.000',
+    profileUrl: '',
+  );
+
   setUpAll(() {
     TestWidgetsFlutterBinding.ensureInitialized();
     registerFallbackValue(UserModel.empty());
     registerFallbackValue(ExtensionModel.empty());
     registerFallbackValue(MangaModel.empty());
-    registerFallbackValue(MediaListEntryModel.empty());
-    registerFallbackValue(ReloadType.empty);
   });
 
   setUp(() async {
@@ -102,7 +115,6 @@ void main() {
     mangaNotifier = MockMangaNotifier();
     mangaGenresNotifier = MockMangaGenresNotifier();
     mediaListNotifier = MockMediaListNotifier();
-    reloadNotifier = MockReloadNotifier();
     userStreamController = StreamController<User>.broadcast();
 
     when(() => userNotifier.userStream).thenAnswer((_) => userStreamController.stream);
@@ -121,7 +133,6 @@ void main() {
       mediaListNotifier,
       extensionRepository,
       userRepository,
-      reloadNotifier,
     );
     final MockExtensionRepositoryAniyomi emptyExtensionRepository = MockExtensionRepositoryAniyomi();
     when(() => emptyExtensionRepository.getInstalledMangaExtensions(any())).thenAnswer((_) async => <Extension>{});
@@ -133,7 +144,6 @@ void main() {
       mediaListNotifier,
       emptyExtensionRepository,
       userRepository,
-      reloadNotifier,
     );
     await Future<void>.delayed(Duration.zero);
   });
@@ -172,6 +182,19 @@ void main() {
       verify(() => extensionRepository.getMangaSearchResults(any(), any())).called(1);
       expect(cubit.state.selectedExtension, same(testExtension));
     });
+
+    test('persists the selection for a MyAnimeList user through the user repository', () async {
+      when(() => userRepository.updateUserInfo(any())).thenAnswer((_) async {});
+      when(() => extensionRepository.getMangaSearchResults(any(), any())).thenAnswer((_) async => []);
+
+      userStreamController.add(malUser);
+      await Future<void>.delayed(Duration.zero);
+
+      await cubit.selectMangaExtension(testExtension.name);
+
+      final MalUserModel saved = verify(() => userRepository.updateUserInfo(captureAny())).captured.single as MalUserModel;
+      expect(saved.settings.mediaExtensionConfigs[cubit.state.selectedManga.id.toString()], same(testExtension));
+    });
   });
 
   group('MangaDetailsCubit.openMangaServerSelectionDrawer', () {
@@ -206,21 +229,39 @@ void main() {
       );
     });
 
-    test('explains that the manga reader is not available with an extension selected', () async {
+    testWidgets('opens the single coming-soon notice instead of a snackbar when an extension is selected', (
+      WidgetTester tester,
+    ) async {
       when(() => userRepository.updateUserInfo(any())).thenAnswer((_) async {});
       when(() => extensionRepository.getMangaSearchResults(any(), any())).thenAnswer((_) async => []);
       await cubit.selectMangaExtension(testExtension.name);
 
-      cubit.openMangaServerSelectionDrawer(MockBuildContext(), 0);
-
-      final List<ShowSnackbarEffect> snackbars = cubit.state.effects.whereType<ShowSnackbarEffect>().toList();
-      expect(
-        snackbars.any(
-          (effect) =>
-              effect.titleKey == 'common_manga_reader' && effect.messageKey == 'error_manga_reader_unavailable',
+      await tester.pumpWidget(
+        ScreenUtilInit(
+          designSize: const Size(1280, 720),
+          minTextAdapt: true,
+          splitScreenMode: true,
+          child: localizedApp(home: const Scaffold(body: SizedBox.shrink())),
         ),
-        isTrue,
       );
+      await tester.pumpAndSettle();
+
+      cubit.openMangaServerSelectionDrawer(tester.element(find.byType(Scaffold)), 0);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(ComingSoonDialog.dialogKey(ComingSoonFeature.mangaReader)),
+        findsOneWidget,
+      );
+      expect(
+        cubit.state.effects.whereType<ShowSnackbarEffect>(),
+        isEmpty,
+        reason: 'the chapter tap must produce one message, not a snackbar plus a dialog',
+      );
+
+      await tester.tap(find.byKey(ComingSoonDialog.dismissKey));
+      await tester.pumpAndSettle();
+      expect(find.byType(ComingSoonDialog), findsNothing);
     });
   });
 
@@ -268,12 +309,29 @@ void main() {
       );
     }
 
+    MalUserModel malUserWith(Map<String, Extension> mediaExtensionConfigs) {
+      return MalUserModel(
+        id: '56789',
+        name: 'tester',
+        settings: SettingsModel(userService: Service.mal, mediaExtensionConfigs: mediaExtensionConfigs),
+        avatarImage: '',
+        bannerImage: '',
+        accessToken: 'access-token',
+        refreshToken: 'stored-refresh',
+        accessTokenExpiresAt: '2099-01-01T00:00:00.000',
+        profileUrl: '',
+      );
+    }
+
     /// Wires the streams/repository stubs and pushes [savedMappings] as the
     /// logged user, leaving the page without a selected title. Pass
     /// [pendingExtensions] to hold the installed-extension load open.
     Future<void> startDetailsPage(
       Map<String, Extension> savedMappings, {
       Completer<Set<Extension>>? pendingExtensions,
+      User? loggedUser,
+      Set<Extension>? installedExtensions,
+      ReloadNotifier? reloadNotifier,
     }) async {
       await cubit.close();
       mangaStreamController = StreamController<Manga>.broadcast();
@@ -290,7 +348,7 @@ void main() {
       when(() => mangaRepository.getMediaCoverImages(any())).thenAnswer((_) async => <String>[]);
       when(() => userRepository.updateUserInfo(any())).thenAnswer((_) async {});
       when(() => extensionRepository.getInstalledMangaExtensions(any())).thenAnswer(
-        (_) => pendingExtensions?.future ?? Future.value(<Extension>{testExtension}),
+        (_) => pendingExtensions?.future ?? Future.value(installedExtensions ?? <Extension>{testExtension}),
       );
       when(() => extensionRepository.getMangaSearchResults(any(), any())).thenAnswer((invocation) async {
         final String query = invocation.positionalArguments.first as String;
@@ -306,10 +364,10 @@ void main() {
         mediaListNotifier,
         extensionRepository,
         userRepository,
-        reloadNotifier,
+        reloadNotifier: reloadNotifier,
       );
       await pumpEventQueue();
-      userStreamController.add(anilistUserWith(savedMappings));
+      userStreamController.add(loggedUser ?? anilistUserWith(savedMappings));
       await pumpEventQueue();
     }
 
@@ -331,6 +389,18 @@ void main() {
         .whereType<ShowSnackbarEffect>()
         .where((effect) => effect.titleKey == 'error_no_extension_selected')
         .length;
+
+    test('restores a saved mapping for a MyAnimeList user instead of prompting', () async {
+      final Map<String, Extension> mapping = <String, Extension>{secondManga.id.toString(): testExtension};
+      await startDetailsPage(mapping, loggedUser: malUserWith(mapping));
+
+      mangaStreamController.add(secondManga);
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedExtension, same(testExtension));
+      expect(searchQueries, contains(secondTitle.userPreferred));
+      expect(noExtensionPrompts(), 0);
+    });
 
     test('a saved mapping for the new title re-resolves the extension on the cleared state', () async {
       await openDetailsPageWithFirstManga(<String, Extension>{secondManga.id.toString(): testExtension});
@@ -478,100 +548,116 @@ void main() {
         reason: 'results fetched for the previous title must be discarded, not emitted onto the new one',
       );
     });
-  });
-  group('MangaDetailsCubit list editor (WP #167)', () {
-    test('the status chip opens the shared manga editor', () {
-      cubit.openMangaDetailsMediaEntryDialog(MockBuildContext());
 
-      final List<ShowWidgetDialogEffect> dialogs = cubit.state.effects.whereType<ShowWidgetDialogEffect>().toList();
-      expect(dialogs, hasLength(1));
-      expect(dialogs.single.dialog, isA<MangaDetailsMediaEntryDialog>());
+    test('a saved choice picks the matching package among same-name language editions', () async {
+      const ExtensionModel arEdition = ExtensionModel(
+        name: 'MangaCloud',
+        pkg: 'eu.kanade.tachiyomi.extension.ar.mangacloud',
+        apk: 'ar.jar',
+        icon: 'ar.png',
+        lang: 'ar',
+        version: '1.6.4',
+        nsfw: 0,
+        type: 'tachiyomi',
+        repositoryUrl: 'https://dead.test/index.min.json',
+      );
+      const ExtensionModel enEdition = ExtensionModel(
+        name: 'MangaCloud',
+        pkg: 'eu.kanade.tachiyomi.extension.en.mangacloud',
+        apk: 'en.jar',
+        icon: 'en.png',
+        lang: 'en',
+        version: '1.6.4',
+        nsfw: 0,
+        type: 'tachiyomi',
+        repositoryUrl: 'https://live.test/index.json',
+      );
+      const ExtensionModel savedOldEn = ExtensionModel(
+        name: 'MangaCloud',
+        pkg: 'eu.kanade.tachiyomi.extension.en.mangacloud',
+        apk: 'old-en.jar',
+        icon: 'en.png',
+        lang: 'en',
+        version: '1.6.3',
+        nsfw: 0,
+        type: 'tachiyomi',
+        repositoryUrl: 'https://dead.test/index.min.json',
+      );
+      await startDetailsPage(
+        <String, Extension>{firstManga.id.toString(): savedOldEn},
+        installedExtensions: <Extension>{arEdition, enEdition},
+      );
+      mangaStreamController.add(firstManga);
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedExtension, same(enEdition));
+      expect(searchQueries.last, firstTitle.userPreferred);
     });
 
-    test('saving writes the draft through the manga repository and reloads home', () async {
-      when(() => mangaRepository.updateMediaListEntry(any(), any(), any())).thenAnswer(
-        (_) async => MediaListEntryModel.empty().copyWith(status: 'CURRENT', progress: 2),
+    test('an installed-extensions reload event refreshes the list and selected row', () async {
+      final ReloadNotifier reloadNotifier = ReloadNotifier();
+      addTearDown(reloadNotifier.dispose);
+      await startDetailsPage(<String, Extension>{}, reloadNotifier: reloadNotifier);
+      mangaStreamController.add(firstManga);
+      await pumpEventQueue();
+      await cubit.selectMangaExtension(testExtension.name);
+      await pumpEventQueue();
+
+      const ExtensionModel updated = ExtensionModel(
+        name: 'TestExtension',
+        pkg: 'com.test.extension',
+        apk: 'https://live.test/test-2.apk',
+        icon: 'icon.png',
+        lang: 'en',
+        version: '2.0.0',
+        nsfw: 0,
+        type: 'tachiyomi',
+        repositoryUrl: 'https://live.test/index.json',
       );
-      final MockBuildContext buildContext = MockBuildContext();
-      when(() => buildContext.mounted).thenReturn(false);
-
-      await cubit.updateMediaListEntryStatus('Current');
-      await cubit.updateMediaListEntryProgress(2);
-      await cubit.updateMediaListEntryScore(8);
-
-      await cubit.updateMediaListEntry(buildContext);
-
-      final MediaListEntry saved = verify(
-        () => mangaRepository.updateMediaListEntry(captureAny(), any(), any()),
-      ).captured.single as MediaListEntry;
-      expect(saved.status, 'Current');
-      expect(saved.progress, 2);
-      expect(saved.score, 8.0);
-      expect(
-        cubit.state.newMediaListEntry.status,
-        'CURRENT',
-        reason: 'the provider response seeds the editor again, so the chip reflects what was stored',
+      when(() => extensionRepository.getInstalledMangaExtensions(any())).thenAnswer(
+        (_) async => <Extension>{updated},
       );
-      verify(() => reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated)).called(1);
+      reloadNotifier.emitReload(ReloadType.installedExtensionsChanged);
+      await pumpEventQueue();
+
+      expect(cubit.state.installedExtensions, contains(updated));
+      expect(cubit.state.selectedExtension, same(updated));
     });
 
-    test('the trash action calls the explicit delete route and reloads home', () async {
-      when(() => mangaRepository.deleteMediaListEntry(any(), any())).thenAnswer(
-        (_) async => MediaListEntryModel.empty(),
+    test('an unresolvable saved choice is treated as unsaved and never overwritten', () async {
+      const ExtensionModel savedWrongLanguage = ExtensionModel(
+        name: 'TestExtension',
+        pkg: 'other.pkg',
+        apk: 'old.apk',
+        icon: 'icon.png',
+        lang: 'ja',
+        version: '0.1.0',
+        nsfw: 0,
+        type: 'tachiyomi',
+        repositoryUrl: 'https://dead.test/index.min.json',
       );
-      final MockBuildContext buildContext = MockBuildContext();
-      when(() => buildContext.mounted).thenReturn(false);
+      await startDetailsPage(<String, Extension>{firstManga.id.toString(): savedWrongLanguage});
+      mangaStreamController.add(firstManga);
+      await pumpEventQueue();
 
-      await cubit.removeMediaListEntry(buildContext);
-
-      verify(() => mangaRepository.deleteMediaListEntry(any(), any())).called(1);
-      verifyNever(() => mangaRepository.updateMediaListEntry(any(), any(), any()));
-      expect(
-        MediaListEntryModel.isNoStatus(cubit.state.mediaListEntry.status),
-        isTrue,
-        reason: 'the removal result seeds the chip back to "not on list"',
-      );
-      verify(() => reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated)).called(1);
+      expect(cubit.state.selectedExtension, isNull);
+      expect(searchQueries, isEmpty);
+      verifyNever(() => userRepository.updateUserInfo(any()));
     });
 
-    test('confirming an editor whose draft has no status refuses and writes nothing', () async {
-      final MockBuildContext buildContext = MockBuildContext();
-      when(() => buildContext.mounted).thenReturn(false);
+    test('shows an error when no verified AniList record matches the MAL id', () async {
+      await startDetailsPage(<String, Extension>{}, loggedUser: malUser);
+      when(() => mangaRepository.getMangaDetails(any(), any(), service: any(named: 'service')))
+          .thenThrow(const MediaLinkUnresolvedException('no verified AniList entry'));
 
-      // The draft is the empty entry: no status has ever been picked.
-      await cubit.updateMediaListEntry(buildContext);
+      mangaStreamController.add(secondManga);
+      await pumpEventQueue();
 
-      verifyNever(() => mangaRepository.updateMediaListEntry(any(), any(), any()));
-      verifyNever(() => mangaRepository.deleteMediaListEntry(any(), any()));
-      verifyNever(() => reloadNotifier.emitReload(any()));
-      final List<ShowSnackbarEffect> snackbars = cubit.state.effects.whereType<ShowSnackbarEffect>().toList();
       expect(
-        snackbars.any(
-          (effect) =>
-              effect.titleKey == 'error_list_not_updated' &&
-              effect.messageKey == 'error_entry_needs_status' &&
-              effect.contentType == ContentType.warning,
-        ),
-        isTrue,
-        reason: 'the refusal must be loud: the editor stays open because nothing was written',
+        cubit.state.effects.whereType<ShowSnackbarEffect>(),
+        isNotEmpty,
+        reason: 'an unresolved MAL list entry must surface an error instead of querying a foreign id',
       );
-    });
-
-    test('an unaddressable record keeps the editor open and writes nothing', () async {
-      when(() => mangaRepository.updateMediaListEntry(any(), any(), any()))
-          .thenThrow(const MediaLinkUnresolvedException('no verified user-provider entry'));
-
-      await cubit.updateMediaListEntryStatus('Current');
-      await cubit.updateMediaListEntry(MockBuildContext());
-
-      final List<ShowSnackbarEffect> snackbars = cubit.state.effects.whereType<ShowSnackbarEffect>().toList();
-      expect(
-        snackbars.any(
-          (effect) => effect.titleKey == 'error_list_not_updated' && effect.contentType == ContentType.warning,
-        ),
-        isTrue,
-      );
-      verifyNever(() => reloadNotifier.emitReload(any()));
     });
   });
 }

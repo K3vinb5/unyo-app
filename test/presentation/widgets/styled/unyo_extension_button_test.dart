@@ -61,4 +61,26 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  testWidgets('a busy row shows progress instead of an idle action button', (tester) async {
+    await withFakeImages(() async {
+      await pumpSkeletonHarness(
+        tester,
+        UnyoExtensionButton(
+          iconUrl: 'https://example.test/animeonsen.png',
+          name: 'AnimeOnsen',
+          lang: 'all',
+          version: '14.10',
+          nsfw: 0,
+          repoUrl: 'https://example.test/repo/index.json',
+          onDownloadPressed: () {},
+          isBusy: true,
+        ),
+      );
+
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byIcon(Icons.download_rounded), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
 }

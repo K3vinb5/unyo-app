@@ -129,6 +129,14 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
 
   VideoService get videoService => _videoService;
 
+  /// The status to write when the player marks an episode watched. Repeating
+  /// stays Repeating for every provider that supports it; every other status
+  /// (including an unlisted entry) becomes Current.
+  static String statusAfterWatchingEpisode(String currentStatus) {
+    final String normalized = currentStatus.toUpperCase().replaceAll(' ', '_');
+    return normalized == 'REPEATING' ? 'Repeating' : 'Current';
+  }
+
   @override
   Future<void> close() {
     _playbackSnapshotSubscription?.cancel();
@@ -629,7 +637,7 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
     try {
       MediaListEntry desiredMediaListEntry = (state.mediaListEntry as MediaListEntryModel).copyWith(
         progress: state.videoInfo.playlistIndex + 1,
-        status: "Current",
+        status: VideoCubit.statusAfterWatchingEpisode(state.mediaListEntry.status),
       );
       _logger.i("Updating Media List Entry to $desiredMediaListEntry");
       MediaListEntry savedMediaListEntry = await _animeRepository.updateMediaListEntry(

@@ -1,4 +1,5 @@
 // External dependencies
+import 'dart:async';
 import 'dart:io';
 import 'package:hive_ce/hive.dart';
 import 'package:logger/logger.dart';
@@ -9,7 +10,13 @@ import 'package:unyo/core/services/api/dto/anilist/auth_token_dto.dart';
 import 'package:unyo/core/services/api/dto/anilist/media_collection_graphql_entity.dart';
 import 'package:unyo/data/models/anilist/media/anilist_anime_model.dart';
 import 'package:unyo/data/models/anilist/media/anilist_manga_model.dart';
+import 'package:meta/meta.dart';
+import 'package:unyo/data/oauth/oauth_callback_handler.dart';
+import 'package:unyo/data/oauth/oauth_callback_page.dart';
+import 'package:unyo/data/oauth/oauth_state.dart';
 import 'package:unyo/data/repositories/repository_mixin.dart';
+import 'package:unyo/data/repositories/user_box_removal.dart';
+import 'package:unyo/data/repositories/user_provider_reconciliation.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
 import 'package:unyo/domain/entities/media/manga.dart';
 import 'package:unyo/domain/entities/user/settings.dart';
@@ -24,11 +31,14 @@ import 'package:unyo/core/services/api/graphql/graphql_response.dart';
 import 'package:unyo/core/services/api/graphql/graphql_service.dart';
 import 'package:unyo/core/services/api/http/api_response.dart';
 import 'package:unyo/core/services/api/http/http_service.dart';
+import 'package:unyo/core/enums/service.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/domain/repositories/repositories.dart';
 import 'package:unyo/domain/entities/user/user.dart';
 
 class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
+  static const String usersBoxName = "anilistUsers";
+
   final Logger _logger = sl<Logger>();
   final HttpService _httpService = sl<HttpService>();
   final GraphQLService _anilistGraphQLService = sl<GraphQLService>(
@@ -37,51 +47,120 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
   final UserNotifier _newUserNotifier;
   final UserNotifier _loggedUserNotifier;
   late Box<AnilistUserModel> _anilistUsersBox;
-  late HttpServer _server;
+  /// The callback listener while a login is in flight, `null` once it is closed
+  /// (or before the first login).
+  HttpServer? _server;
 
-  UserRepositoryAnilist(this._newUserNotifier, this._loggedUserNotifier);
+  /// The last listener's close, kept so a later [closeLoginServer] or
+  /// [attemptCreateUser] can await it: the success path closes fire-and-forget.
+  Future<void>? _serverClose;
+
+  /// How long the shared `:9999` callback may sit without a successful login
+  /// before it closes itself (WP #163). An abandoned login must not keep the
+  /// port bound for the Shikimori twin.
+  final Duration _loginServerTimeout;
+
+  /// Reaps the login that owns the current [_server]. Cancelled by
+  /// [_closeLoginServer], and replaced by the next [attemptCreateUser].
+  Timer? _loginServerTimer;
+
+  /// The CSRF `state` of the login attempt currently in flight. Empty before
+  /// the first attempt and after a success/cancel; compared against every
+  /// callback request.
+  String _state = '';
+
+  /// Creates a fresh random `state` for each attempt (injectable for tests).
+  final String Function() _generateState;
+
+  /// Reports a cancelled OAuth consent (`?error=...`) to the app.
+  final StreamController<String> _loginCancellations = StreamController<String>.broadcast();
+
+  Stream<String>? get loginCancellations => _loginCancellations.stream;
+
+  late final OAuthCallbackHandler _loginCallbackHandler = OAuthCallbackHandler(
+    providerName: OAuthCallbackPage.anilistProviderName,
+    logger: _logger,
+    currentState: () => _state,
+    onLoginSucceeded: _handleLoginSucceeded,
+    onLoginCancelled: _handleLoginCancelled,
+  );
+
+  UserRepositoryAnilist(
+    this._newUserNotifier,
+    this._loggedUserNotifier, {
+    Duration loginServerTimeout = const Duration(minutes: 10),
+    String Function()? generateState,
+  })  : _loginServerTimeout = loginServerTimeout,
+        _generateState = generateState ?? OAuthState.generate;
 
   @override
   Future<List<User>> fetchAllLoggedInUsers() async {
-    _anilistUsersBox = await Hive.openBox<AnilistUserModel>("anilistUsers");
-    return [..._anilistUsersBox.values];
+    _anilistUsersBox = await Hive.openBox<AnilistUserModel>(usersBoxName);
+    return UserProviderReconciliation.reconcile<AnilistUserModel>(
+      box: _anilistUsersBox,
+      provider: Service.anilist,
+      logger: _logger,
+      withSettings: (AnilistUserModel user, SettingsModel settings) => user.copyWith(settings: settings),
+    );
   }
 
   @override
   Future<void> attemptCreateUser() async {
     _logger.i("Creating Anilist user");
+    // LoginCubit re-invokes this on every dialog confirm: close the previous
+    // shared listener first, or it stays bound forever and its timer would
+    // later close the new one.
+    await _closeLoginServer();
+    _state = _generateState();
+    final Uri authUri = config.anilistAuthorizationUri(_state);
     try {
       _logger.d("Opening Anilist login server at http://localhost:9999");
       _server = await shelfio.serve(_handleLoginRequest, 'localhost', 9999, shared: true);
+      _loginServerTimer = Timer(_loginServerTimeout, () {
+        _logger.i("Anilist login server timed out, closing it");
+        unawaited(_closeLoginServer());
+      });
     } catch (e, stackTrace) {
       _logger.e("Error attempting to open server: $e", stackTrace: stackTrace);
-      if (await canLaunchUrl(Uri.parse(config.anilistAuthUrl))) {
-        await launchUrl(Uri.parse(config.anilistAuthUrl));
+      if (await canLaunchUrl(authUri)) {
+        await launchUrl(authUri);
       } else {
-        _logger.e("Could not launch ${config.anilistAuthUrl}");
+        _logger.e("Could not launch the AniList authorization page");
       }
       rethrow;
     }
 
-    _logger.i("Launching Anilist authorization URL: ${config.anilistAuthUrl}");
-    if (await canLaunchUrl(Uri.parse(config.anilistAuthUrl))) {
-      await launchUrl(Uri.parse(config.anilistAuthUrl));
+    _logger.i("Launching the AniList authorization page");
+    if (await canLaunchUrl(authUri)) {
+      await launchUrl(authUri);
     } else {
-      _logger.e("Could not launch ${config.anilistAuthUrl}");
+      _logger.e("Could not launch the AniList authorization page");
     }
   }
 
   @override
   Future<void> updateUserInfo(User user) async {
-    _anilistUsersBox = await Hive.openBox<AnilistUserModel>("anilistUsers");
-    if (_anilistUsersBox.containsKey(user.name)) {
-      _logger.w("User ${user.name} already exists in the registered anilist users, updating info");
-      await _anilistUsersBox.put(user.name, user as AnilistUserModel);
-    } else {
-      _logger.i("Adding new user ${user.name} to the registered anilist users");
-      await _anilistUsersBox.put(user.name, user as AnilistUserModel);
+    final AnilistUserModel anilistUser = user as AnilistUserModel;
+    _anilistUsersBox = await Hive.openBox<AnilistUserModel>(usersBoxName);
+    if (!_anilistUsersBox.containsKey(user.name)) {
+      _logger.w("User ${user.name} is no longer stored in the registered anilist users, skipping update");
+      return;
     }
+    _logger.w("User ${user.name} already exists in the registered anilist users, updating info");
+    await _anilistUsersBox.put(user.name, anilistUser);
     _loggedUserNotifier.updateUser(user);
+  }
+
+  /// Drops the row [updateUserInfo] wrote: the box is keyed by `user.name`.
+  @override
+  Future<void> removeUser(User user) async {
+    _anilistUsersBox = await Hive.openBox<AnilistUserModel>(usersBoxName);
+    await UserBoxRemoval.remove<AnilistUserModel>(
+      box: _anilistUsersBox,
+      name: user.name,
+      boxLabel: 'registered anilist users',
+      logger: _logger,
+    );
   }
 
   @override
@@ -199,25 +278,49 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
     );
   }
 
-  Future<shelf.Response> _handleLoginRequest(shelf.Request request) async {
-    try {
-      _logger.i("Handling login request from Anilist at ${request.requestedUri.path}");
-      String accessCode = request.requestedUri.queryParameters['code']!;
-      await _createUser(accessCode);
-      return shelf.Response.ok('Authorization successful. You can close this window.');
-    } catch (e, stackTrace) {
-      _logger.e("Error Handling login request: $e", stackTrace: stackTrace);
-      return shelf.Response.internalServerError(
-        body: "Something went wrong D:, please verify your internet connection and try again",
-      );
-    } finally {
-      _logger.i("Closing Anilist login server");
-      _server.close();
+  /// Closes the OAuth callback server and cancels the abandonment timer.
+  ///
+  /// Safe before a server was ever started and safe to call any number of
+  /// times. The socket close is returned rather than awaited by the callers
+  /// inside [_handleLoginRequest]/the timer: `HttpServer.close()` (force: false)
+  /// waits for the in-flight response, so awaiting it from the handler would
+  /// deadlock until the client gave up.
+  Future<void> _closeLoginServer() {
+    _loginServerTimer?.cancel();
+    _loginServerTimer = null;
+    final HttpServer? server = _server;
+    if (server != null) {
+      _server = null;
+      _serverClose = server.close();
     }
+    return _serverClose ?? Future<void>.value();
   }
 
-  Future<void> _createUser(String accessCode) async {
-    _anilistUsersBox = await Hive.openBox<AnilistUserModel>("anilistUsers");
+  /// Closes the OAuth callback server early. Safe before the login server was
+  /// started and idempotent; used by tests/teardown.
+  Future<void> closeLoginServer() => _closeLoginServer();
+
+  void _handleLoginSucceeded() {
+    // A completed login consumes the attempt: a replayed callback with the old
+    // state must not add a second account.
+    _state = '';
+    unawaited(_closeLoginServer());
+  }
+
+  void _handleLoginCancelled(String error) {
+    _state = '';
+    _loginCancellations.add(error);
+    unawaited(_closeLoginServer());
+  }
+
+  Future<shelf.Response> _handleLoginRequest(shelf.Request request) {
+    return _loginCallbackHandler.handle(request, createUserFromAccessCode);
+  }
+
+  /// Completes OAuth account creation from the redirect [accessCode]: exchanges
+  /// it for tokens, reads the viewer and saves the new row.
+  @visibleForTesting
+  Future<void> createUserFromAccessCode(String accessCode) async {
     ApiResponse<AuthTokenEntity> authToken = await getAuthToken(accessCode);
     Map<String, String> graphQlHeaders = {"Authorization": "Bearer ${authToken.data.accessToken}"};
     ApiGraphQLResponse<ViewerGraphqlEntity> viewerDto = await _anilistGraphQLService
@@ -230,14 +333,24 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
     AnilistUserModel newAnilistUser = AnilistUserModel(
       id: viewerDto.data.viewer.id.toString(),
       name: viewerDto.data.viewer.name,
-      settings: SettingsModel.empty(),
+      // WP #164: a new account browses through its own provider. AniList is in
+      // ProviderCapabilities.metadataProviders, so both roles are the same.
+      settings: SettingsModel.empty().copyWith(
+        userService: Service.anilist,
+        metadataService: Service.anilist,
+      ),
       avatarImage: viewerDto.data.viewer.avatar.medium,
       bannerImage: viewerDto.data.viewer.bannerImage,
       accessCode: accessCode,
       accessToken: authToken.data.accessToken,
       refreshToken: authToken.data.refreshToken,
     );
-    await updateUserInfo(newAnilistUser);
+    // Account creation is the only path allowed to insert a row: a stale
+    // in-flight update must never resurrect an unlinked account.
+    _anilistUsersBox = await Hive.openBox<AnilistUserModel>(usersBoxName);
+    await _anilistUsersBox.put(newAnilistUser.name, newAnilistUser);
+    _logger.i("Adding new user ${newAnilistUser.name} to the registered anilist users");
+    _loggedUserNotifier.updateUser(newAnilistUser);
     _newUserNotifier.updateUser(newAnilistUser);
   }
 }
