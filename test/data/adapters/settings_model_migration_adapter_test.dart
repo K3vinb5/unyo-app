@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart';
 
 // Internal dependencies
+import 'package:unyo/config/config.dart' as config;
 import 'package:unyo/core/enums/service.dart';
 import 'package:unyo/data/adapters/adapters_types.dart' as types;
 import 'package:unyo/data/adapters/type_adapters/color_adapter.dart';
@@ -112,6 +113,31 @@ void main() {
     expect(settings.metadataService, Service.anilist);
     expect(settings.userService, Service.anilist);
     expect(settings.service, Service.anilist);
+    await reopened.close();
+  });
+
+  test('stored dead extension mirrors are replaced when read through the adapter', () async {
+    Hive.registerAdapter<SettingsModel>(SettingsModelMigrationAdapter(), override: true);
+    final Box<AnilistUserModel> box = await Hive.openBox<AnilistUserModel>(boxName);
+    await box.put(
+      'u3',
+      userWith(
+        const SettingsModel(
+          aniyomiExtensionsRepositories: <String>[config.aniyomiExtensionsLegacyRepositoryUrl],
+          tachiyomiExtensionsRepositories: <String>[config.tachiyomiExtensionsLegacyRepositoryUrl],
+        ),
+      ),
+    );
+    await box.close();
+    await Hive.close();
+
+    Hive.init(tempDir.path);
+    Hive.registerAdapter<SettingsModel>(SettingsModelMigrationAdapter(), override: true);
+    final Box<AnilistUserModel> reopened = await Hive.openBox<AnilistUserModel>(boxName);
+    final SettingsModel settings = reopened.get('u3')!.settings as SettingsModel;
+
+    expect(settings.aniyomiExtensionsRepositories, <String>[config.aniyomiExtensionsDefaultRepositoryUrl]);
+    expect(settings.tachiyomiExtensionsRepositories, <String>[config.tachiyomiExtensionsDefaultRepositoryUrl]);
     await reopened.close();
   });
 

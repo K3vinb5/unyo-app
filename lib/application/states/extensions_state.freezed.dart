@@ -14,7 +14,7 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$ExtensionsState {
 
- User get loggedUser; List<Extension> get installedAnimeExtensions; List<Extension> get installedMangaExtensions; List<Extension> get availableAnimeExtensions; List<Extension> get availableMangaExtensions; bool get userLoaded; bool get extensionsLoaded; Map<String, Extension> get animeExtensionUpdates; Map<String, Extension> get mangaExtensionUpdates; List<AppEffect> get effects;
+ User get loggedUser; List<Extension> get installedAnimeExtensions; List<Extension> get installedMangaExtensions; List<Extension> get availableAnimeExtensions; List<Extension> get availableMangaExtensions; bool get userLoaded; bool get extensionsLoaded; Map<String, Extension> get animeExtensionUpdates; Map<String, Extension> get mangaExtensionUpdates; Set<String> get busyExtensionPkgs; List<AppEffect> get effects;
 /// Create a copy of ExtensionsState
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -25,16 +25,16 @@ $ExtensionsStateCopyWith<ExtensionsState> get copyWith => _$ExtensionsStateCopyW
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ExtensionsState&&(identical(other.loggedUser, loggedUser) || other.loggedUser == loggedUser)&&const DeepCollectionEquality().equals(other.installedAnimeExtensions, installedAnimeExtensions)&&const DeepCollectionEquality().equals(other.installedMangaExtensions, installedMangaExtensions)&&const DeepCollectionEquality().equals(other.availableAnimeExtensions, availableAnimeExtensions)&&const DeepCollectionEquality().equals(other.availableMangaExtensions, availableMangaExtensions)&&(identical(other.userLoaded, userLoaded) || other.userLoaded == userLoaded)&&(identical(other.extensionsLoaded, extensionsLoaded) || other.extensionsLoaded == extensionsLoaded)&&const DeepCollectionEquality().equals(other.animeExtensionUpdates, animeExtensionUpdates)&&const DeepCollectionEquality().equals(other.mangaExtensionUpdates, mangaExtensionUpdates)&&const DeepCollectionEquality().equals(other.effects, effects));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ExtensionsState&&(identical(other.loggedUser, loggedUser) || other.loggedUser == loggedUser)&&const DeepCollectionEquality().equals(other.installedAnimeExtensions, installedAnimeExtensions)&&const DeepCollectionEquality().equals(other.installedMangaExtensions, installedMangaExtensions)&&const DeepCollectionEquality().equals(other.availableAnimeExtensions, availableAnimeExtensions)&&const DeepCollectionEquality().equals(other.availableMangaExtensions, availableMangaExtensions)&&(identical(other.userLoaded, userLoaded) || other.userLoaded == userLoaded)&&(identical(other.extensionsLoaded, extensionsLoaded) || other.extensionsLoaded == extensionsLoaded)&&const DeepCollectionEquality().equals(other.animeExtensionUpdates, animeExtensionUpdates)&&const DeepCollectionEquality().equals(other.mangaExtensionUpdates, mangaExtensionUpdates)&&const DeepCollectionEquality().equals(other.busyExtensionPkgs, busyExtensionPkgs)&&const DeepCollectionEquality().equals(other.effects, effects));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,loggedUser,const DeepCollectionEquality().hash(installedAnimeExtensions),const DeepCollectionEquality().hash(installedMangaExtensions),const DeepCollectionEquality().hash(availableAnimeExtensions),const DeepCollectionEquality().hash(availableMangaExtensions),userLoaded,extensionsLoaded,const DeepCollectionEquality().hash(animeExtensionUpdates),const DeepCollectionEquality().hash(mangaExtensionUpdates),const DeepCollectionEquality().hash(effects));
+int get hashCode => Object.hash(runtimeType,loggedUser,const DeepCollectionEquality().hash(installedAnimeExtensions),const DeepCollectionEquality().hash(installedMangaExtensions),const DeepCollectionEquality().hash(availableAnimeExtensions),const DeepCollectionEquality().hash(availableMangaExtensions),userLoaded,extensionsLoaded,const DeepCollectionEquality().hash(animeExtensionUpdates),const DeepCollectionEquality().hash(mangaExtensionUpdates),const DeepCollectionEquality().hash(busyExtensionPkgs),const DeepCollectionEquality().hash(effects));
 
 @override
 String toString() {
-  return 'ExtensionsState(loggedUser: $loggedUser, installedAnimeExtensions: $installedAnimeExtensions, installedMangaExtensions: $installedMangaExtensions, availableAnimeExtensions: $availableAnimeExtensions, availableMangaExtensions: $availableMangaExtensions, userLoaded: $userLoaded, extensionsLoaded: $extensionsLoaded, animeExtensionUpdates: $animeExtensionUpdates, mangaExtensionUpdates: $mangaExtensionUpdates, effects: $effects)';
+  return 'ExtensionsState(loggedUser: $loggedUser, installedAnimeExtensions: $installedAnimeExtensions, installedMangaExtensions: $installedMangaExtensions, availableAnimeExtensions: $availableAnimeExtensions, availableMangaExtensions: $availableMangaExtensions, userLoaded: $userLoaded, extensionsLoaded: $extensionsLoaded, animeExtensionUpdates: $animeExtensionUpdates, mangaExtensionUpdates: $mangaExtensionUpdates, busyExtensionPkgs: $busyExtensionPkgs, effects: $effects)';
 }
 
 
@@ -45,7 +45,7 @@ abstract mixin class $ExtensionsStateCopyWith<$Res>  {
   factory $ExtensionsStateCopyWith(ExtensionsState value, $Res Function(ExtensionsState) _then) = _$ExtensionsStateCopyWithImpl;
 @useResult
 $Res call({
- User loggedUser, List<Extension> installedAnimeExtensions, List<Extension> installedMangaExtensions, List<Extension> availableAnimeExtensions, List<Extension> availableMangaExtensions, bool userLoaded, bool extensionsLoaded, Map<String, Extension> animeExtensionUpdates, Map<String, Extension> mangaExtensionUpdates, List<AppEffect> effects
+ User loggedUser, List<Extension> installedAnimeExtensions, List<Extension> installedMangaExtensions, List<Extension> availableAnimeExtensions, List<Extension> availableMangaExtensions, bool userLoaded, bool extensionsLoaded, Map<String, Extension> animeExtensionUpdates, Map<String, Extension> mangaExtensionUpdates, Set<String> busyExtensionPkgs, List<AppEffect> effects
 });
 
 
@@ -62,7 +62,7 @@ class _$ExtensionsStateCopyWithImpl<$Res>
 
 /// Create a copy of ExtensionsState
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? loggedUser = null,Object? installedAnimeExtensions = null,Object? installedMangaExtensions = null,Object? availableAnimeExtensions = null,Object? availableMangaExtensions = null,Object? userLoaded = null,Object? extensionsLoaded = null,Object? animeExtensionUpdates = null,Object? mangaExtensionUpdates = null,Object? effects = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? loggedUser = null,Object? installedAnimeExtensions = null,Object? installedMangaExtensions = null,Object? availableAnimeExtensions = null,Object? availableMangaExtensions = null,Object? userLoaded = null,Object? extensionsLoaded = null,Object? animeExtensionUpdates = null,Object? mangaExtensionUpdates = null,Object? busyExtensionPkgs = null,Object? effects = null,}) {
   return _then(_self.copyWith(
 loggedUser: null == loggedUser ? _self.loggedUser : loggedUser // ignore: cast_nullable_to_non_nullable
 as User,installedAnimeExtensions: null == installedAnimeExtensions ? _self.installedAnimeExtensions : installedAnimeExtensions // ignore: cast_nullable_to_non_nullable
@@ -73,7 +73,8 @@ as List<Extension>,userLoaded: null == userLoaded ? _self.userLoaded : userLoade
 as bool,extensionsLoaded: null == extensionsLoaded ? _self.extensionsLoaded : extensionsLoaded // ignore: cast_nullable_to_non_nullable
 as bool,animeExtensionUpdates: null == animeExtensionUpdates ? _self.animeExtensionUpdates : animeExtensionUpdates // ignore: cast_nullable_to_non_nullable
 as Map<String, Extension>,mangaExtensionUpdates: null == mangaExtensionUpdates ? _self.mangaExtensionUpdates : mangaExtensionUpdates // ignore: cast_nullable_to_non_nullable
-as Map<String, Extension>,effects: null == effects ? _self.effects : effects // ignore: cast_nullable_to_non_nullable
+as Map<String, Extension>,busyExtensionPkgs: null == busyExtensionPkgs ? _self.busyExtensionPkgs : busyExtensionPkgs // ignore: cast_nullable_to_non_nullable
+as Set<String>,effects: null == effects ? _self.effects : effects // ignore: cast_nullable_to_non_nullable
 as List<AppEffect>,
   ));
 }
@@ -159,10 +160,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( User loggedUser,  List<Extension> installedAnimeExtensions,  List<Extension> installedMangaExtensions,  List<Extension> availableAnimeExtensions,  List<Extension> availableMangaExtensions,  bool userLoaded,  bool extensionsLoaded,  Map<String, Extension> animeExtensionUpdates,  Map<String, Extension> mangaExtensionUpdates,  List<AppEffect> effects)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( User loggedUser,  List<Extension> installedAnimeExtensions,  List<Extension> installedMangaExtensions,  List<Extension> availableAnimeExtensions,  List<Extension> availableMangaExtensions,  bool userLoaded,  bool extensionsLoaded,  Map<String, Extension> animeExtensionUpdates,  Map<String, Extension> mangaExtensionUpdates,  Set<String> busyExtensionPkgs,  List<AppEffect> effects)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _ExtensionsState() when $default != null:
-return $default(_that.loggedUser,_that.installedAnimeExtensions,_that.installedMangaExtensions,_that.availableAnimeExtensions,_that.availableMangaExtensions,_that.userLoaded,_that.extensionsLoaded,_that.animeExtensionUpdates,_that.mangaExtensionUpdates,_that.effects);case _:
+return $default(_that.loggedUser,_that.installedAnimeExtensions,_that.installedMangaExtensions,_that.availableAnimeExtensions,_that.availableMangaExtensions,_that.userLoaded,_that.extensionsLoaded,_that.animeExtensionUpdates,_that.mangaExtensionUpdates,_that.busyExtensionPkgs,_that.effects);case _:
   return orElse();
 
 }
@@ -180,10 +181,10 @@ return $default(_that.loggedUser,_that.installedAnimeExtensions,_that.installedM
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( User loggedUser,  List<Extension> installedAnimeExtensions,  List<Extension> installedMangaExtensions,  List<Extension> availableAnimeExtensions,  List<Extension> availableMangaExtensions,  bool userLoaded,  bool extensionsLoaded,  Map<String, Extension> animeExtensionUpdates,  Map<String, Extension> mangaExtensionUpdates,  List<AppEffect> effects)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( User loggedUser,  List<Extension> installedAnimeExtensions,  List<Extension> installedMangaExtensions,  List<Extension> availableAnimeExtensions,  List<Extension> availableMangaExtensions,  bool userLoaded,  bool extensionsLoaded,  Map<String, Extension> animeExtensionUpdates,  Map<String, Extension> mangaExtensionUpdates,  Set<String> busyExtensionPkgs,  List<AppEffect> effects)  $default,) {final _that = this;
 switch (_that) {
 case _ExtensionsState():
-return $default(_that.loggedUser,_that.installedAnimeExtensions,_that.installedMangaExtensions,_that.availableAnimeExtensions,_that.availableMangaExtensions,_that.userLoaded,_that.extensionsLoaded,_that.animeExtensionUpdates,_that.mangaExtensionUpdates,_that.effects);case _:
+return $default(_that.loggedUser,_that.installedAnimeExtensions,_that.installedMangaExtensions,_that.availableAnimeExtensions,_that.availableMangaExtensions,_that.userLoaded,_that.extensionsLoaded,_that.animeExtensionUpdates,_that.mangaExtensionUpdates,_that.busyExtensionPkgs,_that.effects);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -200,10 +201,10 @@ return $default(_that.loggedUser,_that.installedAnimeExtensions,_that.installedM
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( User loggedUser,  List<Extension> installedAnimeExtensions,  List<Extension> installedMangaExtensions,  List<Extension> availableAnimeExtensions,  List<Extension> availableMangaExtensions,  bool userLoaded,  bool extensionsLoaded,  Map<String, Extension> animeExtensionUpdates,  Map<String, Extension> mangaExtensionUpdates,  List<AppEffect> effects)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( User loggedUser,  List<Extension> installedAnimeExtensions,  List<Extension> installedMangaExtensions,  List<Extension> availableAnimeExtensions,  List<Extension> availableMangaExtensions,  bool userLoaded,  bool extensionsLoaded,  Map<String, Extension> animeExtensionUpdates,  Map<String, Extension> mangaExtensionUpdates,  Set<String> busyExtensionPkgs,  List<AppEffect> effects)?  $default,) {final _that = this;
 switch (_that) {
 case _ExtensionsState() when $default != null:
-return $default(_that.loggedUser,_that.installedAnimeExtensions,_that.installedMangaExtensions,_that.availableAnimeExtensions,_that.availableMangaExtensions,_that.userLoaded,_that.extensionsLoaded,_that.animeExtensionUpdates,_that.mangaExtensionUpdates,_that.effects);case _:
+return $default(_that.loggedUser,_that.installedAnimeExtensions,_that.installedMangaExtensions,_that.availableAnimeExtensions,_that.availableMangaExtensions,_that.userLoaded,_that.extensionsLoaded,_that.animeExtensionUpdates,_that.mangaExtensionUpdates,_that.busyExtensionPkgs,_that.effects);case _:
   return null;
 
 }
@@ -215,7 +216,7 @@ return $default(_that.loggedUser,_that.installedAnimeExtensions,_that.installedM
 
 
 class _ExtensionsState extends ExtensionsState {
-  const _ExtensionsState({required this.loggedUser, required final  List<Extension> installedAnimeExtensions, required final  List<Extension> installedMangaExtensions, required final  List<Extension> availableAnimeExtensions, required final  List<Extension> availableMangaExtensions, required this.userLoaded, required this.extensionsLoaded, final  Map<String, Extension> animeExtensionUpdates = const {}, final  Map<String, Extension> mangaExtensionUpdates = const {}, final  List<AppEffect> effects = const <AppEffect>[]}): _installedAnimeExtensions = installedAnimeExtensions,_installedMangaExtensions = installedMangaExtensions,_availableAnimeExtensions = availableAnimeExtensions,_availableMangaExtensions = availableMangaExtensions,_animeExtensionUpdates = animeExtensionUpdates,_mangaExtensionUpdates = mangaExtensionUpdates,_effects = effects,super._();
+  const _ExtensionsState({required this.loggedUser, required final  List<Extension> installedAnimeExtensions, required final  List<Extension> installedMangaExtensions, required final  List<Extension> availableAnimeExtensions, required final  List<Extension> availableMangaExtensions, required this.userLoaded, required this.extensionsLoaded, final  Map<String, Extension> animeExtensionUpdates = const {}, final  Map<String, Extension> mangaExtensionUpdates = const {}, final  Set<String> busyExtensionPkgs = const <String>{}, final  List<AppEffect> effects = const <AppEffect>[]}): _installedAnimeExtensions = installedAnimeExtensions,_installedMangaExtensions = installedMangaExtensions,_availableAnimeExtensions = availableAnimeExtensions,_availableMangaExtensions = availableMangaExtensions,_animeExtensionUpdates = animeExtensionUpdates,_mangaExtensionUpdates = mangaExtensionUpdates,_busyExtensionPkgs = busyExtensionPkgs,_effects = effects,super._();
   
 
 @override final  User loggedUser;
@@ -263,6 +264,13 @@ class _ExtensionsState extends ExtensionsState {
   return EqualUnmodifiableMapView(_mangaExtensionUpdates);
 }
 
+ final  Set<String> _busyExtensionPkgs;
+@override@JsonKey() Set<String> get busyExtensionPkgs {
+  if (_busyExtensionPkgs is EqualUnmodifiableSetView) return _busyExtensionPkgs;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableSetView(_busyExtensionPkgs);
+}
+
  final  List<AppEffect> _effects;
 @override@JsonKey() List<AppEffect> get effects {
   if (_effects is EqualUnmodifiableListView) return _effects;
@@ -281,16 +289,16 @@ _$ExtensionsStateCopyWith<_ExtensionsState> get copyWith => __$ExtensionsStateCo
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _ExtensionsState&&(identical(other.loggedUser, loggedUser) || other.loggedUser == loggedUser)&&const DeepCollectionEquality().equals(other._installedAnimeExtensions, _installedAnimeExtensions)&&const DeepCollectionEquality().equals(other._installedMangaExtensions, _installedMangaExtensions)&&const DeepCollectionEquality().equals(other._availableAnimeExtensions, _availableAnimeExtensions)&&const DeepCollectionEquality().equals(other._availableMangaExtensions, _availableMangaExtensions)&&(identical(other.userLoaded, userLoaded) || other.userLoaded == userLoaded)&&(identical(other.extensionsLoaded, extensionsLoaded) || other.extensionsLoaded == extensionsLoaded)&&const DeepCollectionEquality().equals(other._animeExtensionUpdates, _animeExtensionUpdates)&&const DeepCollectionEquality().equals(other._mangaExtensionUpdates, _mangaExtensionUpdates)&&const DeepCollectionEquality().equals(other._effects, _effects));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _ExtensionsState&&(identical(other.loggedUser, loggedUser) || other.loggedUser == loggedUser)&&const DeepCollectionEquality().equals(other._installedAnimeExtensions, _installedAnimeExtensions)&&const DeepCollectionEquality().equals(other._installedMangaExtensions, _installedMangaExtensions)&&const DeepCollectionEquality().equals(other._availableAnimeExtensions, _availableAnimeExtensions)&&const DeepCollectionEquality().equals(other._availableMangaExtensions, _availableMangaExtensions)&&(identical(other.userLoaded, userLoaded) || other.userLoaded == userLoaded)&&(identical(other.extensionsLoaded, extensionsLoaded) || other.extensionsLoaded == extensionsLoaded)&&const DeepCollectionEquality().equals(other._animeExtensionUpdates, _animeExtensionUpdates)&&const DeepCollectionEquality().equals(other._mangaExtensionUpdates, _mangaExtensionUpdates)&&const DeepCollectionEquality().equals(other._busyExtensionPkgs, _busyExtensionPkgs)&&const DeepCollectionEquality().equals(other._effects, _effects));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,loggedUser,const DeepCollectionEquality().hash(_installedAnimeExtensions),const DeepCollectionEquality().hash(_installedMangaExtensions),const DeepCollectionEquality().hash(_availableAnimeExtensions),const DeepCollectionEquality().hash(_availableMangaExtensions),userLoaded,extensionsLoaded,const DeepCollectionEquality().hash(_animeExtensionUpdates),const DeepCollectionEquality().hash(_mangaExtensionUpdates),const DeepCollectionEquality().hash(_effects));
+int get hashCode => Object.hash(runtimeType,loggedUser,const DeepCollectionEquality().hash(_installedAnimeExtensions),const DeepCollectionEquality().hash(_installedMangaExtensions),const DeepCollectionEquality().hash(_availableAnimeExtensions),const DeepCollectionEquality().hash(_availableMangaExtensions),userLoaded,extensionsLoaded,const DeepCollectionEquality().hash(_animeExtensionUpdates),const DeepCollectionEquality().hash(_mangaExtensionUpdates),const DeepCollectionEquality().hash(_busyExtensionPkgs),const DeepCollectionEquality().hash(_effects));
 
 @override
 String toString() {
-  return 'ExtensionsState(loggedUser: $loggedUser, installedAnimeExtensions: $installedAnimeExtensions, installedMangaExtensions: $installedMangaExtensions, availableAnimeExtensions: $availableAnimeExtensions, availableMangaExtensions: $availableMangaExtensions, userLoaded: $userLoaded, extensionsLoaded: $extensionsLoaded, animeExtensionUpdates: $animeExtensionUpdates, mangaExtensionUpdates: $mangaExtensionUpdates, effects: $effects)';
+  return 'ExtensionsState(loggedUser: $loggedUser, installedAnimeExtensions: $installedAnimeExtensions, installedMangaExtensions: $installedMangaExtensions, availableAnimeExtensions: $availableAnimeExtensions, availableMangaExtensions: $availableMangaExtensions, userLoaded: $userLoaded, extensionsLoaded: $extensionsLoaded, animeExtensionUpdates: $animeExtensionUpdates, mangaExtensionUpdates: $mangaExtensionUpdates, busyExtensionPkgs: $busyExtensionPkgs, effects: $effects)';
 }
 
 
@@ -301,7 +309,7 @@ abstract mixin class _$ExtensionsStateCopyWith<$Res> implements $ExtensionsState
   factory _$ExtensionsStateCopyWith(_ExtensionsState value, $Res Function(_ExtensionsState) _then) = __$ExtensionsStateCopyWithImpl;
 @override @useResult
 $Res call({
- User loggedUser, List<Extension> installedAnimeExtensions, List<Extension> installedMangaExtensions, List<Extension> availableAnimeExtensions, List<Extension> availableMangaExtensions, bool userLoaded, bool extensionsLoaded, Map<String, Extension> animeExtensionUpdates, Map<String, Extension> mangaExtensionUpdates, List<AppEffect> effects
+ User loggedUser, List<Extension> installedAnimeExtensions, List<Extension> installedMangaExtensions, List<Extension> availableAnimeExtensions, List<Extension> availableMangaExtensions, bool userLoaded, bool extensionsLoaded, Map<String, Extension> animeExtensionUpdates, Map<String, Extension> mangaExtensionUpdates, Set<String> busyExtensionPkgs, List<AppEffect> effects
 });
 
 
@@ -318,7 +326,7 @@ class __$ExtensionsStateCopyWithImpl<$Res>
 
 /// Create a copy of ExtensionsState
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? loggedUser = null,Object? installedAnimeExtensions = null,Object? installedMangaExtensions = null,Object? availableAnimeExtensions = null,Object? availableMangaExtensions = null,Object? userLoaded = null,Object? extensionsLoaded = null,Object? animeExtensionUpdates = null,Object? mangaExtensionUpdates = null,Object? effects = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? loggedUser = null,Object? installedAnimeExtensions = null,Object? installedMangaExtensions = null,Object? availableAnimeExtensions = null,Object? availableMangaExtensions = null,Object? userLoaded = null,Object? extensionsLoaded = null,Object? animeExtensionUpdates = null,Object? mangaExtensionUpdates = null,Object? busyExtensionPkgs = null,Object? effects = null,}) {
   return _then(_ExtensionsState(
 loggedUser: null == loggedUser ? _self.loggedUser : loggedUser // ignore: cast_nullable_to_non_nullable
 as User,installedAnimeExtensions: null == installedAnimeExtensions ? _self._installedAnimeExtensions : installedAnimeExtensions // ignore: cast_nullable_to_non_nullable
@@ -329,7 +337,8 @@ as List<Extension>,userLoaded: null == userLoaded ? _self.userLoaded : userLoade
 as bool,extensionsLoaded: null == extensionsLoaded ? _self.extensionsLoaded : extensionsLoaded // ignore: cast_nullable_to_non_nullable
 as bool,animeExtensionUpdates: null == animeExtensionUpdates ? _self._animeExtensionUpdates : animeExtensionUpdates // ignore: cast_nullable_to_non_nullable
 as Map<String, Extension>,mangaExtensionUpdates: null == mangaExtensionUpdates ? _self._mangaExtensionUpdates : mangaExtensionUpdates // ignore: cast_nullable_to_non_nullable
-as Map<String, Extension>,effects: null == effects ? _self._effects : effects // ignore: cast_nullable_to_non_nullable
+as Map<String, Extension>,busyExtensionPkgs: null == busyExtensionPkgs ? _self._busyExtensionPkgs : busyExtensionPkgs // ignore: cast_nullable_to_non_nullable
+as Set<String>,effects: null == effects ? _self._effects : effects // ignore: cast_nullable_to_non_nullable
 as List<AppEffect>,
   ));
 }

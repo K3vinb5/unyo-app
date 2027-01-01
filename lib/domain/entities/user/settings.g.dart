@@ -50,12 +50,12 @@ class SettingsModelAdapter extends TypeAdapter<SettingsModel> {
       useWallpaperAsThemeColor: fields[18] == null ? true : fields[18] as bool,
       aniyomiExtensionsRepositories: fields[19] == null
           ? [
-              'https://gitea.k3vinb5.dev/Backups/kohi-den-extensions/raw/branch/main/index.min.json',
+              'https://raw.githubusercontent.com/yuzono/anime-repo/repo/index.json',
             ]
           : (fields[19] as List).cast<String>(),
       tachiyomiExtensionsRepositories: fields[20] == null
           ? [
-              'https://gitea.k3vinb5.dev/Backups/keiyoushi-extensions/raw/branch/repo/index.min.json',
+              'https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json',
             ]
           : (fields[20] as List).cast<String>(),
       userService: fields[21] == null ? Service.anilist : fields[21] as Service,

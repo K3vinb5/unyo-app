@@ -10,13 +10,13 @@ import 'package:unyo_lib/jmodels/jsepisode.dart';
 import 'package:unyo_lib/jmodels/jsmanga.dart';
 import 'package:unyo_lib/jmodels/jvideo.dart';
 import 'package:logger/logger.dart';
+import 'package:unyo/config/config.dart' as config;
 import 'package:unyo/core/di/locator.dart';
 import 'package:unyo/core/enums/extension_type.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
-import 'package:unyo/core/services/api/dto/extensions/aniyomi_repo_json_entity.dart';
-import 'package:unyo/core/services/api/dto/extensions/tachiyomi_repo_json_entity.dart';
-import 'package:unyo/core/services/api/http/api_response.dart';
 import 'package:unyo/core/services/api/http/http_service.dart';
+import 'package:unyo/core/services/extensions/extension_repository_urls.dart';
+import 'package:unyo/data/repositories/extension_index_parser.dart';
 import 'package:unyo/domain/entities/extension/extension.dart';
 import 'package:unyo/domain/entities/extension/preference_item.dart';
 import 'package:unyo/domain/entities/user/user.dart';
@@ -29,80 +29,56 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
   final Logger _logger = sl<Logger>();
   final HttpService _httpService = sl<HttpService>();
   final AniyomiBridge _aniyomiBridge = sl<AniyomiBridge>();
+  late final ExtensionIndexParser _indexParser;
   // Boxes
   late Box<Extension> _aniyomiExtensionsBox;
   // Notifiers
   final UserNotifier _loggedUserNotifier;
   late StreamSubscription<User> _loggedUserSubscription;
+  // Startup relink runs once per type, even if the bridge-ready retry fires.
+  bool _relinkedAnimeExtensions = false;
+  bool _relinkedMangaExtensions = false;
 
-  ExtensionRepositoryAniyomi(this._loggedUserNotifier) {
+  ExtensionRepositoryAniyomi(this._loggedUserNotifier, {ExtensionIndexParser? indexParser}) {
+    _indexParser = indexParser ?? ExtensionIndexParser(_httpService, _logger);
     _init();
   }
 
   Future<void> _init() async {
     _loggedUserSubscription = _loggedUserNotifier.userStream.listen((loggedUser) async {
+        await _closeLoggedUserSubscription();
         _loadInstalledAnimeExtensions(loggedUser);
         _loadInstalledMangaExtensions(loggedUser);
-        _closeLoggedUserSubscription();
     });
   }
 
-  Future<Set<Extension>> _fetchAllAnimeExtensions(User user) async {
-    final Set<Extension> allExtensions = {};
-    for (final String repoUrl in user.settings.aniyomiExtensionsRepositories) {
-      try {
-        ApiResponse<List<AniyomiRepoJsonEntity>> repositoryResponse = await _httpService.get(
-          repoUrl,
-          fromJson: _parseAniyomiRepoJsonList,
-        );
-        allExtensions.addAll(
-          repositoryResponse.data.map(
-            (aniyomiRepoJsonEntity) => ExtensionModel(
-              name: aniyomiRepoJsonEntity.name.replaceFirst("Aniyomi: ", ""),
-              pkg: aniyomiRepoJsonEntity.pkg,
-              apk: "${repoUrl.replaceFirst("index.min.json", "apk/")}${aniyomiRepoJsonEntity.apk}",
-              icon: "${repoUrl.replaceFirst("index.min.json", "icon/")}${aniyomiRepoJsonEntity.pkg}.png",
-              lang: aniyomiRepoJsonEntity.lang,
-              version: aniyomiRepoJsonEntity.version,
-              nsfw: aniyomiRepoJsonEntity.nsfw.toInt(),
-              type: ExtensionType.ANIYOMI,
-              repositoryUrl: repoUrl,
-            ),
-          ),
-        );
-      } catch (e, stackTrace) {
-        _logger.w("Failed to fetch anime extensions from $repoUrl", stackTrace: stackTrace);
-      }
-    }
-    return allExtensions;
+  Future<Set<Extension>> _fetchAllAnimeExtensions(User user) {
+    return _fetchAllExtensions(user.settings.aniyomiExtensionsRepositories, ExtensionType.ANIYOMI);
   }
 
-  Future<Set<Extension>> _fetchAllMangaExtensions(User user) async {
-    final Set<Extension> allExtensions = {};
-    for (final String repoUrl in user.settings.tachiyomiExtensionsRepositories) {
+  Future<Set<Extension>> _fetchAllMangaExtensions(User user) {
+    return _fetchAllExtensions(user.settings.tachiyomiExtensionsRepositories, ExtensionType.TACHIYOMI);
+  }
+
+  Future<Set<Extension>> _fetchAllExtensions(List<String> repositoryUrls, String type) async {
+    final Set<Extension> allExtensions = <Extension>{};
+    final List<String> failures = <String>[];
+    for (final String repoUrl in repositoryUrls) {
       try {
-        ApiResponse<List<TachiyomiRepoJsonEntity>> repositoryResponse = await _httpService.get(
+        final Set<Extension> repositoryExtensions = await _indexParser.fetchIndex(
           repoUrl,
-          fromJson: _parseTachiyomiRepoJsonList,
+          type: type,
         );
-        allExtensions.addAll(
-          repositoryResponse.data.map(
-            (tachiyomiRepoJsonEntity) => ExtensionModel(
-              name: tachiyomiRepoJsonEntity.name.replaceFirst("Tachiyomi: ", ""),
-              pkg: tachiyomiRepoJsonEntity.pkg,
-              apk: "${repoUrl.replaceFirst("index.min.json", "apk/")}${tachiyomiRepoJsonEntity.apk}",
-              icon: "${repoUrl.replaceFirst("index.min.json", "icon/")}${tachiyomiRepoJsonEntity.pkg}.png",
-              lang: tachiyomiRepoJsonEntity.lang,
-              version: tachiyomiRepoJsonEntity.version,
-              nsfw: tachiyomiRepoJsonEntity.nsfw.toInt(),
-              type: ExtensionType.TACHIYOMI,
-              repositoryUrl: repoUrl,
-            ),
-          ),
-        );
+        allExtensions.addAll(repositoryExtensions);
       } catch (e, stackTrace) {
-        _logger.w("Failed to fetch manga extensions from $repoUrl", stackTrace: stackTrace);
+        failures.add('$repoUrl: $e');
+        _logger.w("Failed to fetch $type extensions from $repoUrl: $e", stackTrace: stackTrace);
       }
+    }
+    if (repositoryUrls.isNotEmpty && failures.length == repositoryUrls.length) {
+      throw Exception(
+        'Failed to fetch extensions from every configured $type repository: ${failures.join('; ')}',
+      );
     }
     return allExtensions;
   }
@@ -175,15 +151,15 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
   @override
   Future<void> addExtension(Extension extension) async {
     _aniyomiExtensionsBox = await Hive.openBox<Extension>('aniyomiExtensions');
-    await _aniyomiExtensionsBox.put('${extension.name}-${extension.version}', extension);
     if (extension.type == ExtensionType.ANIYOMI) {
-      _aniyomiBridge.loadAnimeExtension(extension.apk, extension.pkg);
+      await _aniyomiBridge.loadAnimeExtension(extension.apk, extension.pkg);
     } else if (extension.type == ExtensionType.TACHIYOMI) {
-      _aniyomiBridge.loadMangaExtension(extension.apk, extension.pkg);
+      await _aniyomiBridge.loadMangaExtension(extension.apk, extension.pkg);
     } else {
       _logger.w("Unknown extension type: ${extension.type}");
       throw Exception("Unknown extension type: ${extension.type}");
     }
+    await _aniyomiExtensionsBox.put('${extension.name}-${extension.version}', extension);
   }
 
   @override
@@ -191,9 +167,9 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
     _aniyomiExtensionsBox = await Hive.openBox<Extension>('aniyomiExtensions');
     await _aniyomiExtensionsBox.delete('${extension.name}-${extension.version}');
     if (extension.type == ExtensionType.ANIYOMI) {
-      _aniyomiBridge.unloadAnimeExtension(extension.pkg);
+      await _aniyomiBridge.unloadAnimeExtension(extension.pkg);
     } else if (extension.type == ExtensionType.TACHIYOMI) {
-      _aniyomiBridge.unloadMangaExtension(extension.pkg);
+      await _aniyomiBridge.unloadMangaExtension(extension.pkg);
     } else {
       _logger.w("Unknown extension type: ${extension.type}");
       throw Exception("Unknown extension type: ${extension.type}");
@@ -203,8 +179,16 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
   @override
   Future<void> updateExtension(Extension oldExtension, Extension newExtension) async {
     _logger.i("Updating extension ${oldExtension.pkg} from ${oldExtension.version} to ${newExtension.version}");
-    await removeExtension(oldExtension);
+    // Load the new version before touching the old row. Do not unload the old
+    // package afterwards: core tracks loaded jars by package name and unload
+    // would delete the freshly downloaded jar.
     await addExtension(newExtension);
+    _aniyomiExtensionsBox = await Hive.openBox<Extension>('aniyomiExtensions');
+    final String oldKey = '${oldExtension.name}-${oldExtension.version}';
+    final String newKey = '${newExtension.name}-${newExtension.version}';
+    if (oldKey != newKey) {
+      await _aniyomiExtensionsBox.delete(oldKey);
+    }
   }
 
   @override
@@ -296,18 +280,6 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
     return _aniyomiBridge.getPageList(chapter, extension.pkg);
   }
 
-  List<AniyomiRepoJsonEntity> _parseAniyomiRepoJsonList(Map<String, dynamic> json) {
-    return ((json['list'] as List<dynamic>?) ?? [])
-        .map((jsonItem) => AniyomiRepoJsonEntity.fromJson(jsonItem as Map<String, dynamic>))
-        .toList();
-  }
-
-  List<TachiyomiRepoJsonEntity> _parseTachiyomiRepoJsonList(Map<String, dynamic> json) {
-    return ((json['list'] as List<dynamic>?) ?? [])
-        .map((jsonItem) => TachiyomiRepoJsonEntity.fromJson(jsonItem as Map<String, dynamic>))
-        .toList();
-  }
-
   int _compareVersions(String a, String b) {
     final pa = a.split('.').map(int.tryParse).map((v) => v ?? 0).toList();
     final pb = b.split('.').map(int.tryParse).map((v) => v ?? 0).toList();
@@ -320,32 +292,105 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
   }
 
   Future<void> _loadInstalledAnimeExtensions(User loggedUser) async {
-    Set<Extension> installedExtensions = await getInstalledAnimeExtensions(loggedUser);
+    if (!_relinkedAnimeExtensions) {
+      _relinkedAnimeExtensions = true;
+      await _relinkDeadInstalledExtensions(loggedUser, ExtensionType.ANIYOMI);
+    }
+    final Set<Extension> installedExtensions = await getInstalledAnimeExtensions(loggedUser);
     if (!_aniyomiBridge.isReady()) {
       Timer(const Duration(milliseconds: 500), () {
         _loadInstalledAnimeExtensions(loggedUser);
       });
       return;
     }
-    for (Extension extension in installedExtensions) {
-      _aniyomiBridge.loadAnimeExtension(extension.apk, extension.pkg);
+    for (final Extension extension in installedExtensions) {
+      try {
+        await _aniyomiBridge.loadAnimeExtension(extension.apk, extension.pkg);
+      } catch (e, stackTrace) {
+        _logger.w(
+          "Failed to load installed anime extension ${extension.name} (${extension.pkg}): $e",
+          stackTrace: stackTrace,
+        );
+      }
     }
   }
 
   Future<void> _loadInstalledMangaExtensions(User loggedUser) async {
-    Set<Extension> installedExtensions = await getInstalledMangaExtensions(loggedUser);
+    if (!_relinkedMangaExtensions) {
+      _relinkedMangaExtensions = true;
+      await _relinkDeadInstalledExtensions(loggedUser, ExtensionType.TACHIYOMI);
+    }
+    final Set<Extension> installedExtensions = await getInstalledMangaExtensions(loggedUser);
     if (!_aniyomiBridge.isReady()) {
       Timer(const Duration(milliseconds: 500), () {
         _loadInstalledMangaExtensions(loggedUser);
       });
       return;
     }
-    for (Extension extension in installedExtensions) {
-      _aniyomiBridge.loadMangaExtension(extension.apk, extension.pkg);
+    for (final Extension extension in installedExtensions) {
+      try {
+        await _aniyomiBridge.loadMangaExtension(extension.apk, extension.pkg);
+      } catch (e, stackTrace) {
+        _logger.w(
+          "Failed to load installed manga extension ${extension.name} (${extension.pkg}): $e",
+          stackTrace: stackTrace,
+        );
+      }
     }
   }
 
-  Future<void> _closeLoggedUserSubscription() async{
-    _loggedUserSubscription.cancel();
+  /// Startup migration for rows still pointing at the removed Gitea mirrors.
+  /// Each matching row is replaced by the current entry for the same package
+  /// from the replacement index for [type]. Missing packages or an offline
+  /// index leave the row untouched; no row may block startup or its siblings.
+  Future<void> _relinkDeadInstalledExtensions(User loggedUser, String type) async {
+    try {
+      _aniyomiExtensionsBox = await Hive.openBox<Extension>('aniyomiExtensions');
+      final Map<dynamic, Extension> rows = _aniyomiExtensionsBox.toMap();
+      final List<MapEntry<dynamic, Extension>> deadRows = rows.entries.where((entry) {
+        final Extension extension = entry.value;
+        return extension.type == type &&
+            (ExtensionRepositoryUrls.isDeadMirror(extension.repositoryUrl) ||
+                ExtensionRepositoryUrls.isDeadMirror(extension.apk));
+      }).toList();
+      if (deadRows.isEmpty) return;
+      final String indexUrl = type == ExtensionType.ANIYOMI
+          ? config.aniyomiExtensionsDefaultRepositoryUrl
+          : config.tachiyomiExtensionsDefaultRepositoryUrl;
+      final Set<Extension> currentEntries;
+      try {
+        currentEntries = await _indexParser.fetchIndex(indexUrl, type: type);
+      } catch (e, stackTrace) {
+        _logger.w(
+          "Failed to relink installed $type extensions from $indexUrl: $e",
+          stackTrace: stackTrace,
+        );
+        return;
+      }
+      final Map<String, Extension> byPackage = <String, Extension>{
+        for (final Extension extension in currentEntries) extension.pkg: extension,
+      };
+      for (final MapEntry<dynamic, Extension> entry in deadRows) {
+        final Extension oldExtension = entry.value;
+        final Extension? replacement = byPackage[oldExtension.pkg];
+        if (replacement == null) {
+          _logger.w(
+            "Installed $type extension ${oldExtension.name} (${oldExtension.pkg}) points at a dead repository and is not in $indexUrl; leaving it untouched",
+          );
+          continue;
+        }
+        final String newKey = '${replacement.name}-${replacement.version}';
+        await _aniyomiExtensionsBox.put(newKey, replacement);
+        if (entry.key != newKey) {
+          await _aniyomiExtensionsBox.delete(entry.key);
+        }
+      }
+    } catch (e, stackTrace) {
+      _logger.w("Failed to relink installed $type extensions: $e", stackTrace: stackTrace);
+    }
+  }
+
+  Future<void> _closeLoggedUserSubscription() async {
+    await _loggedUserSubscription.cancel();
   }
 }

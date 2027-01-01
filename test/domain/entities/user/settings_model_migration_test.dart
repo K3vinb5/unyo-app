@@ -1,5 +1,6 @@
 // Internal dependencies
 import 'package:flutter_test/flutter_test.dart';
+import 'package:unyo/config/config.dart' as config;
 import 'package:unyo/core/enums/service.dart';
 import 'package:unyo/domain/entities/user/settings.dart';
 
@@ -71,6 +72,90 @@ void main() {
 
       expect(json['service'], json['metadataService']);
       expect(json['service'], 'shikimori');
+    });
+  });
+
+  group('SettingsModel.reconcileExtensionRepositories', () {
+    test('swaps both dead mirrors for the live defaults', () {
+      const SettingsModel old = SettingsModel(
+        aniyomiExtensionsRepositories: <String>[config.aniyomiExtensionsLegacyRepositoryUrl],
+        tachiyomiExtensionsRepositories: <String>[config.tachiyomiExtensionsLegacyRepositoryUrl],
+      );
+
+      final SettingsModel migrated = SettingsModel.reconcileExtensionRepositories(old);
+
+      expect(migrated.aniyomiExtensionsRepositories, <String>[config.aniyomiExtensionsDefaultRepositoryUrl]);
+      expect(migrated.tachiyomiExtensionsRepositories, <String>[config.tachiyomiExtensionsDefaultRepositoryUrl]);
+    });
+
+    test('keeps custom repositories and removes duplicates in order', () {
+      const String customAnime = 'https://example.test/custom-anime/index.json';
+      const String customManga = 'https://example.test/custom-manga/index.json';
+      const SettingsModel old = SettingsModel(
+        aniyomiExtensionsRepositories: <String>[
+          config.aniyomiExtensionsLegacyRepositoryUrl,
+          customAnime,
+          config.aniyomiExtensionsDefaultRepositoryUrl,
+          customAnime,
+        ],
+        tachiyomiExtensionsRepositories: <String>[
+          customManga,
+          config.tachiyomiExtensionsLegacyRepositoryUrl,
+          config.tachiyomiExtensionsLegacyRepositoryUrl,
+        ],
+      );
+
+      final SettingsModel migrated = SettingsModel.reconcileExtensionRepositories(old);
+
+      expect(migrated.aniyomiExtensionsRepositories, <String>[
+        config.aniyomiExtensionsDefaultRepositoryUrl,
+        customAnime,
+      ]);
+      expect(migrated.tachiyomiExtensionsRepositories, <String>[
+        customManga,
+        config.tachiyomiExtensionsDefaultRepositoryUrl,
+      ]);
+    });
+
+    test('leaves custom-only repository lists alone', () {
+      const SettingsModel old = SettingsModel(
+        aniyomiExtensionsRepositories: <String>['https://example.test/custom-anime/index.json'],
+        tachiyomiExtensionsRepositories: <String>['https://example.test/custom-manga/index.json'],
+      );
+
+      final SettingsModel migrated = SettingsModel.reconcileExtensionRepositories(old);
+
+      expect(identical(migrated, old), isTrue);
+    });
+
+    test('is idempotent', () {
+      const SettingsModel old = SettingsModel(
+        aniyomiExtensionsRepositories: <String>[
+          config.aniyomiExtensionsLegacyRepositoryUrl,
+          'https://example.test/custom/index.json',
+        ],
+        tachiyomiExtensionsRepositories: <String>[
+          config.tachiyomiExtensionsLegacyRepositoryUrl,
+          config.tachiyomiExtensionsLegacyRepositoryUrl,
+        ],
+      );
+
+      final SettingsModel once = SettingsModel.reconcileExtensionRepositories(old);
+      final SettingsModel twice = SettingsModel.reconcileExtensionRepositories(once);
+
+      expect(twice.aniyomiExtensionsRepositories, once.aniyomiExtensionsRepositories);
+      expect(twice.tachiyomiExtensionsRepositories, once.tachiyomiExtensionsRepositories);
+      expect(identical(twice, once), isTrue);
+    });
+
+    test('fromJson applies the repository migration too', () {
+      final SettingsModel settings = SettingsModel.fromJson(<String, dynamic>{
+        'aniyomiExtensionsRepositories': <String>[config.aniyomiExtensionsLegacyRepositoryUrl],
+        'tachiyomiExtensionsRepositories': <String>[config.tachiyomiExtensionsLegacyRepositoryUrl],
+      });
+
+      expect(settings.aniyomiExtensionsRepositories, <String>[config.aniyomiExtensionsDefaultRepositoryUrl]);
+      expect(settings.tachiyomiExtensionsRepositories, <String>[config.tachiyomiExtensionsDefaultRepositoryUrl]);
     });
   });
 }

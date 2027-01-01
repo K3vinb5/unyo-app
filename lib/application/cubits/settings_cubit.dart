@@ -15,6 +15,7 @@ import 'package:unyo/core/notification/reload/reload_type.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/services/api/http/response_cache_scope.dart';
 import 'package:unyo/core/services/media/episode_service.dart';
+import 'package:unyo/core/services/extensions/extension_repository_urls.dart';
 import 'package:unyo/core/services/media/media_service.dart';
 import 'package:unyo/core/theme/color_image_service.dart';
 import 'package:unyo/core/theme/theme_service.dart';
@@ -299,7 +300,10 @@ class SettingsCubit extends Cubit<SettingsState> with EffectMixin<SettingsState>
           }
           try {
             Settings updatedSettings = (state.loggedUser.settings as SettingsModel).copyWith(
-              aniyomiExtensionsRepositories: newExtensionsRepositories.where((url) => _isValidRepoUrl(url)).toList(),
+              aniyomiExtensionsRepositories: newExtensionsRepositories
+                  .map(ExtensionRepositoryUrls.normalize)
+                  .where(_isValidRepoUrl)
+                  .toList(),
             );
             _updateUserInfo(updatedSettings);
           } catch (e, stackTrace) {
@@ -324,7 +328,10 @@ class SettingsCubit extends Cubit<SettingsState> with EffectMixin<SettingsState>
           }
           try {
             Settings updatedSettings = (state.loggedUser.settings as SettingsModel).copyWith(
-              tachiyomiExtensionsRepositories: newExtensionsRepositories.where((url) => _isValidRepoUrl(url)).toList(),
+              tachiyomiExtensionsRepositories: newExtensionsRepositories
+                  .map(ExtensionRepositoryUrls.normalize)
+                  .where(_isValidRepoUrl)
+                  .toList(),
             );
             _updateUserInfo(updatedSettings);
           } catch (e, stackTrace) {
@@ -372,15 +379,6 @@ class SettingsCubit extends Cubit<SettingsState> with EffectMixin<SettingsState>
   }
 
   bool _isValidRepoUrl(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri == null) return false;
-
-    // Structural rules
-    if (!uri.isAbsolute) return false;
-    if (uri.scheme != 'https') return false;
-    if (uri.host.isEmpty) return false;
-    if (!url.toLowerCase().endsWith('.json')) return false;
-
-    return true;
+    return ExtensionRepositoryUrls.isValidIndexUrl(url);
   }
 }
