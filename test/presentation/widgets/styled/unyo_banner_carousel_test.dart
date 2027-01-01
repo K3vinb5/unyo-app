@@ -7,6 +7,7 @@ import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
 import 'package:unyo/domain/entities/media/manga.dart';
 import 'package:unyo/presentation/widgets/styled/unyo_banner_carousel.dart';
+import 'package:unyo/presentation/widgets/styled/banner_poster_fallback.dart';
 import 'package:unyo/presentation/widgets/styled/unyo_network_image.dart';
 
 import '../skeleton/support/fake_image_http.dart';
@@ -93,6 +94,12 @@ void main() {
             'https://cdn.example.test/cover.jpg',
             reason: 'the cover is the hero art when the provider ships no banner',
           );
+          expect(find.byType(BannerPosterFallback), findsOneWidget);
+          expect(
+            tester.widget<UnyoNetworkImage>(find.byType(UnyoNetworkImage)).fit,
+            BoxFit.contain,
+            reason: 'the fallback keeps the poster at its own aspect ratio, not stretched into a banner',
+          );
           // The text block is real content too: title, 0-10 score, description.
           expect(find.text('8.7'), findsOneWidget);
           expect(tester.takeException(), isNull);
@@ -120,6 +127,11 @@ void main() {
           );
 
           expect(artUrl(tester), 'https://cdn.example.test/manga-cover.jpg');
+          expect(find.byType(BannerPosterFallback), findsOneWidget);
+          expect(
+            tester.widget<UnyoNetworkImage>(find.byType(UnyoNetworkImage)).fit,
+            BoxFit.contain,
+          );
           expect(tester.takeException(), isNull);
 
           await tester.pumpWidget(const SizedBox.shrink());
@@ -148,6 +160,12 @@ void main() {
           artUrl(tester),
           'https://cdn.example.test/banner.jpg',
           reason: 'AniList/Shikimori keep their real banner-first behavior',
+        );
+        expect(find.byType(BannerPosterFallback), findsNothing);
+        expect(
+          tester.widget<UnyoNetworkImage>(find.byType(UnyoNetworkImage)).fit,
+          BoxFit.cover,
+          reason: 'a real banner still fills the hero',
         );
         expect(tester.takeException(), isNull);
 

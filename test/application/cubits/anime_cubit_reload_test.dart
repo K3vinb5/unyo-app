@@ -228,4 +228,57 @@ void main() {
       );
     });
   });
+
+  group('AnimeCubit browse banners', () {
+    test('prefers titles with a real banner, falling back to covers only without any', () async {
+      when(() => animeRepository.getTrendingAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => (
+                true,
+                <Anime>[
+                  AnimeModel.empty().copyWith(
+                    id: 1,
+                    bannerImage: '',
+                    coverImage: 'https://cdn.example.test/cover-1.jpg',
+                  ),
+                  AnimeModel.empty().copyWith(
+                    id: 2,
+                    bannerImage: 'https://cdn.example.test/banner-2.jpg',
+                    coverImage: 'https://cdn.example.test/cover-2.jpg',
+                  ),
+                  AnimeModel.empty().copyWith(id: 3, bannerImage: '', coverImage: ''),
+                ],
+              ));
+
+      cubit = buildCubit();
+      userStreamController.add(userWith(Service.anilist));
+      await pumpEventQueue();
+
+      expect(
+        cubit.state.banners.map((Anime anime) => anime.id),
+        <int>[2],
+        reason: 'the carousel prefers a real banner when the page has one',
+      );
+    });
+
+    test('a MAL-shaped page with no banners falls back to covers', () async {
+      when(() => animeRepository.getTrendingAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => (
+                true,
+                <Anime>[
+                  AnimeModel.empty().copyWith(
+                    id: 1,
+                    bannerImage: '',
+                    coverImage: 'https://cdn.example.test/cover-1.jpg',
+                  ),
+                  AnimeModel.empty().copyWith(id: 3, bannerImage: '', coverImage: ''),
+                ],
+              ));
+
+      cubit = buildCubit();
+      userStreamController.add(userWith(Service.mal));
+      await pumpEventQueue();
+
+      expect(cubit.state.banners.map((Anime anime) => anime.id), <int>[1]);
+    });
+  });
 }

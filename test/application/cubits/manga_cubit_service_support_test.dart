@@ -177,7 +177,7 @@ void main() {
   });
 
   group('MangaCubit browse banners', () {
-    test('a MAL-shaped card lands in the banner list through its cover', () async {
+    test('a page with real banners keeps only banner titles in the carousel', () async {
       when(
         () => mangaRepository.getTrendingMangas(
           any(),
@@ -188,10 +188,6 @@ void main() {
         (_) async => (
           true,
           <Manga>[
-            // Jikan v4 has no banner asset: the MAL models set
-            // `bannerImage: ''` and only carry a cover (WP #166 evidence §1
-            // 3a). The cover is the hero art, so the card must still reach
-            // the banner slot.
             MangaModel.empty().copyWith(
               id: 1,
               bannerImage: '',
@@ -213,7 +209,42 @@ void main() {
 
       expect(
         cubit.state.banners.map((Manga manga) => manga.id),
-        <int>[1, 2],
+        <int>[2],
+        reason: 'the home carousel prefers titles that ship a real banner',
+      );
+    });
+
+    test('a MAL-shaped page with no banners falls back to covers', () async {
+      when(
+        () => mangaRepository.getTrendingMangas(
+          any(),
+          any(),
+          ignoreCache: any(named: 'ignoreCache'),
+        ),
+      ).thenAnswer(
+        (_) async => (
+          true,
+          <Manga>[
+            // Jikan v4 has no banner asset: the MAL models set
+            // `bannerImage: ''` and only carry a cover (WP #166 evidence §1
+            // 3a). With no real banner on the page the cover is the hero fallback.
+            MangaModel.empty().copyWith(
+              id: 1,
+              bannerImage: '',
+              coverImage: 'https://cdn.example.test/manga-1.jpg',
+            ),
+            MangaModel.empty().copyWith(id: 3, bannerImage: '', coverImage: ''),
+          ],
+        ),
+      );
+
+      cubit = buildCubit();
+      userStreamController.add(userWith(Service.mal));
+      await pumpEventQueue();
+
+      expect(
+        cubit.state.banners.map((Manga manga) => manga.id),
+        <int>[1],
         reason: 'banner or cover is hero art; a card with neither cannot fill '
             'the slot (the screen collapses it instead)',
       );

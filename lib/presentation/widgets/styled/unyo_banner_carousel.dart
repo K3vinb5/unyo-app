@@ -6,6 +6,7 @@ import 'package:unyo/core/enums/media_type.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
 import 'package:unyo/domain/entities/media/manga.dart';
 import 'package:unyo/domain/entities/list/media_list.dart';
+import 'package:unyo/presentation/widgets/styled/banner_poster_fallback.dart';
 import 'package:unyo/presentation/widgets/styled/media_hero_art.dart';
 import 'package:unyo/presentation/widgets/styled/unyo_ink_well.dart';
 import 'package:unyo/presentation/widgets/styled/unyo_network_image.dart';
@@ -245,6 +246,15 @@ class _UnyoBannerCarouselState extends State<UnyoBannerCarousel> {
     return widget.mangaList![index].heroArt;
   }
 
+  /// The provider's real banner for this page, or empty when it has none.
+  String _bannerAt(int index) {
+    final animeList = widget.animeList;
+    if (animeList != null && index < animeList.length) {
+      return animeList[index].bannerImage;
+    }
+    return widget.mangaList![index].bannerImage;
+  }
+
   void _openMedia(int index) {
     if (widget.animeList != null && widget.onTapAnime != null) {
       widget.onTapAnime!(
@@ -279,8 +289,13 @@ class _UnyoBannerCarouselState extends State<UnyoBannerCarousel> {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                // The image
-                UnyoNetworkImage(url: _artAt(index), fit: BoxFit.cover),
+                // Real banner fills the hero; without one (MAL/Jikan v4) a
+                // clean gradient + contained poster fallback replaces the
+                // stretched poster a `BoxFit.cover` cover would paint here.
+                if (_bannerAt(index).isNotEmpty)
+                  UnyoNetworkImage(url: _bannerAt(index), fit: BoxFit.cover)
+                else
+                  BannerPosterFallback(coverImage: _artAt(index)),
 
                 // Dark overlay
                 Container(
