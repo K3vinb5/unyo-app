@@ -34,6 +34,9 @@ class AnimeAdvancedSearchCubit extends Cubit<AnimeAdvancedSearchState>
   // Repositories
   final AnimeRepository _animeRepository;
 
+  /// Request order counter: an older reply or failure must never replace a newer one.
+  int _searchRequestGeneration = 0;
+
   AnimeAdvancedSearchCubit(
     this._loggedUserNotifier,
     this._selectedMediaListNotifier,
@@ -235,6 +238,7 @@ class AnimeAdvancedSearchCubit extends Cubit<AnimeAdvancedSearchState>
 
   Future<void> _performAnimeAdvancedSearch() async {
     if (isClosed) return;
+    final int generation = ++_searchRequestGeneration;
     emit(state.copyWith(isSearching: true, searchFailed: false));
     try {
       List<Anime>
@@ -249,7 +253,7 @@ class AnimeAdvancedSearchCubit extends Cubit<AnimeAdvancedSearchState>
         1,
         state.loggedUser,
       );
-      if (isClosed) return;
+      if (isClosed || generation != _searchRequestGeneration) return;
       emit(
         state.copyWith(
           searchResults: searchResults,
@@ -258,11 +262,11 @@ class AnimeAdvancedSearchCubit extends Cubit<AnimeAdvancedSearchState>
         ),
       );
     } catch (e, stackTrace) {
-      if (isClosed) return;
+      if (isClosed || generation != _searchRequestGeneration) return;
       _logger.w("Advanced search failed: $e", error: e, stackTrace: stackTrace);
       emit(state.copyWith(isSearching: false, searchFailed: true));
     } finally {
-      if (!isClosed && state.isSearching) {
+      if (!isClosed && generation == _searchRequestGeneration && state.isSearching) {
         emit(state.copyWith(isSearching: false));
       }
     }

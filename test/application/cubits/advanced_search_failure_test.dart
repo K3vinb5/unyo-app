@@ -171,4 +171,95 @@ void main() {
       expect(calls, 2);
     },
   );
+
+  test('an older anime reply or failure never replaces a newer result', () async {
+    final MockAnimeRepository repository = MockAnimeRepository();
+    final MockUserNotifier userNotifier = MockUserNotifier();
+    final MockAnimeGenresNotifier genresNotifier = MockAnimeGenresNotifier();
+    when(() => genresNotifier.animeGenreStream).thenAnswer((_) => const Stream<String>.empty());
+    when(() => userNotifier.userStream).thenAnswer((_) => users.stream);
+    when(() => repository.getUserAnimeAdvancedSearchFilters(any()))
+        .thenAnswer((_) async => <String, (bool, List<String>)>{});
+    final List<Completer<List<Anime>>> calls = <Completer<List<Anime>>>[
+      Completer<List<Anime>>(),
+      Completer<List<Anime>>(),
+      Completer<List<Anime>>(),
+      Completer<List<Anime>>(),
+    ];
+    int call = 0;
+    when(() => repository.performAnimeAdvancedSearch(
+          any(), any(), any(), any(), any(), any(), any(), any(), any(),
+        )).thenAnswer((_) => calls[call++].future);
+    final AnimeAdvancedSearchCubit cubit = AnimeAdvancedSearchCubit(
+      userNotifier,
+      MockMediaListNotifier(),
+      MockAnimeNotifier(),
+      genresNotifier,
+      repository,
+    );
+    addTearDown(cubit.close);
+
+    users.add(user);
+    await pumpEventQueue(); // call 1 in flight
+    await cubit.updateSearchQuery('newer');
+    await pumpEventQueue(); // call 2 in flight
+    calls[1].complete(<Anime>[AnimeModel.empty().copyWith(id: 2)]);
+    await pumpEventQueue();
+    expect(cubit.state.searchResults.single.id, 2);
+
+    calls[0].complete(<Anime>[AnimeModel.empty().copyWith(id: 1)]);
+    await pumpEventQueue();
+    expect(cubit.state.searchResults.single.id, 2, reason: 'older reply must be dropped');
+    expect(cubit.state.isSearching, isFalse);
+
+    // Older failure must not flip a newer result to failed either.
+    await cubit.updateSearchQuery('old-fail'); // call 3
+    await pumpEventQueue();
+    await cubit.updateSearchQuery('newest'); // call 4
+    await pumpEventQueue();
+    calls[3].complete(<Anime>[AnimeModel.empty().copyWith(id: 4)]);
+    await pumpEventQueue();
+    calls[2].completeError(Exception('old timeout'));
+    await pumpEventQueue();
+    expect(cubit.state.searchResults.single.id, 4);
+    expect(cubit.state.searchFailed, isFalse);
+  });
+
+  test('an older manga reply never replaces a newer result', () async {
+    final MockMangaRepository repository = MockMangaRepository();
+    final MockUserNotifier userNotifier = MockUserNotifier();
+    final MockMangaGenresNotifier genresNotifier = MockMangaGenresNotifier();
+    when(() => genresNotifier.mangaGenreStream).thenAnswer((_) => const Stream<String>.empty());
+    when(() => userNotifier.userStream).thenAnswer((_) => users.stream);
+    when(() => repository.getUserMangaAdvancedSearchFilters(any()))
+        .thenAnswer((_) async => <String, (bool, List<String>)>{});
+    final List<Completer<List<Manga>>> calls = <Completer<List<Manga>>>[
+      Completer<List<Manga>>(),
+      Completer<List<Manga>>(),
+    ];
+    int call = 0;
+    when(() => repository.performMangaAdvancedSearch(
+          any(), any(), any(), any(), any(), any(), any(), any(),
+        )).thenAnswer((_) => calls[call++].future);
+    final MangaAdvancedSearchCubit cubit = MangaAdvancedSearchCubit(
+      userNotifier,
+      MockMediaListNotifier(),
+      MockMangaNotifier(),
+      genresNotifier,
+      repository,
+    );
+    addTearDown(cubit.close);
+
+    users.add(user);
+    await pumpEventQueue();
+    await cubit.updateSearchQuery('newer');
+    await pumpEventQueue();
+    calls[1].complete(<Manga>[MangaModel.empty().copyWith(id: 2)]);
+    await pumpEventQueue();
+    calls[0].complete(<Manga>[MangaModel.empty().copyWith(id: 1)]);
+    await pumpEventQueue();
+
+    expect(cubit.state.searchResults.single.id, 2);
+  });
+
 }
