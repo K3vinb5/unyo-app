@@ -20,6 +20,7 @@ import 'package:unyo/core/notification/reload/reload_type.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/services/api/http/http_exception.dart';
 import 'package:unyo/core/services/extensions/extension_identity.dart';
+import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/data/models/local/user/local_user_model.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
@@ -172,6 +173,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
       extensionMangaResults: [],
       extensionEpisodeResults: [],
       extensionVideoResults: [],
+      mediaLinkUnresolved: false,
     ));
     _resolveExtensionForSwitchedManga(manga, previousExtension);
   }
@@ -301,12 +303,16 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
             mangaDetails.$2.recommendedMangas.isNotEmpty,
             mangaDetails.$2.recommendedMangas,
           ),
+          mediaLinkUnresolved: !mangaDetails.$1,
         ),
       );
       if (mangaDetails.$2.recommendedMangas.isEmpty) {
         (bool, List<Manga>) trendingMangas = await _mangaRepository.getTrendingMangas(1, loggedUser);
         emit(state.copyWith(recommendations: (trendingMangas.$1, trendingMangas.$2.shuffled(Random()))));
       }
+    } on MediaLinkUnresolvedException catch (e, stackTrace) {
+      _logger.w("Manga has no verified metadata mapping ($e), showing the unlinked state", stackTrace: stackTrace);
+      emit(state.copyWith(mediaLinkUnresolved: true));
     } on HttpServerException catch (e, stackTrace) {
       handleError("Error fetching Manga details:", responseBody: e.message, stackTrace: stackTrace);
     } catch (e, stackTrace) {

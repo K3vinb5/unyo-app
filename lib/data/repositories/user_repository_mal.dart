@@ -28,6 +28,7 @@ import 'package:unyo/core/services/api/mal/mal_rate_limiter.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/data/oauth/oauth_callback_handler.dart';
 import 'package:unyo/data/oauth/oauth_callback_page.dart';
+import 'package:unyo/data/oauth/oauth_login_coordinator.dart';
 import 'package:unyo/data/repositories/user_box_removal.dart';
 import 'package:unyo/data/repositories/user_provider_reconciliation.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
@@ -104,14 +105,17 @@ class UserRepositoryMal implements UserRepository {
   /// Reaps an abandoned login. Cancelled by [_closeLoginServer].
   Timer? _loginServerTimer;
 
-  /// The PKCE pair of the login currently in flight (D2). Kept on the instance
-  /// because the authorize URL and the token exchange must agree on it.
-  String _codeVerifier = '';
-  String _state = '';
+  /// The login attempt currently in flight, or `null` once it ends. Carries
+  /// this attempt's PKCE verifier and CSRF state (D2).
+  OAuthLoginAttempt? _attempt;
+
+  /// Global owner: only one provider may own a login attempt at a time.
+  late final OAuthLoginCoordinator _coordinator;
 
   /// One in-flight token refresh per account: every path (list reads, writes,
   /// login) shares it, so a rotated refresh token is never exchanged twice.
-  final Map<String, Future<MalUserModel>> _refreshesInFlight = <String, Future<MalUserModel>>{};
+  final Map<String, ({Future<MalUserModel> future, bool forced})> _refreshesInFlight =
+      <String, ({Future<MalUserModel> future, bool forced})>{};
 
   /// Reports a cancelled OAuth consent (`?error=...`) to the app. Nullable so
   /// mocks in tests that do not care about cancellation need no stubbing.
@@ -119,12 +123,20 @@ class UserRepositoryMal implements UserRepository {
 
   Stream<String>? get loginCancellations => _loginCancellations.stream;
 
+  /// Reports cancellations, exchange failures and timeouts with their provider.
+  final StreamController<OAuthLoginNotice> _loginNotices =
+      StreamController<OAuthLoginNotice>.broadcast();
+
+  Stream<OAuthLoginNotice>? get loginNotices => _loginNotices.stream;
+
   late final OAuthCallbackHandler _loginCallbackHandler = OAuthCallbackHandler(
     providerName: OAuthCallbackPage.myAnimeListProviderName,
     logger: _logger,
-    currentState: () => _state,
+    currentAttempt: () => _currentAttempt,
+    redirectPath: Uri.parse(config.malRedirectUri).path,
     onLoginSucceeded: _handleLoginSucceeded,
     onLoginCancelled: _handleLoginCancelled,
+    onLoginFailed: _handleLoginFailed,
   );
 
   UserRepositoryMal(
@@ -132,8 +144,30 @@ class UserRepositoryMal implements UserRepository {
     this._loggedUserNotifier, {
     http.Client? client,
     Duration loginServerTimeout = const Duration(minutes: 10),
+    OAuthLoginCoordinator? coordinator,
   })  : _client = client ?? http.Client(),
-        _loginServerTimeout = loginServerTimeout;
+        _loginServerTimeout = loginServerTimeout,
+        _coordinator = coordinator ?? OAuthLoginCoordinator.resolve();
+
+  OAuthLoginAttempt? get _currentAttempt {
+    final OAuthLoginAttempt? attempt = _attempt;
+    return _coordinator.isCurrent(attempt) ? attempt : null;
+  }
+
+  bool _isCurrent(OAuthLoginAttempt? attempt) => _coordinator.isCurrent(attempt);
+
+  void _ensureCurrent(OAuthLoginAttempt? attempt) {
+    if (attempt != null && !_isCurrent(attempt)) {
+      throw const OAuthAttemptSuperseded();
+    }
+  }
+
+  void _notify(OAuthLoginNoticeType type) {
+    _loginNotices.add(OAuthLoginNotice(
+      provider: OAuthCallbackPage.myAnimeListProviderName,
+      type: type,
+    ));
+  }
 
   @override
   Future<List<User>> fetchAllLoggedInUsers() async {
@@ -151,28 +185,34 @@ class UserRepositoryMal implements UserRepository {
   @override
   Future<void> attemptCreateUser() async {
     _logger.i("Creating MyAnimeList user");
-    // LoginCubit re-invokes this on every dialog confirm: a previous listener
-    // and its abandonment timer must go first, or the new bind fails with
-    // "address in use" (this port is not `shared`).
-    await _closeLoginServer();
-    _codeVerifier = _authService.generateCodeVerifier();
-    _state = _authService.generateState();
+    final String codeVerifier = _authService.generateCodeVerifier();
+    final String state = _authService.generateState();
     final Uri redirect = Uri.parse(config.malRedirectUri);
-    try {
-      _logger.d("Opening MyAnimeList login server at ${config.malRedirectUri}");
-      // D1: own port, no `shared` — the AniList/Shikimori shelf owns :9999.
-      _server = await shelfio.serve(_handleLoginRequest, redirect.host, redirect.port);
-      _loginServerTimer = Timer(_loginServerTimeout, () {
-        _logger.i("MyAnimeList login server timed out, closing it");
-        unawaited(_closeLoginServer());
-      });
-    } catch (e, stackTrace) {
-      _logger.e("Error attempting to open the MyAnimeList login server: $e", stackTrace: stackTrace);
-      // Binding failed: the browser has nowhere to redirect to, so it is not
-      // opened. The rethrow lets LoginCubit report the failure in the app.
-      rethrow;
-    }
-    await _launchAuthorizationPage();
+    final OAuthLoginAttempt attempt = await _coordinator.start(
+      provider: OAuthCallbackPage.myAnimeListProviderName,
+      state: state,
+      codeVerifier: codeVerifier,
+      cancel: _cancelActiveLogin,
+      bind: (OAuthLoginAttempt attempt) async {
+        _attempt = attempt;
+        _logger.d("Opening MyAnimeList login server at ${config.malRedirectUri}");
+        try {
+          // D1: own port, no `shared` — the AniList/Shikimori shelf owns :9999.
+          _server = await bindCallbackServerWithRetry(
+            () => shelfio.serve(_handleLoginRequest, redirect.host, redirect.port),
+          );
+        } catch (e, stackTrace) {
+          _logger.e("Error attempting to open the MyAnimeList login server: $e", stackTrace: stackTrace);
+          // Binding failed: the browser has nowhere to redirect to, so it is
+          // not opened. The rethrow lets LoginCubit report the failure.
+          _attempt = null;
+          await _closeLoginServer();
+          rethrow;
+        }
+        _loginServerTimer = Timer(_loginServerTimeout, () => _onLoginTimeout(attempt));
+      },
+    );
+    await _launchAuthorizationPage(attempt);
   }
 
   @override
@@ -274,15 +314,24 @@ class UserRepositoryMal implements UserRepository {
   /// A usable token pair, refreshed once per account when the stored access
   /// token passed its lifetime. Every path (login, list reads, list writes)
   /// calls this, and concurrent callers share one in-flight refresh.
-  Future<MalUserModel> ensureFreshAccessToken(MalUserModel user, {bool force = false}) {
+  Future<MalUserModel> ensureFreshAccessToken(MalUserModel user, {bool force = false}) async {
     final String key = user.name;
-    final Future<MalUserModel>? inFlight = _refreshesInFlight[key];
-    if (inFlight != null) return inFlight;
+    final ({Future<MalUserModel> future, bool forced})? inFlight = _refreshesInFlight[key];
+    if (inFlight != null) {
+      if (!force || inFlight.forced) return inFlight.future;
+      // A forced caller (401 on a rejected token) must not receive the
+      // rejected token from a non-forced call that found the row "valid".
+      final MalUserModel waited = await inFlight.future;
+      if (waited.accessToken.isNotEmpty && waited.accessToken != user.accessToken) {
+        return waited;
+      }
+      return ensureFreshAccessToken(user, force: true);
+    }
     late final Future<MalUserModel> refresh;
     refresh = _refreshAccessToken(user, force: force).whenComplete(() {
-      if (identical(_refreshesInFlight[key], refresh)) _refreshesInFlight.remove(key);
+      if (identical(_refreshesInFlight[key]?.future, refresh)) _refreshesInFlight.remove(key);
     });
-    _refreshesInFlight[key] = refresh;
+    _refreshesInFlight[key] = (future: refresh, forced: force);
     return refresh;
   }
 
@@ -291,7 +340,14 @@ class UserRepositoryMal implements UserRepository {
     // pair while this caller held a stale copy in memory.
     _malUsersBox = await Hive.openBox<MalUserModel>(usersBoxName);
     final MalUserModel stored = _malUsersBox.get(user.name) ?? user;
-    if (!force && !_authService.isAccessTokenExpired(stored)) return stored;
+    if (force) {
+      // Another path may already have replaced the rejected access token.
+      if (stored.accessToken.isNotEmpty && stored.accessToken != user.accessToken) {
+        return stored;
+      }
+    } else if (!_authService.isAccessTokenExpired(stored)) {
+      return stored;
+    }
     if (stored.refreshToken.isEmpty) {
       _logger.w("MyAnimeList user ${stored.name} has no refresh token, keeping the stored token");
       return stored;
@@ -405,6 +461,12 @@ class UserRepositoryMal implements UserRepository {
     } on TimeoutException {
       _logger.e("GET $uri timed out after ${config.malRequestTimeout.inSeconds} s");
       throw HttpTimeoutException("GET $uri timed out after ${config.malRequestTimeout.inSeconds} s");
+    } on SocketException catch (e) {
+      _logger.e("GET $uri hit a socket error: $e");
+      throw HttpNetworkException("GET $uri failed: ${e.message}");
+    } on http.ClientException catch (e) {
+      _logger.e("GET $uri hit a client error: $e");
+      throw HttpNetworkException("GET $uri failed: ${e.message}");
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw HttpServerException(response.statusCode, response.body);
@@ -412,8 +474,12 @@ class UserRepositoryMal implements UserRepository {
     return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
-  Future<void> _launchAuthorizationPage() async {
-    final Uri url = _authService.buildAuthorizationUrl(codeVerifier: _codeVerifier, state: _state);
+  Future<void> _launchAuthorizationPage(OAuthLoginAttempt attempt) async {
+    if (!_isCurrent(attempt)) return;
+    final Uri url = _authService.buildAuthorizationUrl(
+      codeVerifier: attempt.codeVerifier,
+      state: attempt.state,
+    );
     // Never log the authorize URL query: it carries the PKCE `code_challenge`
     // (which is the plain verifier) and the CSRF `state`.
     _logger.i("Launching MyAnimeList authorization page");
@@ -433,10 +499,9 @@ class UserRepositoryMal implements UserRepository {
   /// Closes the OAuth callback server and cancels the abandonment timer.
   ///
   /// Safe before a server was ever started and safe to call any number of
-  /// times. The socket close is returned rather than awaited by the callers
-  /// inside [_handleLoginRequest]/the timer: `HttpServer.close()` (force: false)
-  /// waits for the in-flight response, so awaiting it from the handler would
-  /// deadlock until the client gave up.
+  /// times. In this Dart version `HttpServer.close()` stops accepting new
+  /// connections without waiting for active responses, so awaiting it does not
+  /// deadlock on an in-flight callback.
   Future<void> _closeLoginServer() {
     _loginServerTimer?.cancel();
     _loginServerTimer = null;
@@ -450,40 +515,88 @@ class UserRepositoryMal implements UserRepository {
 
   /// Closes the OAuth callback server early. Safe before the login server was
   /// started and idempotent; used by tests/teardown.
-  Future<void> closeLoginServer() => _closeLoginServer();
+  Future<void> closeLoginServer() async {
+    final OAuthLoginAttempt? attempt = _attempt;
+    _attempt = null;
+    if (attempt != null) {
+      _coordinator.finish(attempt);
+    }
+    await _closeLoginServer();
+  }
 
-  void _handleLoginSucceeded() {
+  Future<void> _cancelActiveLogin() async {
+    _attempt = null;
+    await _closeLoginServer();
+  }
+
+  void _onLoginTimeout(OAuthLoginAttempt attempt) {
+    unawaited(_handleLoginTimeout(attempt));
+  }
+
+  Future<void> _handleLoginTimeout(OAuthLoginAttempt attempt) async {
+    if (!_isCurrent(attempt)) return;
+    final Future<void>? exchangeDone = attempt.exchangeDone;
+    if (exchangeDone != null) {
+      // Let the exchange that was already running settle before timing out.
+      await exchangeDone;
+      if (!_isCurrent(attempt)) return;
+    }
+    _logger.i("MyAnimeList login server timed out, closing it");
+    _coordinator.finish(attempt);
+    _attempt = null;
+    if (!attempt.failedNotified) {
+      _notify(OAuthLoginNoticeType.timedOut);
+    }
+    await _closeLoginServer();
+  }
+
+  void _handleLoginSucceeded(OAuthLoginAttempt attempt) {
+    if (!_isCurrent(attempt)) return;
     // A completed login consumes the attempt: a replayed callback with the old
     // state must not add a second account.
-    _state = '';
-    _codeVerifier = '';
+    _coordinator.finish(attempt);
+    _attempt = null;
     unawaited(_closeLoginServer());
   }
 
-  void _handleLoginCancelled(String error) {
-    _state = '';
-    _codeVerifier = '';
+  void _handleLoginCancelled(OAuthLoginAttempt attempt, String error) {
+    if (!_isCurrent(attempt)) return;
+    _coordinator.finish(attempt);
+    _attempt = null;
+    _notify(OAuthLoginNoticeType.cancelled);
     _loginCancellations.add(error);
     unawaited(_closeLoginServer());
   }
 
-  Future<shelf.Response> _handleLoginRequest(shelf.Request request) {
-    return _loginCallbackHandler.handle(request, _createUser);
+  void _handleLoginFailed(OAuthLoginAttempt attempt) {
+    if (!_isCurrent(attempt)) return;
+    _notify(OAuthLoginNoticeType.failed);
   }
 
-  Future<void> _createUser(String accessCode) async {
+  Future<shelf.Response> _handleLoginRequest(shelf.Request request) {
+    return _loginCallbackHandler.handle(
+      request,
+      (String code, OAuthLoginAttempt attempt) => _createUser(code, attempt),
+    );
+  }
+
+  Future<void> _createUser(String accessCode, OAuthLoginAttempt attempt) async {
+    _ensureCurrent(attempt);
     _logger.i("Exchanging the MyAnimeList authorization code");
     final MalTokenEntity token = await _authService.exchangeAuthorizationCode(
       accessCode,
-      codeVerifier: _codeVerifier,
+      codeVerifier: attempt.codeVerifier,
     );
+    _ensureCurrent(attempt);
     final MalUserModel account = await _profile(
       token: token,
       expiresAt: _authService.expiresAtFor(token),
     );
+    _ensureCurrent(attempt);
     // Account creation is the only path allowed to insert a row: a stale
     // in-flight update must never resurrect an unlinked account.
     _malUsersBox = await Hive.openBox<MalUserModel>(usersBoxName);
+    _ensureCurrent(attempt);
     await _malUsersBox.put(account.name, account);
     _logger.i("Adding new user ${account.name} to the registered MyAnimeList users");
     _loggedUserNotifier.updateUser(account);

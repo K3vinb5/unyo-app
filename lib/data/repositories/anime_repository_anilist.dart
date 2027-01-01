@@ -395,7 +395,12 @@ class AnimeRepositoryAnilist with RepositoryMixin implements AnimeRepository {
   }
 
   @override
-    Future<MediaListEntry> updateMediaListEntry(MediaListEntry newMediaListEntry, Anime selectedAnime, User loggedUser) async {
+    Future<MediaListEntry> updateMediaListEntry(
+      MediaListEntry newMediaListEntry,
+      Anime selectedAnime,
+      User loggedUser, {
+      String? previousStatus,
+    }) async {
       Map<String, String>? graphQlHeaders =
       loggedUser is AnilistUserModel ? {"Authorization": "Bearer ${(loggedUser).accessToken}"} : null;
       ApiGraphQLResponse<SaveMediaListEntryEntity> saveMediaListEntry = await _anilistGraphQLService

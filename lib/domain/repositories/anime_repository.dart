@@ -30,6 +30,11 @@ abstract class AnimeRepository {
     User loggedUser
   );
   Future<List<String>> getMediaCoverImages(User loggedUser, {bool ignoreCache = false});
-  Future<MediaListEntry> updateMediaListEntry(MediaListEntry newMediaListEntry, Anime selectedAnime, User loggedUser);
+  Future<MediaListEntry> updateMediaListEntry(
+    MediaListEntry newMediaListEntry,
+    Anime selectedAnime,
+    User loggedUser, {
+    String? previousStatus,
+  });
   Future<MediaListEntry> getMediaListEntry(Anime selectedAnime, User loggedUser, {bool ignoreCache = false});
 }

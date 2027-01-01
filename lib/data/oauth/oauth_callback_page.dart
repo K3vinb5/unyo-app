@@ -86,7 +86,7 @@ class OAuthCallbackPage {
         statusCode = 500;
         heading = "Sign-in to $escapedProvider didn't finish";
         message = "We couldn't complete the connection. Check your internet connection and try again.";
-        guidance = 'Close this tab and return to Unyo.';
+        guidance = 'Close this tab and start the sign-in again from Unyo.';
       case OAuthCallbackFailure.stateMismatch:
         title = "Sign-in can't continue · Unyo";
         badgeClass = 'info';
@@ -135,6 +135,10 @@ class OAuthCallbackPage {
       headers: const <String, String>{
         'content-type': contentType,
         'cache-control': 'no-store',
+        'content-security-policy':
+            "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        'x-content-type-options': 'nosniff',
+        'referrer-policy': 'no-referrer',
       },
     );
   }

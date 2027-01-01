@@ -85,6 +85,7 @@ class MalUserRateService {
     required int targetId,
     required MalListTarget target,
     required MediaListEntry entry,
+    String? previousStatus,
   }) async {
     _validateId(targetId);
     final String status = MalListStatusPolicy.toMal(entry.status, target: target);
@@ -95,9 +96,21 @@ class MalUserRateService {
         'Empty or unrecognised MyAnimeList status; use deleteEntry to remove an entry',
       );
     }
+    final bool statusChanged =
+        !MalListStatusPolicy.isSameUnifiedStatus(previousStatus, entry.status);
     return _withAuthRetry(user, (MalUserModel authorized) async {
-      _logger.i("Writing MyAnimeList list status for $targetId as $status");
-      return _toEntry(await _update(authorized, targetId: targetId, target: target, entry: entry, status: status), target);
+      _logger.i("Writing MyAnimeList list status for $targetId as $status (changed: $statusChanged)");
+      return _toEntry(
+        await _update(
+          authorized,
+          targetId: targetId,
+          target: target,
+          entry: entry,
+          status: status,
+          statusChanged: statusChanged,
+        ),
+        target,
+      );
     });
   }
 
@@ -174,6 +187,7 @@ class MalUserRateService {
     required MalListTarget target,
     required MediaListEntry entry,
     required String status,
+    required bool statusChanged,
   }) async {
     final Uri uri = Uri.parse('${config.malApiBase}/${target.wireValue}/$targetId/my_list_status');
     await _rateLimiter.acquire(reason: "PUT ${target.wireValue}/$targetId my_list_status");
@@ -181,7 +195,7 @@ class MalUserRateService {
       'PUT',
       uri,
       headers: _headers(user),
-      body: _payload(entry, target: target, status: status),
+      body: _payload(entry, target: target, status: status, statusChanged: statusChanged),
     );
     _expectOk(response);
     return MalMyListStatusEntity.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
@@ -210,6 +224,7 @@ class MalUserRateService {
     MediaListEntry entry, {
     required MalListTarget target,
     required String status,
+    required bool statusChanged,
   }) {
     final int progress = entry.progress < 0 ? 0 : entry.progress;
     final int volumes = entry.progressVolumes < 0 ? 0 : entry.progressVolumes;
@@ -218,9 +233,12 @@ class MalUserRateService {
       repeat: entry.repeat,
     );
     final bool rewatching = MalListStatusPolicy.isRewatchingFor(entry.status);
-    final Map<String, String> payload = <String, String>{
-      'status': status,
-    };
+    final Map<String, String> payload = <String, String>{};
+    if (statusChanged) {
+      payload['status'] = status;
+      payload[target == MalListTarget.anime ? 'is_rewatching' : 'is_rereading'] =
+          rewatching.toString();
+    }
     // `-1.0` is the domain's "no score" sentinel and must never reach the wire
     // (mirror of anime_repository_anilist.dart, which omits the key at -1.0):
     // an explicit `0` on this partial upsert would clear a stored score, while
@@ -232,7 +250,6 @@ class MalUserRateService {
     switch (target) {
       case MalListTarget.anime:
         payload['num_watched_episodes'] = progress.toString();
-        payload['is_rewatching'] = rewatching.toString();
         // An unknown count (negative, or absent from the read response) must
         // be omitted: MAL treats a missing key as "leave it alone", while an
         // explicit 0 would wipe the user's rewatch counter on every write.
@@ -240,7 +257,6 @@ class MalUserRateService {
       case MalListTarget.manga:
         payload['num_chapters_read'] = progress.toString();
         payload['num_volumes_read'] = volumes.toString();
-        payload['is_rereading'] = rewatching.toString();
         if (repeat >= 0) payload['num_times_reread'] = repeat.toString();
     }
     return payload;
@@ -249,7 +265,11 @@ class MalUserRateService {
   /// Fold shared with the metadata details models (`MalMediaMapper.listEntry`),
   /// so the tracker and the details page cannot disagree on an entry.
   MediaListEntry _toEntry(MalMyListStatusEntity status, MalListTarget target) {
-    return MalMediaMapper.listEntry(status, target: target) ?? MediaListEntryModel.empty();
+    final MediaListEntry? entry = MalMediaMapper.listEntry(status, target: target);
+    // The caller keeps this reply as the stored entry: an empty one would make
+    // the next save send progress 0.
+    if (entry == null) throw StateError("MyAnimeList answered a list write without a status");
+    return entry;
   }
 
   Future<http.Response> _send(
