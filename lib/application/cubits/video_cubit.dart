@@ -685,13 +685,19 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
         loggedUser,
         previousStatus: currentEntry.status,
       );
-      if (isClosed || state.selectedAnime.id != requestedAnimeId) return;
-      if (state.mediaListEntry.progress > savedMediaListEntry.progress) return;
-      emit(state.copyWith(mediaListEntry: savedMediaListEntry));
+      // The entry is saved, so the pages reload even if the player was closed or
+      // moved on meanwhile; only the player's own state depends on the title.
+      if (!isClosed &&
+          state.selectedAnime.id == requestedAnimeId &&
+          state.mediaListEntry.progress <= savedMediaListEntry.progress) {
+        emit(state.copyWith(mediaListEntry: savedMediaListEntry));
+        _mediaListEntryNotifier.updateSelectedMediaListEntry(savedMediaListEntry, entryRead: true);
+      }
       _reloadNotifier.emitReload(ReloadType.videoMediaListEntryUpdated);
       // Watching an episode is a progress-only edit: home shows that progress in
       // Continue Watching, so it has to reload too (WP #110).
       _reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated);
+      if (isClosed) return;
     } on MediaLinkUnresolvedException catch (e, stackTrace) {
       // No verified user-provider entry: the progress write was skipped, so do
       // not claim success either.
@@ -703,9 +709,13 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
       );
       return;
     } on HttpServerException catch (e, stackTrace) {
+      if (isClosed) return;
       handleError("Error updating Anime Entry:", responseBody: e.message, stackTrace: stackTrace);
+      return;
     } catch (e, stackTrace) {
+      if (isClosed) return;
       handleError("Error updating Anime Entry: $e", stackTrace: stackTrace);
+      return;
     }
     showSnackBarEffect(
       'common_episode_marked_complete',
