@@ -726,5 +726,71 @@ void main() {
         expect(MediaListEntryModel.isNoStatus(cubit.state.newMediaListEntry.status), isTrue);
       });
     });
+
+    group('captured logged user', () {
+      test('a save uses the logged user captured when it started for its read and write', () async {
+        final User userA = malUserWithMetadata(Service.anilist);
+        final AnilistUserModel otherUser = anilistUser.copyWith(id: '2', name: 'other');
+        final Completer<MediaListEntry> retriedRead = Completer<MediaListEntry>();
+        when(() => mangaRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+            .thenAnswer((Invocation invocation) {
+          final User user = invocation.positionalArguments[1] as User;
+          if (user == userA) return retriedRead.future;
+          return Future.value(MediaListEntryModel.empty());
+        });
+        await startCubit(userA, firstManga);
+        await cubit.updateMediaListEntryStatus('Current');
+        await cubit.updateMediaListEntryScore(9);
+        final Future<void> save = cubit.updateMediaListEntry(buildContext);
+        await pumpEventQueue();
+        userStreamController.add(otherUser);
+        await pumpEventQueue();
+        retriedRead.complete(entryWith(progress: 3, status: 'CURRENT'));
+        await save;
+        await pumpEventQueue();
+
+        verify(() => mangaRepository.updateMediaListEntry(
+              any(),
+              any(),
+              userA,
+              previousStatus: any(named: 'previousStatus'),
+            )).called(1);
+        verifyNever(() => mangaRepository.updateMediaListEntry(
+              any(),
+              any(),
+              otherUser,
+              previousStatus: any(named: 'previousStatus'),
+            ));
+        final List<User> readUsers = verify(
+          () => mangaRepository.getMediaListEntry(any(), captureAny(), ignoreCache: any(named: 'ignoreCache')),
+        ).captured.cast<User>();
+        expect(readUsers, contains(userA));
+        expect(readUsers.where((User u) => u == otherUser), isEmpty);
+      });
+
+      test('a delete uses the logged user captured when it started for its refresh read', () async {
+        final User userA = malUserWithMetadata(Service.anilist);
+        final AnilistUserModel otherUser = anilistUser.copyWith(id: '2', name: 'other');
+        final Completer<MediaListEntry> deleteCompleter = Completer<MediaListEntry>();
+        when(() => mangaRepository.deleteMediaListEntry(any(), any()))
+            .thenAnswer((_) => deleteCompleter.future);
+        await startCubit(userA, firstManga);
+        final Future<void> remove = cubit.removeMediaListEntry(buildContext);
+        await pumpEventQueue();
+        userStreamController.add(otherUser);
+        await pumpEventQueue();
+        deleteCompleter.complete(MediaListEntryModel.empty());
+        await remove;
+        await pumpEventQueue();
+
+        verify(() => mangaRepository.deleteMediaListEntry(any(), userA)).called(1);
+        verifyNever(() => mangaRepository.deleteMediaListEntry(any(), otherUser));
+        final List<User> readUsers = verify(
+          () => mangaRepository.getMediaListEntry(any(), captureAny(), ignoreCache: any(named: 'ignoreCache')),
+        ).captured.cast<User>();
+        expect(readUsers, contains(userA));
+        expect(readUsers.where((User u) => u == otherUser), isEmpty);
+      });
+    });
   });
 }
