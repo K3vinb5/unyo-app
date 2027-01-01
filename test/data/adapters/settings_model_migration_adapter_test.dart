@@ -10,6 +10,8 @@ import 'package:unyo/data/adapters/adapters_types.dart' as types;
 import 'package:unyo/data/adapters/type_adapters/color_adapter.dart';
 import 'package:unyo/data/adapters/type_adapters/settings_model_migration_adapter.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
+import 'package:unyo/data/models/local/user/local_user_model.dart';
+import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
 import 'package:unyo/domain/entities/user/settings.dart';
 import 'package:unyo/hive_registrar.g.dart';
 
@@ -135,6 +137,68 @@ void main() {
     Hive.registerAdapter<SettingsModel>(SettingsModelMigrationAdapter(), override: true);
     final Box<AnilistUserModel> reopened = await Hive.openBox<AnilistUserModel>(boxName);
     final SettingsModel settings = reopened.get('u3')!.settings as SettingsModel;
+
+    expect(settings.aniyomiExtensionsRepositories, <String>[config.aniyomiExtensionsDefaultRepositoryUrl]);
+    expect(settings.tachiyomiExtensionsRepositories, <String>[config.tachiyomiExtensionsDefaultRepositoryUrl]);
+    await reopened.close();
+  });
+
+  test('a stored Shikimori user migrates dead extension mirrors on read', () async {
+    Hive.registerAdapter<SettingsModel>(SettingsModelMigrationAdapter(), override: true);
+    final Box<ShikimoriUserModel> box = await Hive.openBox<ShikimoriUserModel>('shikimoriUsers');
+    await box.put(
+      'shiki',
+      const ShikimoriUserModel(
+        id: '7',
+        name: 'shiki',
+        settings: SettingsModel(
+          aniyomiExtensionsRepositories: <String>[config.aniyomiExtensionsLegacyRepositoryUrl],
+          tachiyomiExtensionsRepositories: <String>[config.tachiyomiExtensionsLegacyRepositoryUrl],
+        ),
+        avatarImage: '',
+        bannerImage: '',
+        accessToken: '',
+        refreshToken: '',
+        accessTokenExpiresAt: '',
+        profileUrl: '',
+      ),
+    );
+    await box.close();
+    await Hive.close();
+
+    Hive.init(tempDir.path);
+    Hive.registerAdapter<SettingsModel>(SettingsModelMigrationAdapter(), override: true);
+    final Box<ShikimoriUserModel> reopened = await Hive.openBox<ShikimoriUserModel>('shikimoriUsers');
+    final SettingsModel settings = reopened.get('shiki')!.settings as SettingsModel;
+
+    expect(settings.aniyomiExtensionsRepositories, <String>[config.aniyomiExtensionsDefaultRepositoryUrl]);
+    expect(settings.tachiyomiExtensionsRepositories, <String>[config.tachiyomiExtensionsDefaultRepositoryUrl]);
+    await reopened.close();
+  });
+
+  test('a stored local user migrates dead extension mirrors on read', () async {
+    Hive.registerAdapter<SettingsModel>(SettingsModelMigrationAdapter(), override: true);
+    final Box<LocalUserModel> box = await Hive.openBox<LocalUserModel>('localUsers');
+    await box.put(
+      'local',
+      const LocalUserModel(
+        id: '1',
+        name: 'local',
+        settings: SettingsModel(
+          aniyomiExtensionsRepositories: <String>[config.aniyomiExtensionsLegacyRepositoryUrl],
+          tachiyomiExtensionsRepositories: <String>[config.tachiyomiExtensionsLegacyRepositoryUrl],
+        ),
+        avatarImage: '',
+        bannerImage: '',
+      ),
+    );
+    await box.close();
+    await Hive.close();
+
+    Hive.init(tempDir.path);
+    Hive.registerAdapter<SettingsModel>(SettingsModelMigrationAdapter(), override: true);
+    final Box<LocalUserModel> reopened = await Hive.openBox<LocalUserModel>('localUsers');
+    final SettingsModel settings = reopened.get('local')!.settings as SettingsModel;
 
     expect(settings.aniyomiExtensionsRepositories, <String>[config.aniyomiExtensionsDefaultRepositoryUrl]);
     expect(settings.tachiyomiExtensionsRepositories, <String>[config.tachiyomiExtensionsDefaultRepositoryUrl]);

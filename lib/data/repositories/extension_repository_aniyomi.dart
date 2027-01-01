@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math';
 
 import 'package:hive_ce/hive.dart';
 import 'package:unyo_lib/aniyomi_bridge.dart';
@@ -13,8 +12,11 @@ import 'package:logger/logger.dart';
 import 'package:unyo/config/config.dart' as config;
 import 'package:unyo/core/di/locator.dart';
 import 'package:unyo/core/enums/extension_type.dart';
+import 'package:unyo/core/notification/reload/reload_notifier.dart';
+import 'package:unyo/core/notification/reload/reload_type.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/services/api/http/http_service.dart';
+import 'package:unyo/core/services/extensions/extension_identity.dart';
 import 'package:unyo/core/services/extensions/extension_repository_urls.dart';
 import 'package:unyo/data/repositories/extension_index_parser.dart';
 import 'package:unyo/domain/entities/extension/extension.dart';
@@ -30,6 +32,8 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
   final HttpService _httpService = sl<HttpService>();
   final AniyomiBridge _aniyomiBridge = sl<AniyomiBridge>();
   late final ExtensionIndexParser _indexParser;
+  final ReloadNotifier? _reloadNotifier;
+  final Duration _relinkFetchTimeout;
   // Boxes
   late Box<Extension> _aniyomiExtensionsBox;
   // Notifiers
@@ -39,7 +43,14 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
   bool _relinkedAnimeExtensions = false;
   bool _relinkedMangaExtensions = false;
 
-  ExtensionRepositoryAniyomi(this._loggedUserNotifier, {ExtensionIndexParser? indexParser}) {
+  ExtensionRepositoryAniyomi(
+    this._loggedUserNotifier, {
+    ExtensionIndexParser? indexParser,
+    ReloadNotifier? reloadNotifier,
+    Duration relinkFetchTimeout = const Duration(seconds: 5),
+  }) : _reloadNotifier =
+           reloadNotifier ?? (sl.isRegistered<ReloadNotifier>() ? sl<ReloadNotifier>() : null),
+       _relinkFetchTimeout = relinkFetchTimeout {
     _indexParser = indexParser ?? ExtensionIndexParser(_httpService, _logger);
     _init();
   }
@@ -122,12 +133,12 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
       Extension? latest;
       for (final avail in allAvailable) {
         if (avail.pkg == ext.pkg && avail.repositoryUrl == ext.repositoryUrl) {
-          if (latest == null || _compareVersions(avail.version, latest.version) > 0) {
+          if (latest == null || ExtensionIdentity.compareVersions(avail.version, latest.version) > 0) {
             latest = avail;
           }
         }
       }
-      if (latest != null && _compareVersions(latest.version, ext.version) > 0) {
+      if (latest != null && ExtensionIdentity.compareVersions(latest.version, ext.version) > 0) {
         updates[ext.pkg] = latest;
       }
     }
@@ -135,17 +146,43 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
   }
 
   @override
-  Future<Set<Extension>> getInstalledAnimeExtensions(User user) async {
-    _aniyomiExtensionsBox = await Hive.openBox<Extension>('aniyomiExtensions');
-    return _aniyomiExtensionsBox.values.where((extension) => extension.type == ExtensionType.ANIYOMI).toSet();
+  Future<Set<Extension>> getInstalledAnimeExtensions(User user) {
+    return _readInstalledExtensions(ExtensionType.ANIYOMI);
   }
 
   @override
-  Future<Set<Extension>> getInstalledMangaExtensions(User user) async {
+  Future<Set<Extension>> getInstalledMangaExtensions(User user) {
+    return _readInstalledExtensions(ExtensionType.TACHIYOMI);
+  }
+
+  Future<Set<Extension>> _readInstalledExtensions(String type) async {
     _aniyomiExtensionsBox = await Hive.openBox<Extension>('aniyomiExtensions');
-    return _aniyomiExtensionsBox.values
-        .where((extension) => extension.type == ExtensionType.TACHIYOMI)
-        .toSet();
+    final Map<dynamic, Extension> rows = _aniyomiExtensionsBox.toMap();
+    final Map<String, List<MapEntry<dynamic, Extension>>> byPackage =
+        <String, List<MapEntry<dynamic, Extension>>>{};
+    for (final MapEntry<dynamic, Extension> entry in rows.entries) {
+      if (entry.value.type != type) continue;
+      byPackage.putIfAbsent(entry.value.pkg, () => <MapEntry<dynamic, Extension>>[]).add(entry);
+    }
+    final Set<Extension> installed = <Extension>{};
+    for (final List<MapEntry<dynamic, Extension>> packageRows in byPackage.values) {
+      if (packageRows.length == 1) {
+        installed.add(packageRows.single.value);
+        continue;
+      }
+      final Extension best = ExtensionIdentity.highestVersion(
+        packageRows.map((MapEntry<dynamic, Extension> entry) => entry.value),
+      );
+      final String keepKey = ExtensionIdentity.rowKey(best);
+      await _aniyomiExtensionsBox.put(keepKey, best);
+      for (final MapEntry<dynamic, Extension> entry in packageRows) {
+        if (entry.key != keepKey) {
+          await _aniyomiExtensionsBox.delete(entry.key);
+        }
+      }
+      installed.add(best);
+    }
+    return installed;
   }
 
   @override
@@ -159,13 +196,13 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
       _logger.w("Unknown extension type: ${extension.type}");
       throw Exception("Unknown extension type: ${extension.type}");
     }
-    await _aniyomiExtensionsBox.put('${extension.name}-${extension.version}', extension);
+    await _storeHighestVersionRow(extension);
   }
 
   @override
   Future<void> removeExtension(Extension extension) async {
     _aniyomiExtensionsBox = await Hive.openBox<Extension>('aniyomiExtensions');
-    await _aniyomiExtensionsBox.delete('${extension.name}-${extension.version}');
+    await _deleteRowsForPackage(extension.type, extension.pkg);
     if (extension.type == ExtensionType.ANIYOMI) {
       await _aniyomiBridge.unloadAnimeExtension(extension.pkg);
     } else if (extension.type == ExtensionType.TACHIYOMI) {
@@ -183,11 +220,49 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
     // package afterwards: core tracks loaded jars by package name and unload
     // would delete the freshly downloaded jar.
     await addExtension(newExtension);
-    _aniyomiExtensionsBox = await Hive.openBox<Extension>('aniyomiExtensions');
-    final String oldKey = '${oldExtension.name}-${oldExtension.version}';
-    final String newKey = '${newExtension.name}-${newExtension.version}';
-    if (oldKey != newKey) {
-      await _aniyomiExtensionsBox.delete(oldKey);
+  }
+
+  /// Writes [extension] under its type+package key before removing every other
+  /// row for the same package (including legacy name-version keys), keeping the
+  /// highest version if several rows already exist. Rows of other packages are
+  /// never touched.
+  Future<void> _storeHighestVersionRow(Extension extension) async {
+    final List<MapEntry<dynamic, Extension>> packageRows = _rowsForPackage(
+      extension.type,
+      extension.pkg,
+    );
+    final List<Extension> candidates = <Extension>[
+      extension,
+      ...packageRows.map((MapEntry<dynamic, Extension> entry) => entry.value),
+    ];
+    final Extension best = ExtensionIdentity.highestVersion(candidates);
+    final String keepKey = ExtensionIdentity.rowKey(best);
+    await _aniyomiExtensionsBox.put(keepKey, best);
+    for (final MapEntry<dynamic, Extension> entry in packageRows) {
+      if (entry.key != keepKey) {
+        await _aniyomiExtensionsBox.delete(entry.key);
+      }
+    }
+    if (keepKey != ExtensionIdentity.rowKey(extension) && extension.version != best.version) {
+      _logger.w(
+        "Kept installed ${best.name} (${best.pkg}) version ${best.version} over ${extension.version}",
+      );
+    }
+  }
+
+  List<MapEntry<dynamic, Extension>> _rowsForPackage(String type, String pkg) {
+    final Map<dynamic, Extension> rows = _aniyomiExtensionsBox.toMap();
+    return rows.entries
+        .where(
+          (MapEntry<dynamic, Extension> entry) =>
+              ExtensionIdentity.matchesTypeAndPackage(entry.value, type, pkg),
+        )
+        .toList();
+  }
+
+  Future<void> _deleteRowsForPackage(String type, String pkg) async {
+    for (final MapEntry<dynamic, Extension> entry in _rowsForPackage(type, pkg)) {
+      await _aniyomiExtensionsBox.delete(entry.key);
     }
   }
 
@@ -280,22 +355,7 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
     return _aniyomiBridge.getPageList(chapter, extension.pkg);
   }
 
-  int _compareVersions(String a, String b) {
-    final pa = a.split('.').map(int.tryParse).map((v) => v ?? 0).toList();
-    final pb = b.split('.').map(int.tryParse).map((v) => v ?? 0).toList();
-    for (int i = 0; i < max(pa.length, pb.length); i++) {
-      final va = i < pa.length ? pa[i] : 0;
-      final vb = i < pb.length ? pb[i] : 0;
-      if (va != vb) return va.compareTo(vb);
-    }
-    return 0;
-  }
-
   Future<void> _loadInstalledAnimeExtensions(User loggedUser) async {
-    if (!_relinkedAnimeExtensions) {
-      _relinkedAnimeExtensions = true;
-      await _relinkDeadInstalledExtensions(loggedUser, ExtensionType.ANIYOMI);
-    }
     final Set<Extension> installedExtensions = await getInstalledAnimeExtensions(loggedUser);
     if (!_aniyomiBridge.isReady()) {
       Timer(const Duration(milliseconds: 500), () {
@@ -313,13 +373,10 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
         );
       }
     }
+    _scheduleRelinkInBackground(loggedUser, ExtensionType.ANIYOMI);
   }
 
   Future<void> _loadInstalledMangaExtensions(User loggedUser) async {
-    if (!_relinkedMangaExtensions) {
-      _relinkedMangaExtensions = true;
-      await _relinkDeadInstalledExtensions(loggedUser, ExtensionType.TACHIYOMI);
-    }
     final Set<Extension> installedExtensions = await getInstalledMangaExtensions(loggedUser);
     if (!_aniyomiBridge.isReady()) {
       Timer(const Duration(milliseconds: 500), () {
@@ -337,17 +394,33 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
         );
       }
     }
+    _scheduleRelinkInBackground(loggedUser, ExtensionType.TACHIYOMI);
   }
 
-  /// Startup migration for rows still pointing at the removed Gitea mirrors.
-  /// Each matching row is replaced by the current entry for the same package
-  /// from the replacement index for [type]. Missing packages or an offline
-  /// index leave the row untouched; no row may block startup or its siblings.
+  void _scheduleRelinkInBackground(User loggedUser, String type) {
+    if (type == ExtensionType.ANIYOMI) {
+      if (_relinkedAnimeExtensions) return;
+      _relinkedAnimeExtensions = true;
+    } else if (type == ExtensionType.TACHIYOMI) {
+      if (_relinkedMangaExtensions) return;
+      _relinkedMangaExtensions = true;
+    } else {
+      return;
+    }
+    unawaited(_relinkDeadInstalledExtensions(loggedUser, type));
+  }
+
+  /// Background migration for rows still pointing at the removed Gitea mirrors.
+  /// Existing rows were already loaded by the startup path; here each matching
+  /// row is replaced by the current entry for the same package from the
+  /// replacement index for [type], then the replacement is loaded. Missing
+  /// packages, an offline index and rows removed/changed during the fetch leave
+  /// the current box contents untouched.
   Future<void> _relinkDeadInstalledExtensions(User loggedUser, String type) async {
     try {
       _aniyomiExtensionsBox = await Hive.openBox<Extension>('aniyomiExtensions');
-      final Map<dynamic, Extension> rows = _aniyomiExtensionsBox.toMap();
-      final List<MapEntry<dynamic, Extension>> deadRows = rows.entries.where((entry) {
+      final Map<dynamic, Extension> snapshot = _aniyomiExtensionsBox.toMap();
+      final List<MapEntry<dynamic, Extension>> deadRows = snapshot.entries.where((entry) {
         final Extension extension = entry.value;
         return extension.type == type &&
             (ExtensionRepositoryUrls.isDeadMirror(extension.repositoryUrl) ||
@@ -359,7 +432,7 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
           : config.tachiyomiExtensionsDefaultRepositoryUrl;
       final Set<Extension> currentEntries;
       try {
-        currentEntries = await _indexParser.fetchIndex(indexUrl, type: type);
+        currentEntries = await _indexParser.fetchIndex(indexUrl, type: type).timeout(_relinkFetchTimeout);
       } catch (e, stackTrace) {
         _logger.w(
           "Failed to relink installed $type extensions from $indexUrl: $e",
@@ -368,21 +441,70 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
         return;
       }
       final Map<String, Extension> byPackage = <String, Extension>{
-        for (final Extension extension in currentEntries) extension.pkg: extension,
+        for (final Extension extension in ExtensionIdentity.dedupeByPackage(currentEntries))
+          extension.pkg: extension,
       };
+      final Map<String, List<MapEntry<dynamic, Extension>>> deadByPackage =
+          <String, List<MapEntry<dynamic, Extension>>>{};
       for (final MapEntry<dynamic, Extension> entry in deadRows) {
-        final Extension oldExtension = entry.value;
-        final Extension? replacement = byPackage[oldExtension.pkg];
+        deadByPackage.putIfAbsent(entry.value.pkg, () => <MapEntry<dynamic, Extension>>[]).add(entry);
+      }
+      bool changed = false;
+      final Map<String, Extension> replacementsToLoad = <String, Extension>{};
+      for (final MapEntry<String, List<MapEntry<dynamic, Extension>>> group in deadByPackage.entries) {
+        final List<MapEntry<dynamic, Extension>> stillDeadRows = <MapEntry<dynamic, Extension>>[];
+        for (final MapEntry<dynamic, Extension> entry in group.value) {
+          final Extension? current = _aniyomiExtensionsBox.containsKey(entry.key)
+              ? _aniyomiExtensionsBox.get(entry.key)
+              : null;
+          if (current == null || current != entry.value) {
+            // Removed or changed while the index was in flight: skip so an
+            // uninstall during the fetch stays uninstalled.
+            continue;
+          }
+          stillDeadRows.add(entry);
+        }
+        if (stillDeadRows.isEmpty) continue;
+        final Extension? replacement = byPackage[group.key];
         if (replacement == null) {
           _logger.w(
-            "Installed $type extension ${oldExtension.name} (${oldExtension.pkg}) points at a dead repository and is not in $indexUrl; leaving it untouched",
+            "Installed $type extension ${stillDeadRows.first.value.name} (${group.key}) points at a dead repository and is not in $indexUrl; leaving it untouched",
           );
           continue;
         }
-        final String newKey = '${replacement.name}-${replacement.version}';
-        await _aniyomiExtensionsBox.put(newKey, replacement);
-        if (entry.key != newKey) {
-          await _aniyomiExtensionsBox.delete(entry.key);
+        final List<MapEntry<dynamic, Extension>> currentPackageRows = _rowsForPackage(type, group.key);
+        final Extension best = ExtensionIdentity.highestVersion(<Extension>[
+          replacement,
+          ...currentPackageRows.map((MapEntry<dynamic, Extension> entry) => entry.value),
+        ]);
+        final String keepKey = ExtensionIdentity.rowKey(best);
+        await _aniyomiExtensionsBox.put(keepKey, best);
+        for (final MapEntry<dynamic, Extension> entry in currentPackageRows) {
+          if (entry.key != keepKey) {
+            await _aniyomiExtensionsBox.delete(entry.key);
+            changed = true;
+          }
+        }
+        if (keepKey != stillDeadRows.first.key || best != stillDeadRows.first.value) {
+          changed = true;
+        }
+        replacementsToLoad[keepKey] = best;
+      }
+      if (!changed) return;
+      _reloadNotifier?.emitReload(ReloadType.installedExtensionsChanged);
+      for (final Extension replacement in replacementsToLoad.values) {
+        if (!_aniyomiBridge.isReady()) continue;
+        try {
+          if (type == ExtensionType.ANIYOMI) {
+            await _aniyomiBridge.loadAnimeExtension(replacement.apk, replacement.pkg);
+          } else {
+            await _aniyomiBridge.loadMangaExtension(replacement.apk, replacement.pkg);
+          }
+        } catch (e, stackTrace) {
+          _logger.w(
+            "Failed to load relinked $type extension ${replacement.name} (${replacement.pkg}): $e",
+            stackTrace: stackTrace,
+          );
         }
       }
     } catch (e, stackTrace) {

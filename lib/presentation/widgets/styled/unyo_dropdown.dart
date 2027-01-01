@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 class UnyoDropdown extends StatefulWidget {
   final void Function(String?)? onPressed;
   final List<String> children;
+  final Map<String, String>? labels;
   final double? width;
   final IconData? icon;
   final String? label;
@@ -12,6 +13,7 @@ class UnyoDropdown extends StatefulWidget {
   const UnyoDropdown({
     super.key,
     required this.children,
+    this.labels,
     this.width,
     this.icon,
     required this.label,
@@ -27,11 +29,13 @@ class UnyoDropdown extends StatefulWidget {
 class _UnyoDropdownState extends State<UnyoDropdown> {
   late TextEditingController searchController;
 
+  String _labelFor(String value) => widget.labels?[value] ?? value;
+
   @override
   void initState() {
     searchController = TextEditingController();
     if (widget.selectedValue != null) {
-      searchController.text = widget.selectedValue!;
+      searchController.text = _labelFor(widget.selectedValue!);
     }
     super.initState();
   }
@@ -40,7 +44,8 @@ class _UnyoDropdownState extends State<UnyoDropdown> {
   void didUpdateWidget(covariant UnyoDropdown oldWidget) {
     if (oldWidget.selectedValue != widget.selectedValue) {
       setState(() {
-        searchController.text = widget.selectedValue ?? '';
+        searchController.text =
+            widget.selectedValue == null ? '' : _labelFor(widget.selectedValue!);
       });
     }
     super.didUpdateWidget(oldWidget);
@@ -111,7 +116,7 @@ class _UnyoDropdownState extends State<UnyoDropdown> {
                       .map(
                         (element) => DropdownMenuEntry<String?>(
                           value: element,
-                          label: element,
+                          label: _labelFor(element),
                           style: const ButtonStyle(
                             backgroundColor: WidgetStatePropertyAll(Colors.transparent),
                             alignment: Alignment.center,

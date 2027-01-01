@@ -86,7 +86,7 @@ void main() {
       for (final Extension extension in extensions) extension.pkg: extension,
     };
 
-    expect(byPkg.length, 3);
+    expect(byPkg.length, 5);
     final Extension achy = byPkg['eu.kanade.tachiyomi.extension.all.achymanga']!;
     expect(achy.apk, contains('.jar'), reason: 'the current core loads the jarUrl when present');
     expect(achy.version, '1.6.2');
@@ -101,6 +101,13 @@ void main() {
     final Extension alphapolis = byPkg['eu.kanade.tachiyomi.extension.ja.alphapolis']!;
     expect(alphapolis.lang, 'ja');
     expect(alphapolis.nsfw, 1);
+
+    final Extension mangaCloudAr = byPkg['eu.kanade.tachiyomi.extension.ar.mangacloud']!;
+    final Extension mangaCloudEn = byPkg['eu.kanade.tachiyomi.extension.en.mangacloud']!;
+    expect(mangaCloudAr.name, 'MangaCloud');
+    expect(mangaCloudEn.name, 'MangaCloud');
+    expect(mangaCloudAr.version, mangaCloudEn.version, reason: 'same name and version, different packages');
+    expect(byPkg.keys.where((String pkg) => pkg.endsWith('.mangacloud')).length, 2);
   });
 
   test('parses the v1 array shape with apk/ and icon/ folders beside the index', () async {

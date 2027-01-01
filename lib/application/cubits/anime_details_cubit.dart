@@ -28,6 +28,7 @@ import 'package:unyo/core/notification/reload/reload_type.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/notification/video_info_notifier.dart';
 import 'package:unyo/core/services/api/http/http_exception.dart';
+import 'package:unyo/core/services/extensions/extension_identity.dart';
 import 'package:unyo/core/services/media/media_provenance.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/data/models/local/user/local_user_model.dart';
@@ -207,6 +208,10 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
           _getAlternativeImage(state.loggedUser, state.selectedAnime, ignoreCache: true);
         }
       }
+      if (reloadType == ReloadType.installedExtensionsChanged) {
+        _logger.i("Reloading installed extensions after repository relink");
+        _refreshInstalledExtensions();
+      }
     });
     _loadInstalledExtensions();
   }
@@ -266,10 +271,10 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
       _logger.d("Extensions are not loaded yet, leaving the resolution of anime ${anime.id} to the initial load.");
       return;
     }
-    Extension? carriedExtension = previousExtension != null &&
-            state.installedExtensions.any((extension) => extension.name == previousExtension.name)
-        ? previousExtension
-        : null;
+    final Extension? carriedExtension = ExtensionIdentity.resolveChoice(
+      state.installedExtensions,
+      previousExtension,
+    );
     await _setSelectedExtension(
       state.loggedUser,
       anime,
@@ -318,45 +323,12 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
   }
 
   Future<void> selectAnimeExtension(String? selectedAnimeExtensionName) async {
-    Extension? selectedExtension =
-        state.installedExtensions
-            .where((extension) => selectedAnimeExtensionName == extension.name)
-            .firstOrNull;
+    final Extension? selectedExtension = ExtensionIdentity.resolveSelection(
+      state.installedExtensions,
+      selectedAnimeExtensionName,
+    );
     if (selectedExtension != null) {
-      emit(state.copyWith(selectedExtension: selectedExtension));
-      _selectedExtensionNotifier.updateSelectedExtension(selectedExtension);
-      switch (state.loggedUser) {
-        case AnilistUserModel anilistUserModel:
-          // Persisting the choice must never block fetching from the extension.
-          try {
-            SettingsModel userSettings = anilistUserModel.settings as SettingsModel;
-            Map<String, Extension> mediaExtensionsConfigUpdated = Map.from(userSettings.mediaExtensionConfigs);
-            mediaExtensionsConfigUpdated.addAll({state.selectedAnime.id.toString(): selectedExtension});
-            await _userRepository.updateUserInfo(
-              anilistUserModel.copyWith(
-                settings: userSettings.copyWith(mediaExtensionConfigs: mediaExtensionsConfigUpdated),
-              ),
-            );
-          } catch (e, stackTrace) {
-            _logger.w("Failed to persist the selected extension: $e", stackTrace: stackTrace);
-          }
-        case ShikimoriUserModel shikimoriUserModel:
-          try {
-            SettingsModel userSettings = shikimoriUserModel.settings as SettingsModel;
-            Map<String, Extension> mediaExtensionsConfigUpdated = Map.from(userSettings.mediaExtensionConfigs);
-            mediaExtensionsConfigUpdated.addAll({state.selectedAnime.id.toString(): selectedExtension});
-            await _userRepository.updateUserInfo(
-              shikimoriUserModel.copyWith(
-                settings: userSettings.copyWith(mediaExtensionConfigs: mediaExtensionsConfigUpdated),
-              ),
-            );
-          } catch (e, stackTrace) {
-            _logger.w("Failed to persist the selected extension: $e", stackTrace: stackTrace);
-          }
-        case LocalUserModel _:
-      }
-      if (isClosed) return;
-      await _getAnimeInfoFromSelectedExtension(selectedExtension);
+      await _selectAnimeExtension(selectedExtension);
     } else {
       _logger.w("Selected extension $selectedAnimeExtensionName not found among installed extensions.");
       showSnackBarEffect(
@@ -365,6 +337,43 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
         contentType: ContentType.warning,
       );
     }
+  }
+
+  Future<void> _selectAnimeExtension(Extension selectedExtension) async {
+    emit(state.copyWith(selectedExtension: selectedExtension));
+    _selectedExtensionNotifier.updateSelectedExtension(selectedExtension);
+    switch (state.loggedUser) {
+      case AnilistUserModel anilistUserModel:
+        // Persisting the choice must never block fetching from the extension.
+        try {
+          SettingsModel userSettings = anilistUserModel.settings as SettingsModel;
+          Map<String, Extension> mediaExtensionsConfigUpdated = Map.from(userSettings.mediaExtensionConfigs);
+          mediaExtensionsConfigUpdated.addAll({state.selectedAnime.id.toString(): selectedExtension});
+          await _userRepository.updateUserInfo(
+            anilistUserModel.copyWith(
+              settings: userSettings.copyWith(mediaExtensionConfigs: mediaExtensionsConfigUpdated),
+            ),
+          );
+        } catch (e, stackTrace) {
+          _logger.w("Failed to persist the selected extension: $e", stackTrace: stackTrace);
+        }
+      case ShikimoriUserModel shikimoriUserModel:
+        try {
+          SettingsModel userSettings = shikimoriUserModel.settings as SettingsModel;
+          Map<String, Extension> mediaExtensionsConfigUpdated = Map.from(userSettings.mediaExtensionConfigs);
+          mediaExtensionsConfigUpdated.addAll({state.selectedAnime.id.toString(): selectedExtension});
+          await _userRepository.updateUserInfo(
+            shikimoriUserModel.copyWith(
+              settings: userSettings.copyWith(mediaExtensionConfigs: mediaExtensionsConfigUpdated),
+            ),
+          );
+        } catch (e, stackTrace) {
+          _logger.w("Failed to persist the selected extension: $e", stackTrace: stackTrace);
+        }
+      case LocalUserModel _:
+    }
+    if (isClosed) return;
+    await _getAnimeInfoFromSelectedExtension(selectedExtension);
   }
 
   void openAnimeDetailsMediaEntryDialog(BuildContext context) {
@@ -741,6 +750,25 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
     await _getAnimeDetails(state.loggedUser, selectedAnime);
   }
 
+  Future<void> _refreshInstalledExtensions() async {
+    try {
+      final Set<Extension> installedExtensions = await _extensionRepositoryAniyomi
+          .getInstalledAnimeExtensions(state.loggedUser);
+      if (isClosed) return;
+      emit(state.copyWith(installedExtensions: installedExtensions));
+      final Extension? current = state.selectedExtension;
+      if (current != null) {
+        final Extension? updated = ExtensionIdentity.resolveChoice(installedExtensions, current);
+        if (updated != null && updated != current) {
+          emit(state.copyWith(selectedExtension: updated));
+          _selectedExtensionNotifier.updateSelectedExtension(updated);
+        }
+      }
+    } catch (e, stackTrace) {
+      handleError("Failed to reload installed extensions $e", stackTrace: stackTrace);
+    }
+  }
+
   Future<void> _loadInstalledExtensions() async {
     try {
       _logger.i("Loading installed extensions for Aniyomi");
@@ -1068,7 +1096,12 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
         case LocalUserModel _:
       }
       if (savedExtension != null) {
-        await selectAnimeExtension(savedExtension.name);
+        final Extension? resolved = ExtensionIdentity.resolveChoice(state.installedExtensions, savedExtension);
+        if (resolved != null) {
+          await _selectAnimeExtension(resolved);
+        } else {
+          await selectAnimeExtension(savedExtension.name);
+        }
         return;
       }
       if (carriedExtension != null) {

@@ -13,10 +13,13 @@ import 'package:mocktail/mocktail.dart';
 import 'package:unyo/config/config.dart' as config;
 import 'package:unyo/core/di/locator.dart';
 import 'package:unyo/core/enums/extension_type.dart';
+import 'package:unyo/core/notification/reload/reload_notifier.dart';
+import 'package:unyo/core/notification/reload/reload_type.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/services/api/http/http_service.dart';
 import 'package:unyo/core/services/api/http/response_cache_scope.dart';
 import 'package:unyo/data/models/local/user/local_user_model.dart';
+import 'package:unyo/data/repositories/extension_index_parser.dart';
 import 'package:unyo/data/repositories/extension_repository_aniyomi.dart';
 import 'package:unyo/domain/entities/extension/extension.dart';
 import 'package:unyo/domain/entities/user/settings.dart';
@@ -27,6 +30,17 @@ import 'package:unyo_lib/aniyomi_bridge.dart';
 class MockUserNotifier extends Mock implements UserNotifier {}
 
 class MockAniyomiBridge extends Mock implements AniyomiBridge {}
+
+class ControlledIndexParser extends ExtensionIndexParser {
+  ControlledIndexParser(this.onFetch) : super(HttpService(), Logger(level: Level.off));
+
+  final Future<Set<Extension>> Function(String repoUrl, String type) onFetch;
+
+  @override
+  Future<Set<Extension>> fetchIndex(String repoUrl, {required String type}) {
+    return onFetch(repoUrl, type);
+  }
+}
 
 bool _adaptersRegistered = false;
 
@@ -108,15 +122,23 @@ void main() {
   });
 
   ExtensionRepositoryAniyomi repositoryWithRoutes(
-    Map<String, http.Response Function()> routes,
-  ) {
+    Map<String, http.Response Function()> routes, {
+    ExtensionIndexParser? parser,
+    ReloadNotifier? reloadNotifier,
+    Duration relinkFetchTimeout = const Duration(seconds: 5),
+  }) {
     final http.Client client = MockClient((http.Request request) async {
       final http.Response Function()? handler = routes[request.url.toString()];
       if (handler == null) return http.Response('404: Not Found', 404);
       return handler();
     });
     sl.registerSingleton<HttpService>(HttpService(client: client));
-    return ExtensionRepositoryAniyomi(notifier);
+    return ExtensionRepositoryAniyomi(
+      notifier,
+      indexParser: parser,
+      reloadNotifier: reloadNotifier,
+      relinkFetchTimeout: relinkFetchTimeout,
+    );
   }
 
   http.Response jsonFixture(String name) {
@@ -172,21 +194,37 @@ void main() {
       repositoryUrl: config.aniyomiExtensionsLegacyRepositoryUrl,
     );
     await box.put('AnimeOnsen-14.10', oldExtension);
-    final Completer<void> loaded = Completer<void>();
-    when(() => bridge.loadAnimeExtension(any(), any())).thenAnswer((_) async => loaded.complete());
-    repositoryWithRoutes(<String, http.Response Function()>{
-      config.aniyomiExtensionsDefaultRepositoryUrl: () => jsonFixture('yuzono_anime_index_small.json'),
+    final List<String> loadedApks = <String>[];
+    final Completer<void> relinked = Completer<void>();
+    when(() => bridge.loadAnimeExtension(any(), any())).thenAnswer((invocation) async {
+      final String apk = invocation.positionalArguments[0] as String;
+      loadedApks.add(apk);
+      if (apk.contains('v16.12')) relinked.complete();
     });
+    final ReloadNotifier reloadNotifier = ReloadNotifier();
+    final List<ReloadType> reloads = <ReloadType>[];
+    final StreamSubscription<ReloadType> reloadSubscription =
+        reloadNotifier.reloadStream.listen(reloads.add);
+    addTearDown(reloadSubscription.cancel);
+    addTearDown(reloadNotifier.dispose);
+    repositoryWithRoutes(
+      <String, http.Response Function()>{
+        config.aniyomiExtensionsDefaultRepositoryUrl: () => jsonFixture('yuzono_anime_index_small.json'),
+      },
+      reloadNotifier: reloadNotifier,
+    );
 
     userStream.add(_user());
-    await loaded.future.timeout(const Duration(seconds: 5));
+    await relinked.future.timeout(const Duration(seconds: 5));
 
+    expect(loadedApks.first, contains('v14.10'), reason: 'existing rows load before the background relink');
     expect(box.containsKey('AnimeOnsen-14.10'), isFalse, reason: 'the old box key is deleted after the new row is written');
-    final Extension? current = box.get('AnimeOnsen-16.12');
+    final Extension? current = box.get('Aniyomi-eu.kanade.tachiyomi.animeextension.all.animeonsen');
     expect(current, isNotNull);
     expect(current!.version, '16.12');
     expect(current.repositoryUrl, config.aniyomiExtensionsDefaultRepositoryUrl);
     expect(current.apk, contains('/apk/aniyomi-all.animeonsen-v16.12.apk'));
+    expect(reloads, contains(ReloadType.installedExtensionsChanged));
   });
 
   test('startup leaves a dead-mirror row untouched when the pkg is not in the new index', () async {
@@ -304,7 +342,7 @@ void main() {
     await repository.updateExtension(oldExtension, newExtension);
 
     expect(box.containsKey('Ext-1.0.0'), isFalse);
-    expect(box.get('Ext-2.0.0'), newExtension);
+    expect(box.get('Tachiyomi-ext.pkg'), newExtension);
     verify(() => bridge.loadMangaExtension(newExtension.apk, newExtension.pkg)).called(1);
     verifyNever(() => bridge.unloadMangaExtension(any()));
   });
@@ -337,5 +375,268 @@ void main() {
 
     verify(() => bridge.loadAnimeExtension(bad.apk, 'bad.pkg')).called(1);
     verify(() => bridge.loadAnimeExtension(good.apk, 'good.pkg')).called(1);
+  });
+
+  test('install keeps same-name same-version packages separate and uninstall removes only one', () async {
+    final Box<Extension> box = await Hive.openBox<Extension>(boxName);
+    final ExtensionModel extAr = _extension(
+      name: 'MangaCloud',
+      pkg: 'eu.kanade.tachiyomi.extension.ar.mangacloud',
+      version: '1.6.4',
+      type: ExtensionType.TACHIYOMI,
+      apk: 'https://example.test/ar.jar',
+      repositoryUrl: config.tachiyomiExtensionsDefaultRepositoryUrl,
+    );
+    final ExtensionModel extEn = _extension(
+      name: 'MangaCloud',
+      pkg: 'eu.kanade.tachiyomi.extension.en.mangacloud',
+      version: '1.6.4',
+      type: ExtensionType.TACHIYOMI,
+      apk: 'https://example.test/en.jar',
+      repositoryUrl: config.tachiyomiExtensionsDefaultRepositoryUrl,
+    );
+    final ExtensionRepositoryAniyomi repository = repositoryWithRoutes(<String, http.Response Function()>{});
+
+    await repository.addExtension(extAr);
+    await repository.addExtension(extEn);
+
+    expect(box.length, 2);
+    expect(box.get('Tachiyomi-${extAr.pkg}'), extAr);
+    expect(box.get('Tachiyomi-${extEn.pkg}'), extEn);
+
+    await repository.removeExtension(extAr);
+
+    expect(box.length, 1);
+    expect(box.get('Tachiyomi-${extEn.pkg}'), extEn);
+    verify(() => bridge.unloadMangaExtension(extAr.pkg)).called(1);
+    verifyNever(() => bridge.unloadMangaExtension(extEn.pkg));
+  });
+
+  test('update replaces an old-key row and leaves same-name sibling packages alone', () async {
+    final Box<Extension> box = await Hive.openBox<Extension>(boxName);
+    final ExtensionModel oldAr = _extension(
+      name: 'MangaCloud',
+      pkg: 'eu.kanade.tachiyomi.extension.ar.mangacloud',
+      version: '1.6.4',
+      type: ExtensionType.TACHIYOMI,
+      repositoryUrl: config.tachiyomiExtensionsDefaultRepositoryUrl,
+    );
+    final ExtensionModel newAr = _extension(
+      name: 'MangaCloud',
+      pkg: oldAr.pkg,
+      version: '1.6.5',
+      type: ExtensionType.TACHIYOMI,
+      repositoryUrl: config.tachiyomiExtensionsDefaultRepositoryUrl,
+    );
+    final ExtensionModel sibling = _extension(
+      name: 'MangaCloud',
+      pkg: 'eu.kanade.tachiyomi.extension.en.mangacloud',
+      version: '1.6.4',
+      type: ExtensionType.TACHIYOMI,
+      repositoryUrl: config.tachiyomiExtensionsDefaultRepositoryUrl,
+    );
+    await box.put('MangaCloud-1.6.4', oldAr);
+    await box.put('legacy-en-key', sibling);
+    final ExtensionRepositoryAniyomi repository = repositoryWithRoutes(<String, http.Response Function()>{});
+
+    await repository.updateExtension(oldAr, newAr);
+
+    expect(box.containsKey('MangaCloud-1.6.4'), isFalse);
+    expect(box.containsKey('legacy-en-key'), isTrue);
+    expect(box.get('legacy-en-key'), sibling);
+    expect(box.get('Tachiyomi-${newAr.pkg}'), newAr);
+  });
+
+  test('removeExtension finds rows by package even under an old name-version key', () async {
+    final Box<Extension> box = await Hive.openBox<Extension>(boxName);
+    final ExtensionModel stored = _extension(
+      name: 'Old Display Name',
+      pkg: 'old.key.pkg',
+      version: '9.9.9',
+      type: ExtensionType.ANIYOMI,
+      repositoryUrl: config.aniyomiExtensionsDefaultRepositoryUrl,
+    );
+    final ExtensionModel clicked = _extension(
+      name: 'Current Name',
+      pkg: 'old.key.pkg',
+      version: '1.0.0',
+      type: ExtensionType.ANIYOMI,
+      repositoryUrl: config.aniyomiExtensionsDefaultRepositoryUrl,
+    );
+    await box.put('Old Display Name-9.9.9', stored);
+    final ExtensionRepositoryAniyomi repository = repositoryWithRoutes(<String, http.Response Function()>{});
+
+    await repository.removeExtension(clicked);
+
+    expect(box.isEmpty, isTrue);
+    verify(() => bridge.unloadAnimeExtension(clicked.pkg)).called(1);
+  });
+
+  test('getInstalled keeps the highest version when a package has several rows', () async {
+    final Box<Extension> box = await Hive.openBox<Extension>(boxName);
+    final ExtensionModel low = _extension(
+      name: 'Ext',
+      pkg: 'multi.pkg',
+      version: '1.0.0',
+      type: ExtensionType.ANIYOMI,
+      repositoryUrl: config.aniyomiExtensionsDefaultRepositoryUrl,
+    );
+    final ExtensionModel high = _extension(
+      name: 'Ext',
+      pkg: 'multi.pkg',
+      version: '2.0.0',
+      type: ExtensionType.ANIYOMI,
+      repositoryUrl: config.aniyomiExtensionsDefaultRepositoryUrl,
+    );
+    final ExtensionModel other = _extension(
+      name: 'Other',
+      pkg: 'other.pkg',
+      version: '1.0.0',
+      type: ExtensionType.ANIYOMI,
+      repositoryUrl: config.aniyomiExtensionsDefaultRepositoryUrl,
+    );
+    await box.put('Ext-1.0.0', low);
+    await box.put('Ext-legacy-2.0.0', high);
+    await box.put('Other-1.0.0', other);
+    final ExtensionRepositoryAniyomi repository = repositoryWithRoutes(<String, http.Response Function()>{});
+
+    final Set<Extension> installed = await repository.getInstalledAnimeExtensions(_user());
+
+    expect(installed.length, 2);
+    expect(installed.any((Extension e) => e.pkg == 'multi.pkg' && e.version == '2.0.0'), isTrue);
+    expect(installed.any((Extension e) => e.pkg == 'multi.pkg' && e.version == '1.0.0'), isFalse);
+    expect(installed.any((Extension e) => e.pkg == 'other.pkg'), isTrue);
+  });
+
+  test('relink replaces same-name same-version packages without collapsing them', () async {
+    final Box<Extension> box = await Hive.openBox<Extension>(boxName);
+    final ExtensionModel deadAr = _extension(
+      name: 'MangaCloud',
+      pkg: 'eu.kanade.tachiyomi.extension.ar.mangacloud',
+      version: '1.6.4',
+      type: ExtensionType.TACHIYOMI,
+      apk: 'https://gitea.k3vinb5.dev/Backups/keiyoushi-extensions/raw/branch/repo/apk/ar.apk',
+      repositoryUrl: config.tachiyomiExtensionsLegacyRepositoryUrl,
+    );
+    final ExtensionModel deadEn = _extension(
+      name: 'MangaCloud',
+      pkg: 'eu.kanade.tachiyomi.extension.en.mangacloud',
+      version: '1.6.4',
+      type: ExtensionType.TACHIYOMI,
+      apk: 'https://gitea.k3vinb5.dev/Backups/keiyoushi-extensions/raw/branch/repo/apk/en.apk',
+      repositoryUrl: config.tachiyomiExtensionsLegacyRepositoryUrl,
+    );
+    await box.put('MangaCloud-1.6.4', deadAr);
+    await box.put('MangaCloud-en-1.6.4', deadEn);
+    final Completer<void> relinked = Completer<void>();
+    int replacementLoads = 0;
+    when(() => bridge.loadMangaExtension(any(), any())).thenAnswer((invocation) async {
+      final String apk = invocation.positionalArguments[0] as String;
+      if (apk.endsWith('.jar')) {
+        replacementLoads++;
+        if (replacementLoads == 2) relinked.complete();
+      }
+    });
+    repositoryWithRoutes(<String, http.Response Function()>{
+      config.tachiyomiExtensionsDefaultRepositoryUrl: () => jsonFixture('keiyoushi_manga_index_small.json'),
+    });
+
+    userStream.add(_user());
+    await relinked.future.timeout(const Duration(seconds: 5));
+
+    final Extension? currentAr = box.get('Tachiyomi-${deadAr.pkg}');
+    final Extension? currentEn = box.get('Tachiyomi-${deadEn.pkg}');
+    expect(currentAr, isNotNull);
+    expect(currentEn, isNotNull);
+    expect(currentAr!.repositoryUrl, config.tachiyomiExtensionsDefaultRepositoryUrl);
+    expect(currentEn!.repositoryUrl, config.tachiyomiExtensionsDefaultRepositoryUrl);
+    expect(currentAr.apk, endsWith('.jar'));
+    expect(currentEn.apk, endsWith('.jar'));
+    expect(box.containsKey('MangaCloud-1.6.4'), isFalse);
+    expect(box.containsKey('MangaCloud-en-1.6.4'), isFalse);
+  });
+
+  test('uninstall during a relink fetch stays uninstalled', () async {
+    final Box<Extension> box = await Hive.openBox<Extension>(boxName);
+    final ExtensionModel dead = _extension(
+      name: 'AnimeOnsen',
+      pkg: 'eu.kanade.tachiyomi.animeextension.all.animeonsen',
+      version: '14.10',
+      type: ExtensionType.ANIYOMI,
+      apk: 'https://gitea.k3vinb5.dev/Backups/kohi-den-extensions/raw/branch/main/apk/aniyomi-all.animeonsen-v14.10.apk',
+      repositoryUrl: config.aniyomiExtensionsLegacyRepositoryUrl,
+    );
+    await box.put('AnimeOnsen-14.10', dead);
+    final Completer<void> fetchStarted = Completer<void>();
+    final Completer<Set<Extension>> fetchResult = Completer<Set<Extension>>();
+    final ControlledIndexParser parser = ControlledIndexParser((String repoUrl, String type) {
+      if (!fetchStarted.isCompleted) fetchStarted.complete();
+      return fetchResult.future;
+    });
+    final ReloadNotifier reloadNotifier = ReloadNotifier();
+    final List<ReloadType> reloads = <ReloadType>[];
+    final StreamSubscription<ReloadType> reloadSubscription =
+        reloadNotifier.reloadStream.listen(reloads.add);
+    addTearDown(reloadSubscription.cancel);
+    addTearDown(reloadNotifier.dispose);
+    final ExtensionRepositoryAniyomi repository = repositoryWithRoutes(
+      <String, http.Response Function()>{},
+      parser: parser,
+      reloadNotifier: reloadNotifier,
+    );
+
+    userStream.add(_user());
+    await fetchStarted.future.timeout(const Duration(seconds: 5));
+    await repository.removeExtension(dead);
+    expect(box.isEmpty, isTrue);
+
+    fetchResult.complete(<Extension>{
+      _extension(
+        name: 'AnimeOnsen',
+        pkg: dead.pkg,
+        version: '16.12',
+        type: ExtensionType.ANIYOMI,
+        apk: 'https://new.test/aniyomi-all.animeonsen-v16.12.apk',
+        repositoryUrl: config.aniyomiExtensionsDefaultRepositoryUrl,
+      ),
+    });
+    await pumpEventQueue();
+
+    expect(box.isEmpty, isTrue, reason: 'an uninstall during the fetch must not be undone');
+    verifyNever(
+      () => bridge.loadAnimeExtension('https://new.test/aniyomi-all.animeonsen-v16.12.apk', dead.pkg),
+    );
+    expect(reloads, isNot(contains(ReloadType.installedExtensionsChanged)));
+  });
+
+  test('manga relink fetches the manga index and loads the jar replacement', () async {
+    final Box<Extension> box = await Hive.openBox<Extension>(boxName);
+    final ExtensionModel dead = _extension(
+      name: 'AchyManga',
+      pkg: 'eu.kanade.tachiyomi.extension.all.achymanga',
+      version: '1.0.0',
+      type: ExtensionType.TACHIYOMI,
+      apk: 'https://gitea.k3vinb5.dev/Backups/keiyoushi-extensions/raw/branch/repo/apk/achy.apk',
+      repositoryUrl: config.tachiyomiExtensionsLegacyRepositoryUrl,
+    );
+    await box.put('AchyManga-1.0.0', dead);
+    final Completer<void> relinked = Completer<void>();
+    when(() => bridge.loadMangaExtension(any(), any())).thenAnswer((invocation) async {
+      final String apk = invocation.positionalArguments[0] as String;
+      if (apk.contains('achymanga') && apk.endsWith('.jar')) relinked.complete();
+    });
+    repositoryWithRoutes(<String, http.Response Function()>{
+      config.tachiyomiExtensionsDefaultRepositoryUrl: () => jsonFixture('keiyoushi_manga_index_small.json'),
+    });
+
+    userStream.add(_user());
+    await relinked.future.timeout(const Duration(seconds: 5));
+
+    final Extension? current = box.get('Tachiyomi-${dead.pkg}');
+    expect(current, isNotNull);
+    expect(current!.version, '1.6.2');
+    expect(current.repositoryUrl, config.tachiyomiExtensionsDefaultRepositoryUrl);
+    expect(current.apk, endsWith('.jar'));
+    expect(box.containsKey('AchyManga-1.0.0'), isFalse);
   });
 }

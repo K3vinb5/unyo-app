@@ -1,6 +1,7 @@
 // External dependencies
 import 'dart:async';
 
+import 'package:awesome_snackbar_content/awesome_snackbar_content.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logger/logger.dart';
 import 'package:mocktail/mocktail.dart';
@@ -11,6 +12,8 @@ import 'package:unyo/application/effects/app_effects.dart';
 import 'package:unyo/application/states/extensions_state.dart';
 import 'package:unyo/core/di/locator.dart';
 import 'package:unyo/core/enums/extension_type.dart';
+import 'package:unyo/core/notification/reload/reload_notifier.dart';
+import 'package:unyo/core/notification/reload/reload_type.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/data/models/local/user/local_user_model.dart';
 import 'package:unyo/domain/entities/extension/extension.dart';
@@ -30,12 +33,18 @@ class FakeExtensionRepository implements ExtensionRepository {
   Map<String, Extension> mangaUpdates = <String, Extension>{};
   Object? addError;
   Object? updateError;
+  Object? availableAnimeError;
   Completer<void>? addGate;
   bool addCalled = false;
+  int addCalls = 0;
   bool updateCalled = false;
 
   @override
-  Future<Set<Extension>> getAvailableAnimeExtensions(User loggedUser) async => availableAnime;
+  Future<Set<Extension>> getAvailableAnimeExtensions(User loggedUser) async {
+    final Object? error = availableAnimeError;
+    if (error != null) throw error;
+    return availableAnime;
+  }
 
   @override
   Future<Set<Extension>> getAvailableMangaExtensions(User loggedUser) async => availableManga;
@@ -55,6 +64,7 @@ class FakeExtensionRepository implements ExtensionRepository {
   @override
   Future<void> addExtension(Extension extension) async {
     addCalled = true;
+    addCalls++;
     final Completer<void>? gate = addGate;
     if (gate != null) await gate.future;
     final Object? error = addError;
@@ -126,13 +136,33 @@ void main() {
     await users.close();
   });
 
-  Future<ExtensionsCubit> loadedCubit() async {
-    final ExtensionsCubit cubit = ExtensionsCubit(repository, notifier);
+  Future<ExtensionsCubit> loadedCubit({ReloadNotifier? reloadNotifier}) async {
+    final ExtensionsCubit cubit = ExtensionsCubit(
+      repository,
+      notifier,
+      reloadNotifier: reloadNotifier,
+    );
     final Future<ExtensionsState> loaded = cubit.stream.firstWhere((ExtensionsState s) => s.extensionsLoaded);
     users.add(_user());
     await loaded;
     return cubit;
   }
+
+  test('an installed-extensions reload event refreshes the lists after a relink', () async {
+    final ExtensionModel relinked = _extension('Relinked', 'relinked.pkg', '2.0.0');
+    final ReloadNotifier reloadNotifier = ReloadNotifier();
+    addTearDown(reloadNotifier.dispose);
+    final ExtensionsCubit cubit = await loadedCubit(reloadNotifier: reloadNotifier);
+    addTearDown(cubit.close);
+    repository.installedAnime = <Extension>{relinked};
+    repository.availableAnime = <Extension>{};
+
+    reloadNotifier.emitReload(ReloadType.installedExtensionsChanged);
+    await pumpEventQueue();
+
+    expect(cubit.state.installedAnimeExtensions, contains(relinked));
+    expect(cubit.state.availableAnimeExtensions, isEmpty);
+  });
 
   test('a failed install shows an error and leaves the extension available', () async {
     final ExtensionModel extension = _extension('Broken', 'broken.pkg', '1.0.0');
@@ -168,6 +198,40 @@ void main() {
     expect(cubit.state.busyExtensionPkgs, isEmpty);
     expect(cubit.state.installedAnimeExtensions, contains(extension));
     expect(cubit.state.availableAnimeExtensions, isNot(contains(extension)));
+  });
+
+  test('a real second tap while the first install is pending does not start a second install', () async {
+    final ExtensionModel extension = _extension('Slow', 'slow.pkg', '1.0.0');
+    repository.availableAnime = <Extension>{extension};
+    repository.addGate = Completer<void>();
+    final ExtensionsCubit cubit = await loadedCubit();
+    addTearDown(cubit.close);
+
+    final Future<void> first = cubit.downloadExtension(extension);
+    await pumpEventQueue();
+    expect(cubit.state.busyExtensionPkgs, contains(extension.pkg));
+
+    final Future<void> second = cubit.downloadExtension(extension);
+    await second;
+    expect(repository.addCalls, 1, reason: 'the second tap must hit the busy guard');
+
+    repository.addGate!.complete();
+    await first;
+    expect(repository.addCalls, 1);
+    expect(cubit.state.busyExtensionPkgs, isEmpty);
+    expect(cubit.state.installedAnimeExtensions, contains(extension));
+  });
+
+  test('all repositories failing reaches the cubit error effect and settles loading', () async {
+    repository.availableAnimeError = Exception('every configured repository failed');
+    final ExtensionsCubit cubit = await loadedCubit();
+    addTearDown(cubit.close);
+
+    expect(cubit.state.extensionsLoaded, isTrue);
+    expect(cubit.state.availableAnimeExtensions, isEmpty);
+    final List<ShowSnackbarEffect> errors = cubit.state.effects.whereType<ShowSnackbarEffect>().toList();
+    expect(errors, isNotEmpty);
+    expect(errors.any((ShowSnackbarEffect e) => e.contentType == ContentType.failure), isTrue);
   });
 
   test('a failed update shows an error and keeps the installed extension', () async {

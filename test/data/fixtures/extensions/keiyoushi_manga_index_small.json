@@ -77,6 +77,48 @@
             "homeUrl": "https://www.alphapolis.co.jp"
           }
         ]
+      },
+      {
+        "name": "MangaCloud",
+        "packageName": "eu.kanade.tachiyomi.extension.ar.mangacloud",
+        "resources": {
+          "apkUrl": "https://github.com/keiyoushi/extensions/releases/download/19bb42f-0/tachiyomi-ar.mangacloud-v1.6.4.apk",
+          "iconUrl": "https://cdn.jsdelivr.net/gh/keiyoushi/extensions-source@main/src/ar/mangacloud/res/mipmap-xxxhdpi/ic_launcher.png",
+          "jarUrl": "https://github.com/keiyoushi/extensions/releases/download/19bb42f-0/tachiyomi-ar.mangacloud-v1.6.4.jar"
+        },
+        "extensionLib": "1.6",
+        "versionCode": "106004",
+        "versionName": "1.6.4",
+        "contentWarning": "CONTENT_WARNING_SAFE",
+        "sources": [
+          {
+            "id": "1630897072449336068",
+            "name": "MangaCloud",
+            "language": "ar",
+            "homeUrl": "https://mangacloud.online"
+          }
+        ]
+      },
+      {
+        "name": "MangaCloud",
+        "packageName": "eu.kanade.tachiyomi.extension.en.mangacloud",
+        "resources": {
+          "apkUrl": "https://github.com/keiyoushi/extensions/releases/download/19bb42f-0/tachiyomi-en.mangacloud-v1.6.4.apk",
+          "iconUrl": "https://cdn.jsdelivr.net/gh/keiyoushi/extensions-source@main/src/en/mangacloud/res/mipmap-xxxhdpi/ic_launcher.png",
+          "jarUrl": "https://github.com/keiyoushi/extensions/releases/download/19bb42f-0/tachiyomi-en.mangacloud-v1.6.4.jar"
+        },
+        "extensionLib": "1.6",
+        "versionCode": "106004",
+        "versionName": "1.6.4",
+        "contentWarning": "CONTENT_WARNING_SAFE",
+        "sources": [
+          {
+            "id": "8787213233662904706",
+            "name": "MangaCloud",
+            "language": "en",
+            "homeUrl": "https://mangacloud.org"
+          }
+        ]
       }
     ]
   }

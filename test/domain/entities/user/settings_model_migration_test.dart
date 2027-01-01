@@ -148,6 +148,16 @@ void main() {
       expect(identical(twice, once), isTrue);
     });
 
+    test('empty and JSON defaults use the live repository URLs', () {
+      final SettingsModel empty = SettingsModel.empty();
+      final SettingsModel fromJson = SettingsModel.fromJson(<String, dynamic>{});
+
+      expect(empty.aniyomiExtensionsRepositories, <String>[config.aniyomiExtensionsDefaultRepositoryUrl]);
+      expect(empty.tachiyomiExtensionsRepositories, <String>[config.tachiyomiExtensionsDefaultRepositoryUrl]);
+      expect(fromJson.aniyomiExtensionsRepositories, <String>[config.aniyomiExtensionsDefaultRepositoryUrl]);
+      expect(fromJson.tachiyomiExtensionsRepositories, <String>[config.tachiyomiExtensionsDefaultRepositoryUrl]);
+    });
+
     test('fromJson applies the repository migration too', () {
       final SettingsModel settings = SettingsModel.fromJson(<String, dynamic>{
         'aniyomiExtensionsRepositories': <String>[config.aniyomiExtensionsLegacyRepositoryUrl],

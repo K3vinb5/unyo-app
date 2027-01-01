@@ -8,8 +8,11 @@ import 'package:unyo/application/states/extensions_state.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:unyo/core/di/locator.dart';
 import 'package:unyo/core/enums/extension_type.dart';
+import 'package:unyo/core/notification/reload/reload_notifier.dart';
+import 'package:unyo/core/notification/reload/reload_type.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/services/api/http/http_exception.dart';
+import 'package:unyo/core/services/extensions/extension_identity.dart';
 import 'package:unyo/domain/entities/extension/extension.dart';
 import 'package:unyo/domain/entities/user/user.dart';
 import 'package:unyo/domain/repositories/extension_repository.dart';
@@ -24,10 +27,17 @@ class ExtensionsCubit extends Cubit<ExtensionsState> with EffectMixin<Extensions
 
   // Notifiers
   final UserNotifier _loggedUserNotifier;
+  final ReloadNotifier? _reloadNotifier;
   late StreamSubscription<User> _loggedUserSubscription;
+  StreamSubscription<ReloadType>? _reloadSubscription;
 
-  ExtensionsCubit(this._extensionRepositoryAniyomi, this._loggedUserNotifier)
-    : super(
+  ExtensionsCubit(
+    this._extensionRepositoryAniyomi,
+    this._loggedUserNotifier, {
+    ReloadNotifier? reloadNotifier,
+  }) : _reloadNotifier =
+           reloadNotifier ?? (sl.isRegistered<ReloadNotifier>() ? sl<ReloadNotifier>() : null),
+       super(
         ExtensionsState(
           loggedUser: UserModel.empty(),
           installedAnimeExtensions: [],
@@ -52,6 +62,7 @@ class ExtensionsCubit extends Cubit<ExtensionsState> with EffectMixin<Extensions
   @override
   Future<void> close() {
     _loggedUserSubscription.cancel();
+    _reloadSubscription?.cancel();
     return super.close();
   }
 
@@ -62,6 +73,25 @@ class ExtensionsCubit extends Cubit<ExtensionsState> with EffectMixin<Extensions
         _loadExtensions(loggedUser);
       }
     });
+    final ReloadNotifier? reloadNotifier = _reloadNotifier;
+    if (reloadNotifier != null) {
+      _reloadSubscription = reloadNotifier.reloadStream.listen((ReloadType reloadType) {
+        if (reloadType == ReloadType.installedExtensionsChanged && state.userLoaded) {
+          _refreshExtensionLists(state.loggedUser);
+        }
+      });
+    }
+  }
+
+  Future<void> _refreshExtensionLists(User loggedUser) async {
+    await Future.wait<void>(<Future<void>>[
+      _fetchAvailableAnimeExtensions(loggedUser),
+      _fetchAvailableMangaExtensions(loggedUser),
+      _fetchInstaledAnimeExtensions(loggedUser),
+      _fetchInstaledMangaExtensions(loggedUser),
+      _fetchAnimeExtensionUpdates(loggedUser),
+      _fetchMangaExtensionUpdates(loggedUser),
+    ]);
   }
 
   /// Fetches every extension list, then flips [ExtensionsState.extensionsLoaded]
@@ -83,8 +113,12 @@ class ExtensionsCubit extends Cubit<ExtensionsState> with EffectMixin<Extensions
 
   Future<void> downloadExtension(Extension extension) async {
     if (state.busyExtensionPkgs.contains(extension.pkg)) return;
-    if (state.installedAnimeExtensions.contains(extension) ||
-        state.installedMangaExtensions.contains(extension)) {
+    if (state.installedAnimeExtensions.any(
+          (Extension installed) => ExtensionIdentity.samePackage(installed, extension),
+        ) ||
+        state.installedMangaExtensions.any(
+          (Extension installed) => ExtensionIdentity.samePackage(installed, extension),
+        )) {
       handleError(
         "This version of ${extension.name} is already installed.",
         copyKey: 'ext_already_installed',
@@ -125,8 +159,12 @@ class ExtensionsCubit extends Cubit<ExtensionsState> with EffectMixin<Extensions
   }
 
   Future<void> removeExtension(Extension extension) async {
-    if (!state.installedAnimeExtensions.contains(extension) &&
-        !state.installedMangaExtensions.contains(extension)) {
+    if (!state.installedAnimeExtensions.any(
+          (Extension installed) => ExtensionIdentity.samePackage(installed, extension),
+        ) &&
+        !state.installedMangaExtensions.any(
+          (Extension installed) => ExtensionIdentity.samePackage(installed, extension),
+        )) {
       handleError(
         "This version of ${extension.name} is already uninstalled.",
         copyKey: 'ext_already_uninstalled',
