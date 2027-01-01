@@ -465,15 +465,22 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
           savedExtension = userSettings.mediaExtensionConfigs[selectedManga.id.toString()];
         case LocalUserModel _:
       }
-      if (savedExtension != null) {
-        final Extension? resolved = ExtensionIdentity.resolveChoice(state.installedExtensions, savedExtension);
-        if (resolved != null) {
-          await _selectMangaExtension(resolved);
-        } else {
-          await selectMangaExtension(savedExtension.name);
-        }
+      final Extension? resolvedSaved = ExtensionIdentity.resolveChoice(
+        state.installedExtensions,
+        savedExtension,
+      );
+      if (savedExtension != null && resolvedSaved == null) {
+        _logger.w(
+          "Saved extension ${savedExtension.name} (${savedExtension.pkg}, ${savedExtension.lang}) no longer matches an installed extension; leaving the saved choice untouched",
+        );
+      }
+      if (resolvedSaved != null) {
+        await _selectMangaExtension(resolvedSaved);
         return;
       }
+      // An unresolved saved choice is ignored without persisting a fallback:
+      // valid installed entries below are selected/auto-selected as if nothing
+      // had been saved.
       if (carriedExtension != null) {
         // Switching titles from a loaded screen implies the user is already in
         // that extension, so the choice is carried over instead of prompting.

@@ -1211,6 +1211,27 @@ void main() {
       expect(cubit.state.selectedExtension, same(testExtension));
       expect(searchQueries.last, firstTitle.userPreferred);
     });
+
+    test('an unresolvable saved choice is treated as unsaved and never overwritten', () async {
+      const ExtensionModel savedWrongLanguage = ExtensionModel(
+        name: 'TestExtension',
+        pkg: 'other.pkg',
+        apk: 'old.apk',
+        icon: 'icon.png',
+        lang: 'ja',
+        version: '0.1.0',
+        nsfw: 0,
+        type: 'aniyomi',
+        repositoryUrl: 'https://dead.test/index.min.json',
+      );
+      await startDetailsPage(<String, Extension>{firstAnime.id.toString(): savedWrongLanguage});
+      animeStreamController.add(firstAnime);
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedExtension, isNull);
+      expect(searchQueries, isEmpty);
+      verifyNever(() => userRepository.updateUserInfo(any()));
+    });
   });
 
   group('logTitleFor', () {

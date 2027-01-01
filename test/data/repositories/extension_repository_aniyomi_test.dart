@@ -125,7 +125,6 @@ void main() {
     Map<String, http.Response Function()> routes, {
     ExtensionIndexParser? parser,
     ReloadNotifier? reloadNotifier,
-    Duration relinkFetchTimeout = const Duration(seconds: 5),
   }) {
     final http.Client client = MockClient((http.Request request) async {
       final http.Response Function()? handler = routes[request.url.toString()];
@@ -137,7 +136,6 @@ void main() {
       notifier,
       indexParser: parser,
       reloadNotifier: reloadNotifier,
-      relinkFetchTimeout: relinkFetchTimeout,
     );
   }
 
@@ -638,5 +636,184 @@ void main() {
     expect(current.repositoryUrl, config.tachiyomiExtensionsDefaultRepositoryUrl);
     expect(current.apk, endsWith('.jar'));
     expect(box.containsKey('AchyManga-1.0.0'), isFalse);
+  });
+
+  test('a live row or index entry beats a higher-version dead-mirror row', () async {
+    final Box<Extension> box = await Hive.openBox<Extension>(boxName);
+    final ExtensionModel deadHigher = _extension(
+      name: 'AnimeOnsen',
+      pkg: 'eu.kanade.tachiyomi.animeextension.all.animeonsen',
+      version: '99.0.0',
+      type: ExtensionType.ANIYOMI,
+      apk: 'https://gitea.k3vinb5.dev/Backups/kohi-den-extensions/raw/branch/main/apk/old.apk',
+      repositoryUrl: config.aniyomiExtensionsLegacyRepositoryUrl,
+    );
+    final ExtensionModel liveLower = _extension(
+      name: 'AnimeOnsen',
+      pkg: deadHigher.pkg,
+      version: '1.6.4',
+      type: ExtensionType.ANIYOMI,
+      apk: 'https://live.test/live.apk',
+      repositoryUrl: config.aniyomiExtensionsDefaultRepositoryUrl,
+    );
+    await box.put('AnimeOnsen-99.0.0', deadHigher);
+    await box.put('Aniyomi-${liveLower.pkg}', liveLower);
+    final ExtensionRepositoryAniyomi repository = repositoryWithRoutes(<String, http.Response Function()>{});
+
+    final Set<Extension> installed = await repository.getInstalledAnimeExtensions(_user());
+
+    expect(installed.single, liveLower);
+    expect(box.containsKey('AnimeOnsen-99.0.0'), isFalse);
+    expect(box.get('Aniyomi-${liveLower.pkg}'), liveLower);
+  });
+
+  test('installing a live row replaces a higher-version dead row, not the other way around', () async {
+    final Box<Extension> box = await Hive.openBox<Extension>(boxName);
+    final ExtensionModel deadHigher = _extension(
+      name: 'Ext',
+      pkg: 'dead.pkg',
+      version: '9.9.9',
+      type: ExtensionType.ANIYOMI,
+      apk: 'https://gitea.k3vinb5.dev/Backups/kohi-den-extensions/raw/branch/main/apk/dead.apk',
+      repositoryUrl: config.aniyomiExtensionsLegacyRepositoryUrl,
+    );
+    final ExtensionModel liveLower = _extension(
+      name: 'Ext',
+      pkg: deadHigher.pkg,
+      version: '1.0.0',
+      type: ExtensionType.ANIYOMI,
+      apk: 'https://live.test/live.apk',
+      repositoryUrl: config.aniyomiExtensionsDefaultRepositoryUrl,
+    );
+    await box.put('Ext-9.9.9', deadHigher);
+    final ExtensionRepositoryAniyomi repository = repositoryWithRoutes(<String, http.Response Function()>{});
+
+    await repository.addExtension(liveLower);
+
+    expect(box.containsKey('Ext-9.9.9'), isFalse);
+    expect(box.get('Aniyomi-${liveLower.pkg}'), liveLower);
+  });
+
+  test('relink replaces a higher-version dead row with the live index entry', () async {
+    final Box<Extension> box = await Hive.openBox<Extension>(boxName);
+    final ExtensionModel deadHigher = _extension(
+      name: 'AnimeOnsen',
+      pkg: 'eu.kanade.tachiyomi.animeextension.all.animeonsen',
+      version: '99.0.0',
+      type: ExtensionType.ANIYOMI,
+      apk: 'https://gitea.k3vinb5.dev/Backups/kohi-den-extensions/raw/branch/main/apk/old.apk',
+      repositoryUrl: config.aniyomiExtensionsLegacyRepositoryUrl,
+    );
+    await box.put('AnimeOnsen-99.0.0', deadHigher);
+    final Completer<void> relinked = Completer<void>();
+    when(() => bridge.loadAnimeExtension(any(), any())).thenAnswer((invocation) async {
+      final String apk = invocation.positionalArguments[0] as String;
+      if (apk.contains('v16.12')) relinked.complete();
+    });
+    repositoryWithRoutes(<String, http.Response Function()>{
+      config.aniyomiExtensionsDefaultRepositoryUrl: () => jsonFixture('yuzono_anime_index_small.json'),
+    });
+
+    userStream.add(_user());
+    await relinked.future.timeout(const Duration(seconds: 5));
+
+    final Extension? current = box.get('Aniyomi-${deadHigher.pkg}');
+    expect(current, isNotNull);
+    expect(current!.version, '16.12');
+    expect(current.repositoryUrl, config.aniyomiExtensionsDefaultRepositoryUrl);
+    expect(current.apk, isNot(contains('gitea.k3vinb5.dev')));
+  });
+
+  test('startup skips an extension uninstalled while an earlier load is still in flight', () async {
+    final Box<Extension> box = await Hive.openBox<Extension>(boxName);
+    final ExtensionModel first = _extension(
+      name: 'First',
+      pkg: 'first.pkg',
+      version: '1.0.0',
+      type: ExtensionType.ANIYOMI,
+      repositoryUrl: config.aniyomiExtensionsDefaultRepositoryUrl,
+    );
+    final ExtensionModel second = _extension(
+      name: 'Second',
+      pkg: 'second.pkg',
+      version: '1.0.0',
+      type: ExtensionType.ANIYOMI,
+      repositoryUrl: config.aniyomiExtensionsDefaultRepositoryUrl,
+    );
+    await box.put('First-1.0.0', first);
+    await box.put('Second-1.0.0', second);
+    final Completer<void> firstLoadStarted = Completer<void>();
+    final Completer<void> firstLoadGate = Completer<void>();
+    final List<String> loadedPkgs = <String>[];
+    when(() => bridge.loadAnimeExtension(any(), any())).thenAnswer((invocation) async {
+      final String pkg = invocation.positionalArguments[1] as String;
+      loadedPkgs.add(pkg);
+      if (!firstLoadStarted.isCompleted) {
+        firstLoadStarted.complete();
+        await firstLoadGate.future;
+      }
+    });
+    final ExtensionRepositoryAniyomi repository = repositoryWithRoutes(<String, http.Response Function()>{});
+
+    userStream.add(_user());
+    await firstLoadStarted.future.timeout(const Duration(seconds: 5));
+    final ExtensionModel other = loadedPkgs.first == first.pkg ? second : first;
+    await repository.removeExtension(other);
+    firstLoadGate.complete();
+    await pumpEventQueue();
+
+    expect(loadedPkgs, isNot(contains(other.pkg)));
+    expect(loadedPkgs.length, 1);
+  });
+
+  test('relink skips loading a replacement uninstalled while an earlier replacement load is in flight', () async {
+    final Box<Extension> box = await Hive.openBox<Extension>(boxName);
+    final ExtensionModel deadOne = _extension(
+      name: 'AnimeOnsen',
+      pkg: 'eu.kanade.tachiyomi.animeextension.all.animeonsen',
+      version: '14.10',
+      type: ExtensionType.ANIYOMI,
+      apk: 'https://gitea.k3vinb5.dev/Backups/kohi-den-extensions/raw/branch/main/apk/one.apk',
+      repositoryUrl: config.aniyomiExtensionsLegacyRepositoryUrl,
+    );
+    final ExtensionModel deadTwo = _extension(
+      name: 'AnimeXin',
+      pkg: 'eu.kanade.tachiyomi.animeextension.all.animexin',
+      version: '14.10',
+      type: ExtensionType.ANIYOMI,
+      apk: 'https://gitea.k3vinb5.dev/Backups/kohi-den-extensions/raw/branch/main/apk/two.apk',
+      repositoryUrl: config.aniyomiExtensionsLegacyRepositoryUrl,
+    );
+    await box.put('AnimeOnsen-14.10', deadOne);
+    await box.put('AnimeXin-14.10', deadTwo);
+    final Completer<void> replacementStarted = Completer<void>();
+    final Completer<void> replacementGate = Completer<void>();
+    final List<String> liveLoads = <String>[];
+    when(() => bridge.loadAnimeExtension(any(), any())).thenAnswer((invocation) async {
+      final String apk = invocation.positionalArguments[0] as String;
+      final String pkg = invocation.positionalArguments[1] as String;
+      if (apk.contains('cdn.jsdelivr.net')) {
+        liveLoads.add(pkg);
+        if (!replacementStarted.isCompleted) {
+          replacementStarted.complete();
+          await replacementGate.future;
+        }
+      }
+    });
+    final ExtensionRepositoryAniyomi repository = repositoryWithRoutes(<String, http.Response Function()>{
+      config.aniyomiExtensionsDefaultRepositoryUrl: () => jsonFixture('yuzono_anime_index_small.json'),
+    });
+
+    userStream.add(_user());
+    await replacementStarted.future.timeout(const Duration(seconds: 5));
+    final Extension other = box.values.firstWhere(
+      (Extension e) => e.pkg != liveLoads.first && (e.pkg == deadOne.pkg || e.pkg == deadTwo.pkg),
+    );
+    await repository.removeExtension(other);
+    replacementGate.complete();
+    await pumpEventQueue();
+
+    expect(liveLoads.length, 1);
+    expect(liveLoads, isNot(contains(other.pkg)));
   });
 }

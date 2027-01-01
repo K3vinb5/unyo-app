@@ -80,7 +80,8 @@ class ExtensionIdentity {
       final List<Extension> langMatches = nameMatches
           .where((Extension extension) => extension.lang == saved.lang)
           .toList();
-      if (langMatches.isNotEmpty) return highestVersion(langMatches);
+      if (langMatches.isEmpty) return null;
+      return highestVersion(langMatches);
     }
     return highestVersion(nameMatches);
   }

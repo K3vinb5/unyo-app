@@ -33,7 +33,6 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
   final AniyomiBridge _aniyomiBridge = sl<AniyomiBridge>();
   late final ExtensionIndexParser _indexParser;
   final ReloadNotifier? _reloadNotifier;
-  final Duration _relinkFetchTimeout;
   // Boxes
   late Box<Extension> _aniyomiExtensionsBox;
   // Notifiers
@@ -47,10 +46,8 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
     this._loggedUserNotifier, {
     ExtensionIndexParser? indexParser,
     ReloadNotifier? reloadNotifier,
-    Duration relinkFetchTimeout = const Duration(seconds: 5),
   }) : _reloadNotifier =
-           reloadNotifier ?? (sl.isRegistered<ReloadNotifier>() ? sl<ReloadNotifier>() : null),
-       _relinkFetchTimeout = relinkFetchTimeout {
+           reloadNotifier ?? (sl.isRegistered<ReloadNotifier>() ? sl<ReloadNotifier>() : null) {
     _indexParser = indexParser ?? ExtensionIndexParser(_httpService, _logger);
     _init();
   }
@@ -170,7 +167,7 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
         installed.add(packageRows.single.value);
         continue;
       }
-      final Extension best = ExtensionIdentity.highestVersion(
+      final Extension best = _selectBestExtension(
         packageRows.map((MapEntry<dynamic, Extension> entry) => entry.value),
       );
       final String keepKey = ExtensionIdentity.rowKey(best);
@@ -235,7 +232,7 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
       extension,
       ...packageRows.map((MapEntry<dynamic, Extension> entry) => entry.value),
     ];
-    final Extension best = ExtensionIdentity.highestVersion(candidates);
+    final Extension best = _selectBestExtension(candidates);
     final String keepKey = ExtensionIdentity.rowKey(best);
     await _aniyomiExtensionsBox.put(keepKey, best);
     for (final MapEntry<dynamic, Extension> entry in packageRows) {
@@ -264,6 +261,30 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
     for (final MapEntry<dynamic, Extension> entry in _rowsForPackage(type, pkg)) {
       await _aniyomiExtensionsBox.delete(entry.key);
     }
+  }
+
+  bool _isDeadMirrorExtension(Extension extension) {
+    return ExtensionRepositoryUrls.isDeadMirror(extension.repositoryUrl) ||
+        ExtensionRepositoryUrls.isDeadMirror(extension.apk);
+  }
+
+  /// A live row or index entry always beats a dead-mirror row; versions only
+  /// decide among live rows, or among dead rows when no live one exists.
+  Extension _selectBestExtension(Iterable<Extension> candidates) {
+    final List<Extension> all = candidates.toList();
+    final List<Extension> live = all.where((Extension e) => !_isDeadMirrorExtension(e)).toList();
+    final List<Extension> pool = live.isNotEmpty ? live : all;
+    return ExtensionIdentity.highestVersion(pool);
+  }
+
+  /// Re-reads the box before a deferred load: an extension uninstalled or
+  /// changed while an earlier load/fetch was in flight must not be loaded.
+  bool _isRowStillCurrent(Extension extension) {
+    final Map<dynamic, Extension> rows = _aniyomiExtensionsBox.toMap();
+    return rows.values.any(
+      (Extension row) =>
+          row == extension && ExtensionIdentity.matchesTypeAndPackage(row, extension.type, extension.pkg),
+    );
   }
 
   @override
@@ -364,6 +385,7 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
       return;
     }
     for (final Extension extension in installedExtensions) {
+      if (!_isRowStillCurrent(extension)) continue;
       try {
         await _aniyomiBridge.loadAnimeExtension(extension.apk, extension.pkg);
       } catch (e, stackTrace) {
@@ -385,6 +407,7 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
       return;
     }
     for (final Extension extension in installedExtensions) {
+      if (!_isRowStillCurrent(extension)) continue;
       try {
         await _aniyomiBridge.loadMangaExtension(extension.apk, extension.pkg);
       } catch (e, stackTrace) {
@@ -432,7 +455,7 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
           : config.tachiyomiExtensionsDefaultRepositoryUrl;
       final Set<Extension> currentEntries;
       try {
-        currentEntries = await _indexParser.fetchIndex(indexUrl, type: type).timeout(_relinkFetchTimeout);
+        currentEntries = await _indexParser.fetchIndex(indexUrl, type: type);
       } catch (e, stackTrace) {
         _logger.w(
           "Failed to relink installed $type extensions from $indexUrl: $e",
@@ -473,7 +496,7 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
           continue;
         }
         final List<MapEntry<dynamic, Extension>> currentPackageRows = _rowsForPackage(type, group.key);
-        final Extension best = ExtensionIdentity.highestVersion(<Extension>[
+        final Extension best = _selectBestExtension(<Extension>[
           replacement,
           ...currentPackageRows.map((MapEntry<dynamic, Extension> entry) => entry.value),
         ]);
@@ -493,6 +516,7 @@ class ExtensionRepositoryAniyomi implements ExtensionRepository {
       if (!changed) return;
       _reloadNotifier?.emitReload(ReloadType.installedExtensionsChanged);
       for (final Extension replacement in replacementsToLoad.values) {
+        if (!_isRowStillCurrent(replacement)) continue;
         if (!_aniyomiBridge.isReady()) continue;
         try {
           if (type == ExtensionType.ANIYOMI) {
