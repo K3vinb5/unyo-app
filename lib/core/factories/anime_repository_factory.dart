@@ -425,8 +425,11 @@ class AnimeRepositoryFactory implements AnimeRepository {
   /// Null when the record cannot be translated to the user provider.
   Future<Anime?> _asUserProviderRecordOrNull(Anime selectedAnime, User loggedUser, {required String operation}) async {
     // Identity path: the record already is the user provider's own, so it is
-    // passed through untouched (never copied, never re-addressed).
-    if (MediaProvenance.ofAnime(selectedAnime) == loggedUser.settings.userService) return selectedAnime;
+    // passed through untouched (never copied, never re-addressed). A non-positive
+    // id addresses no entry, so it is refused instead of sent to the provider.
+    if (MediaProvenance.ofAnime(selectedAnime) == loggedUser.settings.userService) {
+      return selectedAnime.id > 0 ? selectedAnime : null;
+    }
     final int? nativeId = await _mediaIdService.userNativeIdFor(selectedAnime, loggedUser.settings.userService);
     if (nativeId == null) {
       _logger.w(

@@ -204,8 +204,9 @@ void main() {
 
       // Shikimori supplies the details, AniList still owns the list.
       final AnilistUserModel user = userWith(metadataService: Service.shikimori);
-      await animeFactory.getMediaListEntry(AnimeModel.empty(), user);
-      await animeFactory.updateMediaListEntry(MediaListEntryModel.empty(), AnimeModel.empty(), user);
+      final Anime record = AnimeModel.empty().copyWith(id: 1);
+      await animeFactory.getMediaListEntry(record, user);
+      await animeFactory.updateMediaListEntry(MediaListEntryModel.empty(), record, user);
 
       verify(() => anilistAnime.getMediaListEntry(any(), any(), ignoreCache: false)).called(1);
       verify(() => anilistAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus'))).called(1);
@@ -265,7 +266,7 @@ void main() {
       when(() => anilistManga.deleteMediaListEntry(any(), any()))
           .thenAnswer((_) async => MediaListEntryModel.empty());
 
-      await mangaFactory.deleteMediaListEntry(MangaModel.empty(), userWith());
+      await mangaFactory.deleteMediaListEntry(MangaModel.empty().copyWith(id: 30001), userWith());
 
       verify(() => anilistManga.deleteMediaListEntry(any(), any())).called(1);
       verifyNever(() => anilistManga.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
@@ -279,7 +280,7 @@ void main() {
 
       final MediaListEntry written = await mangaFactory.updateMediaListEntry(
         MediaListEntryModel.empty().copyWith(status: 'Current'),
-        MangaModel.empty(),
+        MangaModel.empty().copyWith(id: 30001),
         user,
       );
 
@@ -502,7 +503,7 @@ void main() {
       when(() => anilistAnime.deleteMediaListEntry(any(), any()))
           .thenAnswer((_) async => MediaListEntryModel.empty());
 
-      await animeFactory.deleteMediaListEntry(AnimeModel.empty(), userWith());
+      await animeFactory.deleteMediaListEntry(AnimeModel.empty().copyWith(id: 1), userWith());
 
       verify(() => anilistAnime.deleteMediaListEntry(any(), any())).called(1);
       verifyNever(() => anilistAnime.updateMediaListEntry(any(), any(), any()));
@@ -1017,6 +1018,56 @@ void main() {
       verify(() => malUser.removeUser(user)).called(1);
       verifyNever(() => anilistUser.removeUser(any()));
       verifyNever(() => shikimoriUser.removeUser(any()));
+    });
+  });
+
+  group('non-positive list ids are refused', () {
+    test('anime save and delete refuse 0 and -1 without sending anything', () async {
+      for (final int id in <int>[0, -1]) {
+        final Anime record = AnimeModel.empty().copyWith(id: id);
+        await expectLater(
+          animeFactory.updateMediaListEntry(
+            MediaListEntryModel.empty().copyWith(status: 'Current'),
+            record,
+            userWith(),
+          ),
+          throwsA(isA<MediaLinkUnresolvedException>()),
+        );
+        await expectLater(
+          animeFactory.deleteMediaListEntry(record, userWith()),
+          throwsA(isA<MediaLinkUnresolvedException>()),
+        );
+      }
+      verifyNever(() => anilistAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
+      verifyNever(() => anilistAnime.deleteMediaListEntry(any(), any()));
+      verifyNever(() => shikimoriAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
+      verifyNever(() => shikimoriAnime.deleteMediaListEntry(any(), any()));
+      verifyNever(() => malAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
+      verifyNever(() => malAnime.deleteMediaListEntry(any(), any()));
+    });
+
+    test('manga save and delete refuse 0 and -1 without sending anything', () async {
+      for (final int id in <int>[0, -1]) {
+        final Manga record = MangaModel.empty().copyWith(id: id);
+        await expectLater(
+          mangaFactory.updateMediaListEntry(
+            MediaListEntryModel.empty().copyWith(status: 'Current'),
+            record,
+            userWith(),
+          ),
+          throwsA(isA<MediaLinkUnresolvedException>()),
+        );
+        await expectLater(
+          mangaFactory.deleteMediaListEntry(record, userWith()),
+          throwsA(isA<MediaLinkUnresolvedException>()),
+        );
+      }
+      verifyNever(() => anilistManga.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
+      verifyNever(() => anilistManga.deleteMediaListEntry(any(), any()));
+      verifyNever(() => shikimoriManga.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
+      verifyNever(() => shikimoriManga.deleteMediaListEntry(any(), any()));
+      verifyNever(() => malManga.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
+      verifyNever(() => malManga.deleteMediaListEntry(any(), any()));
     });
   });
 }

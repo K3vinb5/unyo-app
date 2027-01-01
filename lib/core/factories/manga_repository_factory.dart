@@ -352,7 +352,7 @@ class MangaRepositoryFactory implements MangaRepository {
   /// Whether [selectedManga] carries enough identity to address [userService]'s
   /// list: its own provider's native id, or (for MAL only) a positive `idMal`.
   bool _isAddressableForUserProvider(Manga selectedManga, Service userService) {
-    if (MediaProvenance.ofManga(selectedManga) == userService) return true;
+    if (MediaProvenance.ofManga(selectedManga) == userService) return selectedManga.id > 0;
     return MediaIdService.mangaNativeIdFromRecord(selectedManga, userService) != null;
   }
 
