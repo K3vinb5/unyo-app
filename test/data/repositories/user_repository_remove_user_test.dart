@@ -1,4 +1,5 @@
 // External dependencies
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -41,28 +42,43 @@ void main() {
   late Directory tempDir;
   late MockUserNotifier loggedUserNotifier;
 
-  AnilistUserModel anilistUser({required String name, required String id}) => AnilistUserModel(
+  AnilistUserModel anilistUser({
+    required String name,
+    required String id,
+    String accessToken = 'token',
+    String refreshToken = 'refresh',
+  }) => AnilistUserModel(
     id: id,
     name: name,
     settings: SettingsModel.empty().copyWith(userService: Service.anilist),
     avatarImage: '',
     bannerImage: '',
     accessCode: 'code',
-    accessToken: 'token',
-    refreshToken: 'refresh',
+    accessToken: accessToken,
+    refreshToken: refreshToken,
   );
 
-  ShikimoriUserModel shikimoriUser({required String name, required String id}) => ShikimoriUserModel(
+  ShikimoriUserModel shikimoriUser({
+    required String name,
+    required String id,
+    String accessToken = 'token',
+    String refreshToken = 'refresh',
+  }) => ShikimoriUserModel(
     id: id,
     name: name,
     settings: SettingsModel.empty().copyWith(userService: Service.shikimori),
     avatarImage: '',
     bannerImage: '',
-    accessToken: 'token',
-    refreshToken: 'refresh',
+    accessToken: accessToken,
+    refreshToken: refreshToken,
     accessTokenExpiresAt: '',
     profileUrl: '',
   );
+
+  bool boxFileContains(Box<dynamic> box, String needle) {
+    final List<int> bytes = File(box.path!).readAsBytesSync();
+    return latin1.decode(bytes).contains(needle);
+  }
 
   setUpAll(() {
     registerFallbackValue(_FakeUser());
@@ -132,6 +148,51 @@ void main() {
       expect(box.containsKey('alice'), isTrue);
       expect(box.length, 1);
     });
+
+    test('compaction drops the removed account tokens from the box file', () async {
+      final Box<AnilistUserModel> box = await Hive.openBox<AnilistUserModel>(
+        UserRepositoryAnilist.usersBoxName,
+      );
+      await box.put(
+        'alice',
+        anilistUser(
+          name: 'alice',
+          id: '1',
+          accessToken: 'alice-access-secret',
+          refreshToken: 'alice-refresh-secret',
+        ),
+      );
+      await box.put('bob', anilistUser(name: 'bob', id: '2'));
+      final UserRepositoryAnilist repository = UserRepositoryAnilist(
+        MockUserNotifier(),
+        loggedUserNotifier,
+      );
+
+      await repository.removeUser(anilistUser(name: 'alice', id: '1'));
+
+      expect(boxFileContains(box, 'alice-access-secret'), isFalse);
+      expect(boxFileContains(box, 'alice-refresh-secret'), isFalse);
+    });
+
+    test('an update finishing after the unlink does not restore the row or session', () async {
+      final Box<AnilistUserModel> box = await Hive.openBox<AnilistUserModel>(
+        UserRepositoryAnilist.usersBoxName,
+      );
+      await box.put('alice', anilistUser(name: 'alice', id: '1'));
+      final UserRepositoryAnilist repository = UserRepositoryAnilist(
+        MockUserNotifier(),
+        loggedUserNotifier,
+      );
+
+      await repository.removeUser(anilistUser(name: 'alice', id: '1'));
+      await repository.updateUserInfo(
+        anilistUser(name: 'alice', id: '1', accessToken: 'stale-token'),
+      );
+
+      expect(box.containsKey('alice'), isFalse);
+      expect(box, isEmpty);
+      verifyNever(() => loggedUserNotifier.updateUser(any()));
+    });
   });
 
   group('Shikimori accounts', () {
@@ -150,6 +211,51 @@ void main() {
 
       expect(box.containsKey('alice'), isFalse);
       expect(box.containsKey('bob'), isTrue);
+      verifyNever(() => loggedUserNotifier.updateUser(any()));
+    });
+
+    test('compaction drops the removed account tokens from the box file', () async {
+      final Box<ShikimoriUserModel> box = await Hive.openBox<ShikimoriUserModel>(
+        UserRepositoryShikimori.usersBoxName,
+      );
+      await box.put(
+        'alice',
+        shikimoriUser(
+          name: 'alice',
+          id: '1',
+          accessToken: 'alice-access-secret',
+          refreshToken: 'alice-refresh-secret',
+        ),
+      );
+      await box.put('bob', shikimoriUser(name: 'bob', id: '2'));
+      final UserRepositoryShikimori repository = UserRepositoryShikimori(
+        MockUserNotifier(),
+        loggedUserNotifier,
+      );
+
+      await repository.removeUser(shikimoriUser(name: 'alice', id: '1'));
+
+      expect(boxFileContains(box, 'alice-access-secret'), isFalse);
+      expect(boxFileContains(box, 'alice-refresh-secret'), isFalse);
+    });
+
+    test('an update finishing after the unlink does not restore the row or session', () async {
+      final Box<ShikimoriUserModel> box = await Hive.openBox<ShikimoriUserModel>(
+        UserRepositoryShikimori.usersBoxName,
+      );
+      await box.put('alice', shikimoriUser(name: 'alice', id: '1'));
+      final UserRepositoryShikimori repository = UserRepositoryShikimori(
+        MockUserNotifier(),
+        loggedUserNotifier,
+      );
+
+      await repository.removeUser(shikimoriUser(name: 'alice', id: '1'));
+      await repository.updateUserInfo(
+        shikimoriUser(name: 'alice', id: '1', accessToken: 'stale-token'),
+      );
+
+      expect(box.containsKey('alice'), isFalse);
+      expect(box, isEmpty);
       verifyNever(() => loggedUserNotifier.updateUser(any()));
     });
   });

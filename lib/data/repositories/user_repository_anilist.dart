@@ -82,14 +82,14 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
 
   @override
   Future<void> updateUserInfo(User user) async {
+    final AnilistUserModel anilistUser = user as AnilistUserModel;
     _anilistUsersBox = await Hive.openBox<AnilistUserModel>(usersBoxName);
-    if (_anilistUsersBox.containsKey(user.name)) {
-      _logger.w("User ${user.name} already exists in the registered anilist users, updating info");
-      await _anilistUsersBox.put(user.name, user as AnilistUserModel);
-    } else {
-      _logger.i("Adding new user ${user.name} to the registered anilist users");
-      await _anilistUsersBox.put(user.name, user as AnilistUserModel);
+    if (!_anilistUsersBox.containsKey(user.name)) {
+      _logger.w("User ${user.name} is no longer stored in the registered anilist users, skipping update");
+      return;
     }
+    _logger.w("User ${user.name} already exists in the registered anilist users, updating info");
+    await _anilistUsersBox.put(user.name, anilistUser);
     _loggedUserNotifier.updateUser(user);
   }
 
@@ -103,6 +103,17 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
     }
     await _anilistUsersBox.delete(user.name);
     _logger.i("Removed user ${user.name} from the registered anilist users");
+    // Hive keeps older frames in the file until compaction, including the
+    // deleted row's tokens; drop them without letting a failure fail the unlink.
+    try {
+      await _anilistUsersBox.compact();
+    } catch (e, stackTrace) {
+      _logger.e(
+        "Could not compact the anilist users box after removing ${user.name}",
+        error: e,
+        stackTrace: stackTrace,
+      );
+    }
   }
 
   @override
@@ -258,7 +269,11 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
       accessToken: authToken.data.accessToken,
       refreshToken: authToken.data.refreshToken,
     );
-    await updateUserInfo(newAnilistUser);
+    // Account creation is the only path allowed to insert a row: a stale
+    // in-flight update must never resurrect an unlinked account.
+    await _anilistUsersBox.put(newAnilistUser.name, newAnilistUser);
+    _logger.i("Adding new user ${newAnilistUser.name} to the registered anilist users");
+    _loggedUserNotifier.updateUser(newAnilistUser);
     _newUserNotifier.updateUser(newAnilistUser);
   }
 }

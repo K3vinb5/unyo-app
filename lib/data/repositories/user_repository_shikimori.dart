@@ -98,11 +98,11 @@ class UserRepositoryShikimori with RepositoryMixin implements UserRepository {
       throw StateError("UserRepositoryShikimori only stores ShikimoriUserModel, got ${user.runtimeType}");
     }
     _shikimoriUsersBox = await Hive.openBox<ShikimoriUserModel>(usersBoxName);
-    if (_shikimoriUsersBox.containsKey(user.name)) {
-      _logger.w("User ${user.name} already exists in the registered shikimori users, updating info");
-    } else {
-      _logger.i("Adding new user ${user.name} to the registered shikimori users");
+    if (!_shikimoriUsersBox.containsKey(user.name)) {
+      _logger.w("User ${user.name} is no longer stored in the registered shikimori users, skipping update");
+      return;
     }
+    _logger.w("User ${user.name} already exists in the registered shikimori users, updating info");
     await _shikimoriUsersBox.put(user.name, user);
     _loggedUserNotifier.updateUser(user);
   }
@@ -117,6 +117,17 @@ class UserRepositoryShikimori with RepositoryMixin implements UserRepository {
     }
     await _shikimoriUsersBox.delete(user.name);
     _logger.i("Removed user ${user.name} from the registered shikimori users");
+    // Hive keeps older frames in the file until compaction, including the
+    // deleted row's tokens; drop them without letting a failure fail the unlink.
+    try {
+      await _shikimoriUsersBox.compact();
+    } catch (e, stackTrace) {
+      _logger.e(
+        "Could not compact the shikimori users box after removing ${user.name}",
+        error: e,
+        stackTrace: stackTrace,
+      );
+    }
   }
 
   @override
@@ -328,7 +339,12 @@ class UserRepositoryShikimori with RepositoryMixin implements UserRepository {
       token: token,
       expiresAt: _authService.expiresAtFor(token),
     );
-    await updateUserInfo(viewer);
+    // Account creation is the only path allowed to insert a row: a stale
+    // in-flight update must never resurrect an unlinked account.
+    _shikimoriUsersBox = await Hive.openBox<ShikimoriUserModel>(usersBoxName);
+    await _shikimoriUsersBox.put(viewer.name, viewer);
+    _logger.i("Adding new user ${viewer.name} to the registered shikimori users");
+    _loggedUserNotifier.updateUser(viewer);
     _newUserNotifier.updateUser(viewer);
   }
 
