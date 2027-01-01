@@ -61,52 +61,6 @@ class EpisodeCount {
     return normalized > episodeCount ? episodeCount : normalized;
   }
 
-  /// The 1-based episode number each rendered row stands for — exactly [count]
-  /// numbers, in ascending order.
-  ///
-  /// Rows built from an extension list are labelled and navigated by the
-  /// numbers the extension returned — a list can start at 13 or skip numbers —
-  /// so their position is never used as the episode number. When the extension
-  /// proves fewer episodes than the metadata total, the remaining rows continue
-  /// the numbering after the last extension number (a 4-episode answer for a
-  /// 12-episode series yields 1-4 from the extension and 5-12 from the
-  /// metadata). Without extension results the rows count from 1.
-  static List<int> episodeNumbers({
-    required List<num> extensionEpisodeNumbers,
-    required int count,
-    int? knownEpisodeCount,
-  }) {
-    if (count <= 0) return const <int>[];
-    final List<num> realNumbers = extensionEpisodeNumbers.where((num n) => n > 0).toList(growable: false);
-    bool continuation = false;
-    num lowest = 0;
-    if (realNumbers.isNotEmpty &&
-        knownEpisodeCount != null &&
-        knownEpisodeCount > 0 &&
-        realNumbers.every((num n) => n > knownEpisodeCount)) {
-      continuation = true;
-      lowest = realNumbers.reduce((num a, num b) => a < b ? a : b);
-    }
-    final List<int> labels = <int>[];
-    final Set<int> seen = <int>{};
-    int highest = 0;
-    for (final num rawNumber in extensionEpisodeNumbers) {
-      if (labels.length >= count) break;
-      if (rawNumber <= 0) continue;
-      final num mapped = continuation ? rawNumber - lowest + 1 : rawNumber;
-      final int number = mapped.round();
-      if (!seen.add(number)) continue;
-      labels.add(number);
-      if (number > highest) highest = number;
-    }
-    int next = highest == 0 ? 1 : highest + 1;
-    while (labels.length < count) {
-      if (seen.add(next)) labels.add(next);
-      next++;
-    }
-    labels.sort();
-    return labels;
-  }
 }
 
 /// Release state of the rendered episode rows — one rule for every provider.

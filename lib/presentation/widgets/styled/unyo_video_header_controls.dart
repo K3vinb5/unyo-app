@@ -7,7 +7,6 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:unyo/application/cubits/video_cubit.dart';
 import 'package:unyo/application/states/video_state.dart';
 import 'package:unyo/core/services/video/video_service.dart';
-import 'package:unyo/domain/utils/episode_index.dart';
 import 'package:unyo/presentation/widgets/text/media_title_text.dart';
 
 class UnyoVideoHeaderControls extends StatelessWidget {
@@ -45,7 +44,7 @@ class UnyoVideoHeaderControls extends StatelessWidget {
                           "${displayMediaTitle(state.selectedAnime.title)}  -  ${context.tr(
                             'details_episode_number',
                             namedArgs: <String, String>{
-                              'number': EpisodeIndex.format(context.read<VideoCubit>().episodeNumberOf(state.videoInfo)),
+                              'number': context.read<VideoCubit>().episodeLabelOf(state.videoInfo),
                             },
                           )}",
                           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),

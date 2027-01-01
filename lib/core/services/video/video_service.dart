@@ -30,8 +30,10 @@ class VideoService implements VideoPlaybackCommands {
   ext.Video _video;
   List<ext.Video> _alternativeVideos;
   int _videoIndex;
-  int _episodeIndex; // Position of the episode in the extension list (fallback file position)
-  num _episodeNumber; // The episode number the user picked, for torrent file matching
+  int _episodeIndex; // Position of the episode in the extension list
+  int _episodeCount;
+  num _episodeNumber; // The title's episode number
+  num? _extensionNumber; // The extension's own number (later seasons)
   int _requestGeneration = 0;
   final void Function(String) _onErrorCallback;
 
@@ -80,11 +82,15 @@ class VideoService implements VideoPlaybackCommands {
     required List<ext.Video> alternativeVideos,
     required int videoIndex,
     required int episodeIndex,
+    int? episodeCount,
     num? episodeNumber,
+    num? extensionNumber,
     required void Function(String) onErrorCallback,
     @visibleForTesting mdk.Player? player,
   }) : _episodeIndex = episodeIndex,
+       _episodeCount = episodeCount ?? 1,
        _episodeNumber = episodeNumber ?? episodeIndex + 1,
+       _extensionNumber = extensionNumber,
        _videoIndex = videoIndex,
        _video = video,
        _alternativeVideos = alternativeVideos,
@@ -138,7 +144,9 @@ class VideoService implements VideoPlaybackCommands {
     required List<ext.Video> alternativeVideos,
     required int videoIndex,
     required int episodeIndex,
+    int? episodeCount,
     num? episodeNumber,
+    num? extensionNumber,
   }) async {
     final int generation = ++_requestGeneration;
     _attemptDisposeTorrent();
@@ -146,7 +154,9 @@ class VideoService implements VideoPlaybackCommands {
     _alternativeVideos = alternativeVideos;
     _videoIndex = videoIndex;
     _episodeIndex = episodeIndex;
+    _episodeCount = episodeCount ?? _episodeCount;
     _episodeNumber = episodeNumber ?? episodeIndex + 1;
+    _extensionNumber = extensionNumber;
     _isVideoReady = false;
     _isBuffering = true;
     _emitPlaybackState();
@@ -488,9 +498,12 @@ class VideoService implements VideoPlaybackCommands {
   }
 
   String _errorMessage(Object error) {
-    if (error is HttpException) return error.message;
+    if (error is HttpException) {
+      return error.message.trim().isEmpty ? 'The server returned an error.' : error.message;
+    }
     if (error is FormatException) return error.message;
-    return error.toString();
+    final String text = error.toString();
+    return text.trim().isEmpty ? 'Something went wrong while loading the video.' : text;
   }
 
   // Magnet / Torrent resolution
@@ -522,17 +535,21 @@ class VideoService implements VideoPlaybackCommands {
         hash,
         TorrentFileSelector.select(
           status.fileStats,
-          _episodeIndex,
+          episodeIndex: _episodeIndex,
+          episodeCount: _episodeCount,
           episodeNumber: _episodeNumber,
+          extensionNumber: _extensionNumber,
         ),
       );
     }
-    _logger.w("No metadata available, streaming with fallback file $_episodeNumber");
-    return _torrentService.getStreamUrl(hash, _episodeNumber.truncate());
+    if (_episodeCount == 1) {
+      return _torrentService.getStreamUrl(hash, 1);
+    }
+    throw const FormatException('No torrent files were found for this episode.');
   }
 
-  /// Validates the btih infohash and uppercases a base32 one, which TorrServer
-  /// rejects in lowercase. Removes non-standard query parameters.
+  /// Sends only the valid btih under a lowercase `xt`, uppercasing base32
+  /// which TorrServer rejects in lowercase.
   String _prepareMagnetUrl(String magnet) {
     final Uri uri;
     try {
@@ -540,45 +557,30 @@ class VideoService implements VideoPlaybackCommands {
     } catch (_) {
       throw const FormatException('The magnet link is not a valid URI.');
     }
-    final Map<String, List<String>> query = <String, List<String>>{
-      for (final MapEntry<String, List<String>> entry in uri.queryParametersAll.entries)
-        entry.key: List<String>.of(entry.value),
-    };
-    String? xtKey;
-    for (final String key in query.keys) {
-      if (key.toLowerCase() == 'xt') {
-        xtKey = key;
-        break;
+    String? hash;
+    for (final MapEntry<String, List<String>> entry in uri.queryParametersAll.entries) {
+      if (entry.key.toLowerCase() != 'xt') continue;
+      for (final String value in entry.value) {
+        if (!value.toLowerCase().startsWith('urn:btih:')) continue;
+        final String raw = value.substring('urn:btih:'.length);
+        if (RegExp(r'^[0-9a-fA-F]{40}$').hasMatch(raw)) {
+          hash = raw;
+          break;
+        }
+        if (RegExp(r'^[A-Za-z2-7]{32}$').hasMatch(raw)) {
+          hash = raw.toUpperCase();
+          break;
+        }
+        throw FormatException(
+          'The magnet link has an invalid infohash "$raw": expected 40 hex or 32 base32 characters.',
+        );
       }
+      if (hash != null) break;
     }
-    if (xtKey == null) {
+    if (hash == null) {
       throw const FormatException('The magnet link is missing a btih infohash.');
     }
-    final List<String> xtValues = query[xtKey]!;
-    bool found = false;
-    for (int i = 0; i < xtValues.length; i++) {
-      final String value = xtValues[i];
-      if (!value.toLowerCase().startsWith('urn:btih:')) continue;
-      found = true;
-      final String raw = value.substring('urn:btih:'.length);
-      if (RegExp(r'^[0-9a-fA-F]{40}$').hasMatch(raw)) break;
-      if (RegExp(r'^[A-Za-z2-7]{32}$').hasMatch(raw)) {
-        xtValues[i] = '${value.substring(0, 'urn:btih:'.length)}${raw.toUpperCase()}';
-        break;
-      }
-      throw FormatException(
-        'The magnet link has an invalid infohash "$raw": expected 40 hex or 32 base32 characters.',
-      );
-    }
-    if (!found) {
-      throw const FormatException('The magnet link is missing a btih infohash.');
-    }
-    const Set<String> standardParams = <String>{'xt', 'dn', 'tr', 'ws', 'xs', 'as', 'mt', 'kt'};
-    final Map<String, List<String>> cleanedQuery = <String, List<String>>{
-      for (final MapEntry<String, List<String>> entry in query.entries)
-        if (standardParams.contains(entry.key.toLowerCase())) entry.key: entry.value,
-    };
-    return uri.replace(queryParameters: cleanedQuery.isEmpty ? null : cleanedQuery).toString();
+    return 'magnet:?xt=urn:btih:$hash';
   }
 
   void _attemptDisposeTorrent() {

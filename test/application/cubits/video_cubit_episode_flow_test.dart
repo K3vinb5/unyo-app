@@ -1,7 +1,9 @@
 // External dependencies
 import 'dart:async';
 
+import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:fvp/mdk.dart' as mdk;
 import 'package:get_it/get_it.dart';
 import 'package:jni/jni.dart' show JString;
@@ -17,7 +19,6 @@ import 'package:unyo/core/notification/episode_info_notifier.dart';
 import 'package:unyo/core/notification/episodes_notifier.dart';
 import 'package:unyo/core/notification/extension_notifier.dart';
 import 'package:unyo/core/notification/media_list_entry_notifier.dart';
-import 'package:unyo/core/notification/reload/reload_type.dart';
 import 'package:unyo/core/notification/reload/reload_notifier.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/notification/video_info_notifier.dart';
@@ -33,22 +34,18 @@ import 'package:unyo/domain/entities/extension/video.dart' as ext;
 import 'package:unyo/domain/entities/list/media_list_entry.dart';
 import 'package:unyo/domain/entities/media/airing_episode.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
-import 'package:unyo/domain/entities/media/episode_info.dart';
 import 'package:unyo/domain/entities/media/title.dart';
 import 'package:unyo/domain/entities/media/video_info.dart';
 import 'package:unyo/domain/entities/torrent/torrent_file_stat.dart';
 import 'package:unyo/domain/entities/torrent/torrent_status.dart';
 import 'package:unyo/domain/entities/user/user.dart';
 import 'package:unyo/domain/repositories/anime_repository.dart';
+import 'package:unyo/domain/utils/episode_list.dart';
+import 'package:unyo/presentation/drawers/episode_list_drawer.dart';
+import 'package:unyo/presentation/widgets/styled/unyo_episode_button.dart';
 
-class MockUserNotifier extends Mock implements UserNotifier {}
-class MockVideoInfoNotifier extends Mock implements VideoInfoNotifier {}
-class MockAnimeNotifier extends Mock implements AnimeNotifier {}
-class MockEpisodesInfoNotifier extends Mock implements EpisodesInfoNotifier {}
-class MockMediaListEntryNotifier extends Mock implements MediaListEntryNotifier {}
-class MockExtensionNotifier extends Mock implements ExtensionNotifier {}
-class MockEpisodesNotifier extends Mock implements EpisodesNotifier {}
-class MockReloadNotifier extends Mock implements ReloadNotifier {}
+import '../../support/localized_app.dart';
+
 class MockExtensionRepositoryAniyomi extends Mock implements ExtensionRepositoryAniyomi {}
 class MockAnimeRepository extends Mock implements AnimeRepository {}
 class MockVideoDisplayModeStore extends Mock implements VideoDisplayModeStore {}
@@ -56,9 +53,9 @@ class MockHttpService extends Mock implements HttpService {}
 class MockJSEpisode extends Mock implements JSEpisode {}
 class MockJString extends Mock implements JString {}
 
-JSEpisode episodeWithNumber(num number, {String? scanlator}) {
+JSEpisode episodeWithNumber(double number, {String? scanlator, String? name}) {
   final JSEpisode episode = MockJSEpisode();
-  when(() => episode.getEpisode_number()).thenReturn(number.toDouble());
+  when(() => episode.getEpisode_number()).thenReturn(number);
   if (scanlator == null) {
     when(() => episode.getScanlator()).thenReturn(null);
   } else {
@@ -66,12 +63,23 @@ JSEpisode episodeWithNumber(num number, {String? scanlator}) {
     when(() => jString.toDartString()).thenReturn(scanlator);
     when(() => episode.getScanlator()).thenReturn(jString);
   }
+  if (name != null) {
+    final MockJString jName = MockJString();
+    when(() => jName.toDartString()).thenReturn(name);
+    when(() => episode.getName()).thenReturn(jName);
+  }
   return episode;
 }
+
+List<JSEpisode> doubles(int from, int to) =>
+    <JSEpisode>[for (int i = from; i <= to; i++) episodeWithNumber(i.toDouble())];
 
 class FakeTorrentService implements TorrentService {
   String hash = 'ABCDEF0123456789ABCDEF0123456789ABCDEF01';
   List<TorrentFileStat> fileStats = const <TorrentFileStat>[];
+  Completer<void>? waitEntered;
+  Completer<TorrentStatus?>? pendingWait;
+  bool Function()? lastIsCancelled;
 
   @override
   Future<TorrentStatus> addTorrent(
@@ -107,7 +115,16 @@ class FakeTorrentService implements TorrentService {
     int attempts = 40,
     Duration interval = const Duration(milliseconds: 500),
     bool Function()? isCancelled,
-  }) async => null;
+  }) async {
+    lastIsCancelled = isCancelled;
+    if (waitEntered != null && !waitEntered!.isCompleted) waitEntered!.complete();
+    if (pendingWait != null) {
+      final TorrentStatus? waited = await pendingWait!.future;
+      if (isCancelled?.call() ?? false) return null;
+      return waited;
+    }
+    return null;
+  }
 
   @override
   String getStreamUrl(String hash, int fileIndex) => 'http://stream/$hash/$fileIndex';
@@ -201,22 +218,19 @@ void main() {
 
   late FakePlayer player;
   late FakeTorrentService torrentService;
-  late MockUserNotifier userNotifier;
-  late MockVideoInfoNotifier videoInfoNotifier;
-  late MockAnimeNotifier animeNotifier;
-  late MockEpisodesInfoNotifier episodesInfoNotifier;
-  late MockMediaListEntryNotifier mediaListEntryNotifier;
-  late MockExtensionNotifier extensionNotifier;
-  late MockEpisodesNotifier episodesNotifier;
-  late MockReloadNotifier reloadNotifier;
+  late UserNotifier userNotifier;
+  late VideoInfoNotifier videoInfoNotifier;
+  late AnimeNotifier animeNotifier;
+  late EpisodesInfoNotifier episodesInfoNotifier;
+  late MediaListEntryNotifier mediaListEntryNotifier;
+  late ExtensionNotifier extensionNotifier;
+  late EpisodesNotifier episodesNotifier;
+  late ReloadNotifier reloadNotifier;
   late MockExtensionRepositoryAniyomi extensionRepository;
   late MockAnimeRepository animeRepository;
   late MockVideoDisplayModeStore displayModeStore;
-  late StreamController<VideoInfo> videoInfoController;
-  late StreamController<Anime> animeController;
-  late StreamController<List<JSEpisode>> episodesController;
-  late StreamController<MediaListEntry> mediaListEntryController;
   late List<int> savedProgress;
+  late List<({int index, int count, num number, num? extension})> serviceArgs;
   VideoCubit? cubitOrNull;
 
   const ExtensionModel testExtension = ExtensionModel(
@@ -231,29 +245,36 @@ void main() {
     repositoryUrl: '',
   );
 
-  Anime animeWithEpisodes(int episodes, {int nextAiring = -1}) => AnimeModel.empty().copyWith(
+  Anime animeWithEpisodes(int episodes) => AnimeModel.empty().copyWith(
     id: 1,
     idMal: 58514,
     episodes: episodes,
     title: const TitleModel(romaji: 'Show', english: 'Show', nativeTitle: 'Show', userPreferred: 'Show'),
-    nextAiringEpisode: AiringEpisodeModel(episode: nextAiring, airingAt: '0'),
+    nextAiringEpisode: AiringEpisodeModel.empty(),
   );
 
   Future<void> startCubit({
     required List<JSEpisode> episodes,
     required Anime anime,
-    required List<ext.Video> videos,
-    String magnetUrl = 'magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01',
+    required String url,
+    int playlistIndex = 0,
+    Set<double>? magnetEpisodes,
+    bool pump = true,
   }) async {
-    when(() => userNotifier.userStream).thenAnswer((_) => const Stream<User>.empty());
-    when(() => videoInfoNotifier.videoInfoStream).thenAnswer((_) => videoInfoController.stream);
-    when(() => animeNotifier.animeStream).thenAnswer((_) => animeController.stream);
-    when(() => episodesInfoNotifier.episodeInfoStream).thenAnswer((_) => const Stream<List<EpisodeInfo>>.empty());
-    when(() => mediaListEntryNotifier.mediaListEntryStream).thenAnswer((_) => mediaListEntryController.stream);
-    when(() => extensionNotifier.extensionStream).thenAnswer((_) => Stream<Extension>.value(testExtension));
-    when(() => episodesNotifier.episodesStream).thenAnswer((_) => episodesController.stream);
-    when(() => reloadNotifier.reloadStream).thenAnswer((_) => const Stream<ReloadType>.empty());
-    when(() => reloadNotifier.emitReload(any())).thenReturn(null);
+    final EpisodeList list = EpisodeList.fromEpisodes(episodes, total: anime.episodes);
+    animeNotifier.updateSelectedAnime(anime);
+    episodesNotifier.updateSelectedEpisodes(list);
+    extensionNotifier.updateSelectedExtension(testExtension);
+    mediaListEntryNotifier.updateSelectedMediaListEntry(MediaListEntryModel.empty());
+    videoInfoNotifier.updateVideoInfo(
+      VideoInfoModel(
+        currentVideo: _videoWithUrl(url),
+        alternativeVideos: <ext.Video>[_videoWithUrl(url)],
+        videoIndex: 0,
+        playlistIndex: playlistIndex,
+      ),
+    );
+
     when(() => animeRepository.updateMediaListEntry(any(), any(), any())).thenAnswer((Invocation invocation) async {
       final MediaListEntry entry = invocation.positionalArguments.first as MediaListEntry;
       savedProgress.add(entry.progress);
@@ -272,36 +293,31 @@ void main() {
       animeRepository,
       reloadNotifier,
       displayModeStore,
-      videoServiceFactory: (VideoInfo videoInfo, num episodeNumber) => VideoService(
-        video: videoInfo.currentVideo,
-        alternativeVideos: videoInfo.alternativeVideos,
-        videoIndex: videoInfo.videoIndex,
-        episodeIndex: videoInfo.playlistIndex,
-        episodeNumber: episodeNumber,
-        onErrorCallback: (_) {},
-        player: player,
-      ),
+      videoServiceFactory: (VideoInfo videoInfo, int count, num number, num? extension) {
+        serviceArgs.add((index: videoInfo.playlistIndex, count: count, number: number, extension: extension));
+        return VideoService(
+          video: videoInfo.currentVideo,
+          alternativeVideos: videoInfo.alternativeVideos,
+          videoIndex: videoInfo.videoIndex,
+          episodeIndex: videoInfo.playlistIndex,
+          episodeCount: count,
+          episodeNumber: number,
+          extensionNumber: extension,
+          onErrorCallback: (_) {},
+          player: player,
+        );
+      },
       videoListLoader: (Extension? extension, JSEpisode? episode) async {
-        final String url = magnetUrl;
-        return <ext.Video>[_videoWithUrl(url)];
+        final double number = episode!.getEpisode_number();
+        final bool wantsMagnet = url.startsWith('magnet:') &&
+            (magnetEpisodes == null || magnetEpisodes.contains(number));
+        if (wantsMagnet) return <ext.Video>[_videoWithUrl(url)];
+        return <ext.Video>[_videoWithUrl('https://example.com/ep$number.mp4')];
       },
       playbackSessionFactory: () => NoopPlaybackSession(),
       castDevicesLoader: () async => const [],
     );
-
-    animeController.add(anime);
-    episodesController.add(episodes);
-    mediaListEntryController.add(MediaListEntryModel.empty());
-    await pumpEventQueue();
-    videoInfoController.add(
-      VideoInfoModel(
-        currentVideo: _videoWithUrl(magnetUrl),
-        alternativeVideos: videos.isNotEmpty ? videos : <ext.Video>[_videoWithUrl(magnetUrl)],
-        videoIndex: 0,
-        playlistIndex: 0,
-      ),
-    );
-    await pumpEventQueue();
+    if (pump) await pumpEventQueue();
   }
 
   setUpAll(() {
@@ -309,7 +325,6 @@ void main() {
     registerFallbackValue(AnimeModel.empty());
     registerFallbackValue(ExtensionModel.empty());
     registerFallbackValue(UserModel.empty());
-    registerFallbackValue(ReloadType.empty);
     final GetIt getIt = GetIt.instance;
     if (!getIt.isRegistered<Logger>()) {
       getIt.registerSingleton<Logger>(Logger(level: Level.off));
@@ -326,91 +341,117 @@ void main() {
     player = FakePlayer();
     torrentService = GetIt.instance<TorrentService>() as FakeTorrentService;
     torrentService.fileStats = const <TorrentFileStat>[];
-    userNotifier = MockUserNotifier();
-    videoInfoNotifier = MockVideoInfoNotifier();
-    animeNotifier = MockAnimeNotifier();
-    episodesInfoNotifier = MockEpisodesInfoNotifier();
-    mediaListEntryNotifier = MockMediaListEntryNotifier();
-    extensionNotifier = MockExtensionNotifier();
-    episodesNotifier = MockEpisodesNotifier();
-    reloadNotifier = MockReloadNotifier();
+    torrentService.waitEntered = null;
+    torrentService.pendingWait = null;
+    torrentService.lastIsCancelled = null;
+    userNotifier = UserNotifier();
+    videoInfoNotifier = VideoInfoNotifier();
+    animeNotifier = AnimeNotifier();
+    episodesInfoNotifier = EpisodesInfoNotifier();
+    mediaListEntryNotifier = MediaListEntryNotifier();
+    extensionNotifier = ExtensionNotifier();
+    episodesNotifier = EpisodesNotifier();
+    reloadNotifier = ReloadNotifier();
     extensionRepository = MockExtensionRepositoryAniyomi();
     animeRepository = MockAnimeRepository();
     displayModeStore = MockVideoDisplayModeStore();
-    videoInfoController = StreamController<VideoInfo>.broadcast();
-    animeController = StreamController<Anime>.broadcast();
-    episodesController = StreamController<List<JSEpisode>>.broadcast();
-    mediaListEntryController = StreamController<MediaListEntry>.broadcast();
     savedProgress = <int>[];
+    serviceArgs = <({int index, int count, num number, num? extension})>[];
   });
 
   tearDown(() async {
     if (cubitOrNull != null && !cubitOrNull!.isClosed) await cubitOrNull!.close();
     await player.close();
-    await videoInfoController.close();
-    await animeController.close();
-    await episodesController.close();
-    await mediaListEntryController.close();
+    userNotifier.dispose();
+    videoInfoNotifier.dispose();
+    animeNotifier.dispose();
+    episodesInfoNotifier.dispose();
+    mediaListEntryNotifier.dispose();
+    extensionNotifier.dispose();
+    episodesNotifier.dispose();
+    reloadNotifier.dispose();
+  });
+
+  group('first opened episode', () {
+    test('reads the loaded list and anime for [0,1,2,3,4] episode 4', () async {
+      final EpisodeList list = EpisodeList.fromEpisodes(doubles(0, 4), total: 24);
+      animeNotifier.updateSelectedAnime(animeWithEpisodes(24));
+      episodesNotifier.updateSelectedEpisodes(list);
+      videoInfoNotifier.updateVideoInfo(
+        VideoInfoModel(
+          currentVideo: _videoWithUrl('https://example.com/4.mp4'),
+          alternativeVideos: <ext.Video>[_videoWithUrl('https://example.com/4.mp4')],
+          videoIndex: 0,
+          playlistIndex: 4,
+        ),
+      );
+      await startCubit(
+        episodes: doubles(0, 4),
+        anime: animeWithEpisodes(24),
+        url: 'https://example.com/4.mp4',
+        playlistIndex: 4,
+      );
+      expect(serviceArgs.single.number, 4);
+    });
+
+    test('13-24 with total 24 gives the service 14', () async {
+      await startCubit(episodes: doubles(13, 24), anime: animeWithEpisodes(24), url: 'https://x/14.mp4', playlistIndex: 1);
+      expect(serviceArgs.single.number, 14);
+    });
+
+    test('13-24 with total 12 gives the service 2 and extension number 14', () async {
+      await startCubit(episodes: doubles(13, 24), anime: animeWithEpisodes(12), url: 'https://x/14.mp4', playlistIndex: 1);
+      expect(serviceArgs.single.number, 2);
+      expect(serviceArgs.single.extension, 14);
+    });
   });
 
   group('episode flow through VideoCubit', () {
-    test('chosen episode 4 in a 0..4 list plays file 04, shows header 4 and records 4', () async {
+    test('later season 13-24 of 12: rows, opening, header, progress and file', () async {
       torrentService.fileStats = <TorrentFileStat>[
-        for (int i = 1; i <= 4; i++)
-          TorrentFileStat(id: i, length: 1, path: 'Show/Show - 0$i.mkv'),
+        for (int i = 13; i <= 24; i++)
+          TorrentFileStat(id: i - 12, length: 100, path: 'Show/Show - $i.mkv'),
       ];
       await startCubit(
-        episodes: <JSEpisode>[
-          for (int i = 0; i <= 4; i++) episodeWithNumber(i),
-        ],
-        anime: animeWithEpisodes(24),
-        videos: <ext.Video>[_videoWithUrl('magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01')],
+        episodes: doubles(13, 24),
+        anime: animeWithEpisodes(12),
+        url: 'magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01',
       );
+      final EpisodeList list = cubitOrNull!.state.extensionEpisodeResults;
+      expect(list.rowNumbers(count: 12), <int>[for (int i = 1; i <= 12; i++) i]);
+      expect(list.numbering.indexOf(2), 1);
 
-      await cubitOrNull!.navigateToEpisode(4);
-
-      expect(player.mediaWrites.last, endsWith('/4'), reason: 'episode 4 must select file 04, not position 5');
-      expect(cubitOrNull!.episodeNumberOf(cubitOrNull!.state.videoInfo), 4);
+      await cubitOrNull!.navigateToEpisode(1);
+      expect(cubitOrNull!.episodeNumberOf(cubitOrNull!.state.videoInfo), 2);
+      expect(cubitOrNull!.episodeLabelOf(cubitOrNull!.state.videoInfo), '2');
+      expect(player.mediaWrites.last, endsWith('/2'));
       await cubitOrNull!.markEpisodeAsWatched();
-      expect(savedProgress, <int>[4]);
+      expect(savedProgress, <int>[2]);
     });
 
-    test('episode 4 in a gappy 1,2,4 list plays file 04 and records 4', () async {
-      torrentService.fileStats = <TorrentFileStat>[
-        for (int i = 1; i <= 4; i++)
-          TorrentFileStat(id: i, length: 1, path: 'Show/Show - 0$i.mkv'),
-      ];
+    test('unknown total with a list from 13 opens but records nothing', () async {
       await startCubit(
-        episodes: <JSEpisode>[
-          episodeWithNumber(1),
-          episodeWithNumber(2),
-          episodeWithNumber(4),
-        ],
-        anime: animeWithEpisodes(24),
-        videos: <ext.Video>[_videoWithUrl('magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01')],
+        episodes: doubles(13, 24),
+        anime: animeWithEpisodes(0),
+        url: 'https://x/ep.mp4',
       );
-
-      await cubitOrNull!.navigateToEpisode(2);
-
-      expect(player.mediaWrites.last, endsWith('/4'));
-      expect(cubitOrNull!.episodeNumberOf(cubitOrNull!.state.videoInfo), 4);
+      expect(cubitOrNull!.state.extensionEpisodeResults.numbering.indexOf(13), 0);
+      await cubitOrNull!.navigateToEpisode(0);
+      expect(cubitOrNull!.episodeNumberOf(cubitOrNull!.state.videoInfo), 13);
       await cubitOrNull!.markEpisodeAsWatched();
-      expect(savedProgress, <int>[4]);
+      expect(savedProgress, isEmpty);
     });
 
     test('a movie with one episode (number unset or 1) is still recorded as watched', () async {
-      for (final num number in <num>[-1, 1]) {
+      for (final double number in <double>[-1, 1]) {
         savedProgress.clear();
         player = FakePlayer();
         await startCubit(
           episodes: <JSEpisode>[episodeWithNumber(number)],
           anime: animeWithEpisodes(1),
-          videos: <ext.Video>[_videoWithUrl('https://example.com/movie.mp4')],
+          url: 'https://example.com/movie.mp4',
         );
-        torrentService.fileStats = const <TorrentFileStat>[];
-
         await cubitOrNull!.navigateToEpisode(0);
-
         expect(cubitOrNull!.episodeNumberOf(cubitOrNull!.state.videoInfo), 1);
         await cubitOrNull!.markEpisodeAsWatched();
         expect(savedProgress, <int>[1], reason: 'movie number $number must be recorded as watched');
@@ -420,33 +461,45 @@ void main() {
       }
     });
 
-    test('an extra numbered 0 is not recorded as progress', () async {
+    test('an extra numbered 0 shows its name and is not progress', () async {
       await startCubit(
-        episodes: <JSEpisode>[episodeWithNumber(0), episodeWithNumber(1)],
+        episodes: <JSEpisode>[episodeWithNumber(0, name: 'Preview'), episodeWithNumber(1)],
         anime: animeWithEpisodes(12),
-        videos: <ext.Video>[_videoWithUrl('https://example.com/extra.mp4')],
+        url: 'https://example.com/extra.mp4',
       );
-
       await cubitOrNull!.navigateToEpisode(0);
-      expect(cubitOrNull!.episodeNumberOf(cubitOrNull!.state.videoInfo), 0);
+      expect(cubitOrNull!.episodeLabelOf(cubitOrNull!.state.videoInfo), 'Preview');
       await cubitOrNull!.markEpisodeAsWatched();
       expect(savedProgress, isEmpty);
     });
 
-    test('a fractional episode shows its number and never writes progress', () async {
+    test('12 never opens 12.5 and fractional progress is not written', () async {
       await startCubit(
-        episodes: <JSEpisode>[episodeWithNumber(1), episodeWithNumber(12.5)],
+        episodes: <JSEpisode>[episodeWithNumber(12.5), episodeWithNumber(12)],
         anime: animeWithEpisodes(12),
-        videos: <ext.Video>[_videoWithUrl('https://example.com/recap.mp4')],
+        url: 'https://example.com/12.mp4',
       );
-
+      final EpisodeList list = cubitOrNull!.state.extensionEpisodeResults;
+      expect(list.numbering.indexOf(12), 1);
+      expect(list.numbering.indexOf(12.5), 0);
       await cubitOrNull!.navigateToEpisode(1);
+      expect(cubitOrNull!.episodeNumberOf(cubitOrNull!.state.videoInfo), 12);
+      await cubitOrNull!.navigateToEpisode(0);
       expect(cubitOrNull!.episodeNumberOf(cubitOrNull!.state.videoInfo), 12.5);
       await cubitOrNull!.markEpisodeAsWatched();
       expect(savedProgress, isEmpty);
     });
 
-    test('next skips another dub of the same episode and prefers the same scanlator', () async {
+    test('missing episode is not found', () async {
+      await startCubit(
+        episodes: <JSEpisode>[episodeWithNumber(1), episodeWithNumber(2), episodeWithNumber(4)],
+        anime: animeWithEpisodes(12),
+        url: 'https://example.com/ep.mp4',
+      );
+      expect(cubitOrNull!.state.extensionEpisodeResults.numbering.indexOf(3), -1);
+    });
+
+    test('dubs: next skips another dub and prefers the same scanlator', () async {
       await startCubit(
         episodes: <JSEpisode>[
           episodeWithNumber(1, scanlator: 'SubA'),
@@ -455,25 +508,96 @@ void main() {
           episodeWithNumber(2, scanlator: 'SubB'),
         ],
         anime: animeWithEpisodes(12),
-        videos: <ext.Video>[_videoWithUrl('https://example.com/ep.mp4')],
+        url: 'https://example.com/ep.mp4',
       );
-
       expect(cubitOrNull!.nextEpisodePlaylistIndex, 2);
       await cubitOrNull!.skipToNextEpisode();
       expect(cubitOrNull!.state.videoInfo.playlistIndex, 2);
       expect(cubitOrNull!.previousEpisodePlaylistIndex, 0);
     });
 
+    test('abandoned navigation: slow 12 then 3 leaves 3 as header and progress', () async {
+      final Completer<void> entered = Completer<void>();
+      final Completer<TorrentStatus?> pending = Completer<TorrentStatus?>();
+      torrentService.waitEntered = entered;
+      torrentService.pendingWait = pending;
+      await startCubit(
+        episodes: doubles(1, 12),
+        anime: animeWithEpisodes(12),
+        url: 'magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01',
+        magnetEpisodes: <double>{12},
+      );
+      final EpisodeList list = cubitOrNull!.state.extensionEpisodeResults;
+      final Future<void> slow = cubitOrNull!.navigateToEpisode(list.numbering.indexOf(12));
+      await entered.future;
+      await cubitOrNull!.navigateToEpisode(list.numbering.indexOf(3));
+      expect(cubitOrNull!.episodeNumberOf(cubitOrNull!.state.videoInfo), 3);
+      await cubitOrNull!.markEpisodeAsWatched();
+      expect(savedProgress, <int>[3]);
+      pending.complete(null);
+      await slow;
+      expect(cubitOrNull!.episodeNumberOf(cubitOrNull!.state.videoInfo), 3);
+      expect(savedProgress, <int>[3]);
+    });
+
+    testWidgets('rows for 13-24 of 12 are labelled 1-12', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1920, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await startCubit(episodes: doubles(13, 24), anime: animeWithEpisodes(12), url: 'https://x/ep.mp4', pump: false);
+      await tester.pumpWidget(ScreenUtilInit(
+        designSize: const Size(1920, 2400),
+        child: localizedApp(home: Scaffold(body: EpisodeListDrawer(cubit: cubitOrNull!))),
+      ));
+      await tester.pump();
+      await tester.pump();
+      final List<int> labels = tester.widgetList<UnyoEpisodeButton>(find.byType(UnyoEpisodeButton))
+          .map((UnyoEpisodeButton b) => b.episodeNumber)
+          .toList();
+      expect(labels, <int>[for (int i = 1; i <= 12; i++) i]);
+      await tester.pumpWidget(const SizedBox());
+      await cubitOrNull!.close();
+      cubitOrNull = null;
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('rows for a list with 12.5 never show 12.5', (WidgetTester tester) async {
+      await startCubit(
+        episodes: <JSEpisode>[episodeWithNumber(1), episodeWithNumber(2), episodeWithNumber(12.5)],
+        anime: animeWithEpisodes(12),
+        url: 'https://x/ep.mp4',
+        pump: false,
+      );
+      tester.view.physicalSize = const Size(1920, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(ScreenUtilInit(
+        designSize: const Size(1920, 2400),
+        child: localizedApp(home: Scaffold(body: EpisodeListDrawer(cubit: cubitOrNull!))),
+      ));
+      await tester.pump();
+      await tester.pump();
+      final List<int> labels = tester.widgetList<UnyoEpisodeButton>(find.byType(UnyoEpisodeButton))
+          .map((UnyoEpisodeButton b) => b.episodeNumber)
+          .toList();
+      expect(labels, isNot(contains(12.5)));
+      expect(labels, containsAll(<int>[1, 2]));
+      await tester.pumpWidget(const SizedBox());
+      await cubitOrNull!.close();
+      cubitOrNull = null;
+      await tester.pump(const Duration(seconds: 1));
+    });
+
     test('the episode-not-available notice uses the details screen message keys', () async {
       await startCubit(
         episodes: <JSEpisode>[episodeWithNumber(1), episodeWithNumber(2)],
         anime: animeWithEpisodes(12),
-        videos: <ext.Video>[_videoWithUrl('https://example.com/ep.mp4')],
+        url: 'https://example.com/ep.mp4',
       );
-
       cubitOrNull!.showEpisodeNotAvailable();
-
-      final effect = cubitOrNull!.state.effects.whereType<ShowSnackbarEffect>().last;
+      final ShowSnackbarEffect effect = cubitOrNull!.state.effects.whereType<ShowSnackbarEffect>().last;
       expect(effect.titleKey, 'error_extension_error_title');
       expect(effect.messageKey, 'error_only_n_episodes_found');
       expect(effect.messageArgs?['count'], '2');

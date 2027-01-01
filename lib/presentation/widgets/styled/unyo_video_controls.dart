@@ -16,7 +16,7 @@ import 'package:unyo/core/services/video/up_next_window.dart';
 import 'package:unyo/core/services/video/video_service.dart';
 import 'package:unyo/domain/entities/extension/track.dart' as ext;
 import 'package:unyo/domain/entities/media/episode_info.dart';
-import 'package:unyo/domain/utils/episode_index.dart';
+import 'package:unyo/domain/utils/episode_numbering.dart';
 import 'package:unyo/presentation/drawers/episode_list_drawer.dart';
 import 'package:unyo/presentation/video/video_player_interaction.dart';
 import 'package:unyo/presentation/widgets/styled/unyo_fade_overlay.dart';
@@ -271,27 +271,14 @@ class _UnyoVideoControlsState extends State<UnyoVideoControls> with TickerProvid
     final EpisodeInfo? info = _episodeInfoForNumber(state, nextNumber);
     return upNextEpisodeLabel(
       episodeTitle: info?.title.userPreferred,
-      episodeNumber: nextNumber?.toInt(),
+      episodeNumber: nextNumber == null ? null : int.tryParse(EpisodeNumbering.format(nextNumber)),
     );
   }
 
   num? _nextEpisodeNumber(VideoState state, int nextIndex) {
     if (nextIndex < 0) return null;
-    final int knownEpisodeCount = EpisodeIndex.knownCount(
-      totalEpisodes: state.selectedAnime.episodes,
-      nextAiringEpisode: state.selectedAnime.nextAiringEpisode.episode,
-    ) ?? 0;
-    if (state.extensionEpisodeResults.length > nextIndex) {
-      final num number = EpisodeIndex.episodeNumberAt(
-        state.extensionEpisodeResults
-            .map((episode) => episode.getEpisode_number())
-            .toList(growable: false),
-        nextIndex,
-        knownEpisodeCount: knownEpisodeCount > 0 ? knownEpisodeCount : null,
-      );
-      if (number > 0) return number;
-    }
-    return nextIndex + 1;
+    final num number = state.extensionEpisodeResults.numbering.numberAt(nextIndex);
+    return number > 0 ? number : null;
   }
 
   EpisodeInfo? _episodeInfoForNumber(VideoState state, num? episodeNumber) {

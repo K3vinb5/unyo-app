@@ -703,6 +703,72 @@ void main() {
       }
     });
 
+    test('sends only the valid btih under a lowercase xt', () async {
+      final video.Video media = magnetVideo(
+        'magnet:?XT=urn:btih:abcdef0123456789abcdef0123456789abcdef01&btmh=1220abcdef&dn=Show',
+      );
+      final VideoService service = serviceWithVideo(media);
+      await service.changeVideo(
+        video: media,
+        alternativeVideos: <video.Video>[media],
+        videoIndex: 0,
+        episodeIndex: 0,
+      );
+      expect(torrentService.addedLinks.last, 'magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01');
+    });
+
+    test('with no file list errors for a multi-episode title and uses file 1 for a movie', () async {
+      torrentService.status = TorrentStatusModel(
+        hash: 'ABCDEF0123456789ABCDEF0123456789ABCDEF01',
+        name: 'Show',
+        title: 'Show',
+        poster: '',
+        category: '',
+        stat: 1,
+        fileStats: const <TorrentFileStat>[],
+      );
+      final video.Video media = magnetVideo('magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01');
+      final VideoService multi = serviceWithVideo(media);
+      await multi.changeVideo(
+        video: media,
+        alternativeVideos: <video.Video>[media],
+        videoIndex: 0,
+        episodeIndex: 1,
+        episodeCount: 12,
+        episodeNumber: 2,
+      );
+      expect(errors.single, isNot(contains('Instance of')));
+      expect(errors.single.toLowerCase(), contains('torrent files'));
+
+      errors.clear();
+      player.mediaWrites.clear();
+      final VideoService movie = serviceWithVideo(media);
+      await movie.changeVideo(
+        video: media,
+        alternativeVideos: <video.Video>[media],
+        videoIndex: 0,
+        episodeIndex: 0,
+        episodeCount: 1,
+        episodeNumber: 1,
+      );
+      expect(errors, isEmpty);
+      expect(player.mediaWrites.last, endsWith('/1'));
+    });
+
+    test('surfaces an empty server error with a fallback text', () async {
+      torrentService.addError = HttpServerException(500, '');
+      final video.Video media = magnetVideo('magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01');
+      final VideoService service = serviceWithVideo(media);
+      await service.changeVideo(
+        video: media,
+        alternativeVideos: <video.Video>[media],
+        videoIndex: 0,
+        episodeIndex: 0,
+      );
+      expect(errors.single.trim(), isNotEmpty);
+      expect(errors.single, isNot(contains('Instance of')));
+    });
+
     test('surfaces the server error message instead of Instance of', () async {
       torrentService.addError = HttpServerException(500, 'TorrServer rejected the torrent');
       final video.Video media = magnetVideo(

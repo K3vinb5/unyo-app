@@ -70,6 +70,12 @@ class EpisodeNumbering {
 
   static num _normalize(num number) => _isWhole(number) ? number.toInt() : number;
 
+  /// Formats an episode number without a trailing `.0` for whole values.
+  static String format(num number) {
+    final num normalized = _normalize(number);
+    return '$normalized';
+  }
+
   /// The title's episode number of the entry at [index]; 0 for extras and for
   /// an [index] outside the list.
   num numberAt(int index) {

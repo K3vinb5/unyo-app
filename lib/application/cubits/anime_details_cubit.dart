@@ -53,7 +53,7 @@ import 'package:unyo/core/services/media/media_id_service.dart';
 import 'package:unyo/core/services/media/media_link_candidate.dart';
 import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/core/services/media/media_link_proposal.dart';
-import 'package:unyo/domain/utils/episode_index.dart';
+import 'package:unyo/domain/utils/episode_list.dart';
 import 'package:unyo/domain/entities/media/media_character.dart';
 import 'package:unyo/presentation/dialogs/anime_details_media_entry_dialog.dart';
 import 'package:unyo/presentation/dialogs/character_dialog.dart';
@@ -155,7 +155,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
           animeServerDialogLoading: false,
           extensionAnimeResults: [],
           selectedAnimeResultIndex: 0,
-          extensionEpisodeResults: [],
+          extensionEpisodeResults: EpisodeList.empty,
           extensionVideoResults: [],
         ),
       ) {
@@ -229,7 +229,12 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
     if (isSameTitle) {
       // A repeated emission of the same id is just an echo: refetch what the
       // page already shows, but clear nothing — the resolved state stays.
-      emit(state.copyWith(selectedAnime: anime));
+      final EpisodeList previous = state.extensionEpisodeResults;
+      final EpisodeList rebuilt = previous.withTotal(anime.episodes);
+      emit(state.copyWith(selectedAnime: anime, extensionEpisodeResults: rebuilt));
+      if (!identical(rebuilt, previous)) {
+        _selectedEpisodesNotifier.updateSelectedEpisodes(rebuilt);
+      }
       _getAnimeDetails(state.loggedUser, anime);
       _getEpisodesDetails(state.loggedUser, anime);
       return;
@@ -248,7 +253,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
       selectedExtension: null,
       extensionAnimeResults: [],
       selectedAnimeResultIndex: 0,
-      extensionEpisodeResults: [],
+      extensionEpisodeResults: EpisodeList.empty,
       extensionVideoResults: [],
       animeServerDialogReady: false,
       episodesInfo: const <EpisodeInfo>[],
@@ -431,14 +436,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
       // Episode buttons pass the episode number they are labelled with; the
       // extension list does not have to start at 1 or be contiguous, so that
       // number has to be resolved against it instead of used as a position.
-      int resolvedEpisodeIndex = EpisodeIndex.resolveExtensionEpisodeIndex(
-        state.extensionEpisodeResults,
-        episodeNumber,
-        knownEpisodeCount: EpisodeIndex.knownCount(
-          totalEpisodes: state.selectedAnime.episodes,
-          nextAiringEpisode: state.selectedAnime.nextAiringEpisode.episode,
-        ),
-      );
+      final int resolvedEpisodeIndex = state.extensionEpisodeResults.numbering.indexOf(episodeNumber);
       if (resolvedEpisodeIndex < 0) {
         _logger.w("Episode $episodeNumber is not part of the extension episode results.");
         showSnackBarEffect(
@@ -942,8 +940,9 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
       if (isClosed || state.selectedAnime.id != requestedAnimeId) return false;
       if (episodeResults.isNotEmpty) {
         List<JSEpisode> sortedEpisodes = episodeResults.sorted((animeEpisode1, animeEpisode2) => animeEpisode1.getEpisode_number().compareTo(animeEpisode2.getEpisode_number()));
-        emit(state.copyWith(extensionEpisodeResults: sortedEpisodes));
-        _selectedEpisodesNotifier.updateSelectedJSEpisodes(sortedEpisodes);
+        final EpisodeList list = EpisodeList.fromEpisodes(sortedEpisodes, total: state.selectedAnime.episodes);
+        emit(state.copyWith(extensionEpisodeResults: list));
+        _selectedEpisodesNotifier.updateSelectedEpisodes(list);
         return true;
       } else {
         showSnackBarEffect(

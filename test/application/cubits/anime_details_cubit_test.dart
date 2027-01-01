@@ -42,6 +42,7 @@ import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/domain/repositories/media_id_cache.dart';
 import 'package:unyo/presentation/drawers/anime_server_selection_drawer.dart';
 
+import 'package:unyo/domain/utils/episode_list.dart';
 import '../../core/di/locator.dart' show setupTestLocator;
 
 class MockBuildContext extends Mock implements BuildContext {}
@@ -128,9 +129,11 @@ void main() {
     TestWidgetsFlutterBinding.ensureInitialized();
     registerFallbackValue(UserModel.empty());
     registerFallbackValue(ExtensionModel.empty());
+    registerFallbackValue(EpisodeList.empty);
     registerFallbackValue(AnimeModel.empty());
     registerFallbackValue(MediaListEntryModel.empty());
     registerFallbackValue(MockJSAnime());
+    registerFallbackValue(EpisodeList.empty);
     registerFallbackValue(MockJSEpisode());
   });
 
@@ -257,7 +260,7 @@ void main() {
         (_) async => <JSEpisode>[episodeWithNumber(13), episodeWithNumber(14)],
       );
       when(() => extensionNotifier.updateSelectedExtension(any())).thenReturn(null);
-      when(() => episodesNotifier.updateSelectedJSEpisodes(any())).thenReturn(null);
+      when(() => episodesNotifier.updateSelectedEpisodes(any())).thenReturn(null);
       when(() => mediaListEntryNotifier.updateSelectedMediaListEntry(any())).thenReturn(null);
       when(() => episodesInfoNotifier.updateSelectedEpisodeInfo(any())).thenReturn(null);
       when(() => animeRepository.getAnimeDetails(any(), any(), service: any(named: 'service')))
@@ -376,7 +379,7 @@ void main() {
       when(() => episodesInfoNotifier.updateSelectedEpisodeInfo(any())).thenReturn(null);
       when(() => mediaListEntryNotifier.updateSelectedMediaListEntry(any())).thenReturn(null);
       when(() => extensionNotifier.updateSelectedExtension(any())).thenReturn(null);
-      when(() => episodesNotifier.updateSelectedJSEpisodes(any())).thenReturn(null);
+      when(() => episodesNotifier.updateSelectedEpisodes(any())).thenReturn(null);
       when(() => extensionRepository.getInstalledAnimeExtensions(any()))
           .thenAnswer((_) async => <Extension>{testExtension});
 
@@ -1053,7 +1056,7 @@ void main() {
       when(() => episodesInfoNotifier.updateSelectedEpisodeInfo(any())).thenReturn(null);
       when(() => mediaListEntryNotifier.updateSelectedMediaListEntry(any())).thenReturn(null);
       when(() => extensionNotifier.updateSelectedExtension(any())).thenReturn(null);
-      when(() => episodesNotifier.updateSelectedJSEpisodes(any())).thenReturn(null);
+      when(() => episodesNotifier.updateSelectedEpisodes(any())).thenReturn(null);
       when(() => userRepository.updateUserInfo(any())).thenAnswer((_) async {});
       when(() => extensionRepository.getInstalledAnimeExtensions(any())).thenAnswer(
         (_) => pendingExtensions?.future ?? Future.value(installedExtensions ?? <Extension>{testExtension}),

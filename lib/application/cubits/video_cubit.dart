@@ -31,7 +31,7 @@ import 'package:unyo/core/enums/video_display_mode.dart';
 import 'package:unyo/core/services/video/skip_window.dart';
 import 'package:unyo/core/services/video/video_display_mode_store.dart';
 import 'package:unyo/core/services/video/video_service.dart';
-import 'package:unyo/domain/utils/episode_index.dart';
+import 'package:unyo/domain/utils/episode_list.dart';
 import 'package:unyo/domain/repositories/anime_repository.dart';
 import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/data/repositories/extension_repository_aniyomi.dart';
@@ -54,7 +54,7 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
 
   /// Per-user persistence for the video display mode (WP #114).
   final VideoDisplayModeStore _videoDisplayModeStore;
-  final VideoService Function(VideoInfo videoInfo, num episodeNumber)? _videoServiceFactory;
+  final VideoService Function(VideoInfo videoInfo, int episodeCount, num episodeNumber, num? extensionNumber)? _videoServiceFactory;
   final Future<List<ext.Video>> Function(Extension?, JSEpisode?)? _videoListLoader;
   final PlaybackSession Function()? _playbackSessionFactory;
   final Future<List<CastDevice>> Function()? _castDevicesLoader;
@@ -74,7 +74,7 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
   late StreamSubscription<List<EpisodeInfo>> _episodeInfoSubscription;
   late StreamSubscription<MediaListEntry> _mediaListEntrySubscription;
   late StreamSubscription<Extension> _selectedExtensionSubscription;
-  late StreamSubscription<List<JSEpisode>> _selectedEpisodesSubscription;
+  late StreamSubscription<EpisodeList> _selectedEpisodesSubscription;
 
   // Services
   late VideoService _videoService;
@@ -85,6 +85,7 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
   bool _videoServiceInitialized = false;
   Timer? _videoReadyTimer;
   Timer? _updateMediaEntryTimer;
+  int _episodeNavigationGeneration = 0;
 
   // OS media integration (MPRIS / Now Playing). One session for the whole
   // screen lifetime; the player lifetime stays with VideoService.
@@ -104,7 +105,7 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
     this._animeRepository,
     this._reloadNotifier,
     this._videoDisplayModeStore, {
-    @visibleForTesting VideoService Function(VideoInfo videoInfo, num episodeNumber)? videoServiceFactory,
+    @visibleForTesting VideoService Function(VideoInfo videoInfo, int episodeCount, num episodeNumber, num? extensionNumber)? videoServiceFactory,
     @visibleForTesting Future<List<ext.Video>> Function(Extension?, JSEpisode?)? videoListLoader,
     @visibleForTesting PlaybackSession Function()? playbackSessionFactory,
     @visibleForTesting Future<List<CastDevice>> Function()? castDevicesLoader,
@@ -118,7 +119,7 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
           videoInfo: VideoInfoModel.empty(),
           selectedAnime: AnimeModel.empty(),
           selectedExtension: ExtensionModel.empty(),
-          extensionEpisodeResults: [],
+          extensionEpisodeResults: EpisodeList.empty,
           episodesInfo: [],
           episodesLoaded: false,
           mediaListEntry: MediaListEntryModel.empty(),
@@ -165,18 +166,10 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
 
   void _init() {
     _loggedUserSubscription = _loggedUserNotifier.userStream.listen((loggedUser) {
-      // The display mode is a per-user setting: seed it from whoever is logged
-      // in (default Fit for a new user) so the button's icon is derived, never
-      // mirrored in widget state.
       emit(state.copyWith(
         loggedUser: loggedUser,
         videoDisplayMode: loggedUser.settings.videoDisplayMode,
       ));
-    });
-    _videoInfoSubscription = _videoInfoNotifier.videoInfoStream.listen((videoInfo) {
-      _initializeVideoService(videoInfo);
-      _videoInfoSubscription.cancel();
-      _initVideoMetadata(videoInfo);
     });
     _selectedAnimeSubscription = _selectedAnimeNotifier.animeStream.listen((selectedAnime) {
       emit(state.copyWith(selectedAnime: selectedAnime));
@@ -190,10 +183,20 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
     _selectedExtensionSubscription = _selectedExtensionNotifier.extensionStream.listen((selectedExtension) {
       emit(state.copyWith(selectedExtension: selectedExtension));
     });
-    _selectedEpisodesSubscription = _selectedEpisodesNotifier.episodesStream.listen((
-      extensionEpisodeResults,
-    ) {
-      emit(state.copyWith(extensionEpisodeResults: extensionEpisodeResults));
+    _selectedEpisodesSubscription = _selectedEpisodesNotifier.episodesStream.listen((EpisodeList list) {
+      emit(state.copyWith(extensionEpisodeResults: list));
+    });
+    // Subscribe to video info last so list and anime are already present, and
+    // read the notifiers' current values as well for a synchronous open.
+    _videoInfoSubscription = _videoInfoNotifier.videoInfoStream.listen((videoInfo) {
+      final EpisodeList list = _selectedEpisodesNotifier.currentEpisodes;
+      final Anime anime = _selectedAnimeNotifier.currentAnime;
+      if (state.extensionEpisodeResults != list || state.selectedAnime != anime) {
+        emit(state.copyWith(extensionEpisodeResults: list, selectedAnime: anime));
+      }
+      _initializeVideoService(videoInfo);
+      _videoInfoSubscription.cancel();
+      _initVideoMetadata(videoInfo);
     });
     _getAvailableCastDevices();
   }
@@ -208,14 +211,20 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
       _videoService.dispose();
       _logger.d("Previous VideoService disposed.");
     }
-    final num episodeNumber = episodeNumberOf(videoInfo);
-    _videoService = _videoServiceFactory?.call(videoInfo, episodeNumber) ??
+    final EpisodeList list = state.extensionEpisodeResults;
+    final int index = videoInfo.playlistIndex;
+    final int episodeCount = list.length;
+    final num episodeNumber = list.numbering.numberAt(index);
+    final num? extensionNumber = list.numbering.extensionNumberAt(index);
+    _videoService = _videoServiceFactory?.call(videoInfo, episodeCount, episodeNumber, extensionNumber) ??
         VideoService(
           video: videoInfo.currentVideo,
           alternativeVideos: videoInfo.alternativeVideos,
           videoIndex: videoInfo.videoIndex,
-          episodeIndex: videoInfo.playlistIndex,
+          episodeIndex: index,
+          episodeCount: episodeCount,
           episodeNumber: episodeNumber,
+          extensionNumber: extensionNumber,
           onErrorCallback: _handleVideoError,
         );
     _videoService.setPreventSleep(true);
@@ -254,13 +263,13 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
     final session = _playbackSession;
     if (session == null) return;
     final animeTitle = state.selectedAnime.title.userPreferred;
-    final num episode = episodeNumberOf(videoInfo);
+    final String label = episodeLabelOf(videoInfo);
     final cover = state.selectedAnime.coverImage;
     _publishedDuration = duration;
     session.publishMetadata(
       PlaybackMetadata(
-        id: 'unyo-${state.selectedAnime.id}-ep$episode',
-        title: 'Episode $episode',
+        id: 'unyo-${state.selectedAnime.id}-ep$label',
+        title: 'Episode $label',
         artist: animeTitle,
         album: animeTitle,
         artUri: cover.isEmpty ? null : Uri.tryParse(cover),
@@ -271,41 +280,19 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
 
   /// Episode number shown and saved as progress for [videoInfo]. The extension
   /// list may hold extras, so the position in it is not always the number.
-  num episodeNumberOf(VideoInfo videoInfo) => EpisodeIndex.episodeNumberAt(
-        state.extensionEpisodeResults
-            .map((JSEpisode episode) => episode.getEpisode_number())
-            .toList(growable: false),
-        videoInfo.playlistIndex,
-        knownEpisodeCount: EpisodeIndex.knownCount(
-          totalEpisodes: state.selectedAnime.episodes,
-          nextAiringEpisode: state.selectedAnime.nextAiringEpisode.episode,
-        ),
-      );
+  num episodeNumberOf(VideoInfo videoInfo) =>
+      state.extensionEpisodeResults.numbering.numberAt(videoInfo.playlistIndex);
 
-  int? get _knownEpisodeCount => EpisodeIndex.knownCount(
-        totalEpisodes: state.selectedAnime.episodes,
-        nextAiringEpisode: state.selectedAnime.nextAiringEpisode.episode,
-      );
+  /// Display label for the header and OS media title.
+  String episodeLabelOf(VideoInfo videoInfo) =>
+      state.extensionEpisodeResults.labelAt(videoInfo.playlistIndex);
 
-  /// The playlist index of the next distinct episode number, skipping other
-  /// dubs of the same episode.
-  int? get nextEpisodePlaylistIndex => EpisodeIndex.adjacentEpisodeIndex(
-        state.extensionEpisodeResults,
-        state.videoInfo.playlistIndex,
-        knownEpisodeCount: _knownEpisodeCount,
-        forward: true,
-      );
+  int? get nextEpisodePlaylistIndex =>
+      state.extensionEpisodeResults.adjacentTo(state.videoInfo.playlistIndex, forward: true);
 
-  /// The playlist index of the previous distinct episode number.
-  int? get previousEpisodePlaylistIndex => EpisodeIndex.adjacentEpisodeIndex(
-        state.extensionEpisodeResults,
-        state.videoInfo.playlistIndex,
-        knownEpisodeCount: _knownEpisodeCount,
-        forward: false,
-      );
+  int? get previousEpisodePlaylistIndex =>
+      state.extensionEpisodeResults.adjacentTo(state.videoInfo.playlistIndex, forward: false);
 
-  /// OS "next": advance one episode in the list. MPRIS hardcodes CanGoNext to
-  /// true, so the bounds check has to live here.
   Future<void> skipToNextEpisode() async {
     final int? next = nextEpisodePlaylistIndex;
     if (next == null) {
@@ -315,7 +302,6 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
     await navigateToEpisode(next);
   }
 
-  /// OS "previous": go back one episode in the list.
   Future<void> skipToPreviousEpisode() async {
     final int? previous = previousEpisodePlaylistIndex;
     if (previous == null) {
@@ -336,18 +322,21 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
     );
   }
 
-  Future<void> _selectNewEpisode(VideoInfo videoInfo) async {
+  Future<void> _selectNewEpisode(VideoInfo videoInfo, int generation) async {
     _logger.i("Selecting new episode: Index ${videoInfo.playlistIndex}");
+    final EpisodeList list = state.extensionEpisodeResults;
+    final int index = videoInfo.playlistIndex;
     await _videoService.changeVideo(
       video: videoInfo.currentVideo,
       alternativeVideos: videoInfo.alternativeVideos,
       videoIndex: videoInfo.videoIndex,
-      episodeIndex: videoInfo.playlistIndex,
-      episodeNumber: episodeNumberOf(videoInfo),
+      episodeIndex: index,
+      episodeCount: list.length,
+      episodeNumber: list.numbering.numberAt(index),
+      extensionNumber: list.numbering.extensionNumberAt(index),
     );
-    if (isClosed) return;
+    if (isClosed || generation != _episodeNavigationGeneration) return;
     emit(state.copyWith(videoInfo: videoInfo));
-    // Episode changed: new title + a duration we no longer know -> republish.
     _attachPlaybackSession(videoInfo);
     _initVideoMetadata(videoInfo);
     _logger.i("VideoService updated for new episode.");
@@ -355,10 +344,12 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
 
   Future<void> _getAniskipSkipTimes(Anime selectedAnime, VideoInfo videoInfo) async {
     if (isClosed) return;
+    final num episode = episodeNumberOf(videoInfo);
+    if (episode <= 0 || episode != episode.truncate()) return;
     double formattedDuration = selectedAnime.duration > 0 ? selectedAnime.duration * 60 : 24 * 60;
     ApiResponse<AniskipTimesEntity> aniskipResponse =
       await _httpService.get(
-          "${config.aniskiBaseEndpoint}/v2/skip-times/${selectedAnime.idMal}/${episodeNumberOf(videoInfo)}?types=op&types=ed&episodeLength=$formattedDuration",
+          "${config.aniskiBaseEndpoint}/v2/skip-times/${selectedAnime.idMal}/${episode.toInt()}?types=op&types=ed&episodeLength=$formattedDuration",
           fromJson: AniskipTimesEntity.fromJson
       );
     if (isClosed) return;
@@ -476,7 +467,7 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
   void _sendMediaToCastSession(CastSession session) {
     final video = state.videoInfo.currentVideo;
     final anime = state.selectedAnime;
-    final num episodeNumber = episodeNumberOf(state.videoInfo);
+    final String episodeNumber = episodeLabelOf(state.videoInfo);
 
     // Determine the content type based on the video URL
     final contentType = _getContentType(video.videoUrl);
@@ -581,11 +572,12 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
 
   Future<void> navigateToEpisode(int episodeIndex) async {
     if (episodeIndex < 0 || episodeIndex >= state.extensionEpisodeResults.length) {
-      // Rendered rows can outnumber the extension list (extra metadata rows,
-      // WP #115); a row without an extension episode has nothing to play.
       _logger.w("Episode index $episodeIndex is outside the extension list (${state.extensionEpisodeResults.length} episodes)");
       return;
     }
+    final int generation = ++_episodeNavigationGeneration;
+    _videoReadyTimer?.cancel();
+    _updateMediaEntryTimer?.cancel();
     try {
       _logger.i("Navigating to episode index: $episodeIndex");
       _videoService.resetService();
@@ -594,14 +586,16 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
         state.selectedExtension,
         state.extensionEpisodeResults[episodeIndex],
       );
+      if (isClosed || generation != _episodeNavigationGeneration) return;
       VideoInfo videoInfo = VideoInfoModel(
         currentVideo: alternativeVideos[currentVideoInfo.videoIndex],
         alternativeVideos: alternativeVideos,
         videoIndex: currentVideoInfo.videoIndex,
         playlistIndex: episodeIndex,
       );
-      await _selectNewEpisode(videoInfo);
+      await _selectNewEpisode(videoInfo, generation);
     } catch (e, stackTrace) {
+      if (isClosed || generation != _episodeNavigationGeneration) return;
       logger.e("Error navigating to episode $e", stackTrace: stackTrace);
       handleError("Error navigating to episode", stackTrace: stackTrace);
     }
@@ -690,14 +684,9 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
 
   @visibleForTesting
   Future<void> markEpisodeAsWatched() async {
-    final num episode = episodeNumberOf(state.videoInfo);
-    if (episode < 1 || episode != episode.truncate()) {
-      _logger.d("Episode $episode is not a whole list episode; not list progress.");
-      return;
-    }
-    final int watchedThrough = episode.toInt();
-    if (watchedThrough < 1) {
-      _logger.d("Extras such as a preview are not list progress.");
+    final int? watchedThrough = state.extensionEpisodeResults.numbering.progressAt(state.videoInfo.playlistIndex);
+    if (watchedThrough == null) {
+      _logger.d("Episode at index ${state.videoInfo.playlistIndex} is not list progress.");
       return;
     }
     if (state.mediaListEntry.progress >= watchedThrough) {
