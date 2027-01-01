@@ -88,6 +88,12 @@ void main() {
     final List<TorrentFileStat> list = files(<String>['Show - 05 - 12 Angry Men.mkv', 'Show - 06 - Rain.mkv']);
     expect(pick(list, 5), 1);
     expect(() => pick(list, 12), throwsFormatException);
+    expect(pick(files(<String>['Show - 04 - Rain.mkv', 'Show - 05 - A Special Day.mkv']), 5), 2);
+  });
+
+  test('a double episode is found by either number', () {
+    final List<TorrentFileStat> list = files(<String>['Show S01E01-E02.mkv', 'Show S01E03.mkv']);
+    expect(<int>[pick(list, 1), pick(list, 2), pick(list, 3)], <int>[1, 1, 2]);
   });
 
   test('a movie plays its largest video', () {

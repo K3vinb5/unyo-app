@@ -543,13 +543,13 @@ class _UnyoVideoControlsState extends State<UnyoVideoControls> with TickerProvid
                                                     tooltip: context.tr('video_select_video_server'),
                                                     icon: const Icon(Icons.dns_rounded, size: 27),
                                                     onSelected: (int index) {
-                                                      widget.videoService.swapVideoUrl(index);
+                                                      context.read<VideoCubit>().selectVideoServer(index);
                                                       _interaction.reveal();
                                                       setState(() {});
                                                     },
-                                                    itemBuilder: (BuildContext context) => state
-                                                        .videoInfo
-                                                        .alternativeVideos
+                                                    itemBuilder: (BuildContext _) => context
+                                                        .read<VideoCubit>()
+                                                        .selectableServers
                                                         .mapIndexed(
                                                           (index, video) => PopupMenuItem<int>(
                                                         value: index,

@@ -35,17 +35,33 @@ class TorrentFileSelector {
   static String _baseName(TorrentFileStat file) =>
       path.posix.basenameWithoutExtension(file.path).toLowerCase().replaceAll('_', ' ');
 
-  /// The episode numbers [file] may stand for, the most likely one first.
-  static List<num> _numbersIn(TorrentFileStat file) {
+  static String _cleanName(TorrentFileStat file) {
     final String base = _baseName(file);
-    String name = base.replaceAll(_noise, ' ');
+    final String name = base.replaceAll(_noise, ' ');
     // Scene names use dots for spaces.
-    if (!base.contains(' ')) name = name.replaceAll('.', ' ');
+    return base.contains(' ') ? name : name.replaceAll('.', ' ');
+  }
+
+  /// Whether the words before the last number name a special. What follows is
+  /// the episode's own title ("05 - A Special Day").
+  static bool _isSpecial(TorrentFileStat file) {
+    final String name = _cleanName(file);
+    final Iterable<RegExpMatch> numbers = RegExp(r'\d+').allMatches(name);
+    return _special.hasMatch(numbers.isEmpty ? name : name.substring(0, numbers.last.end));
+  }
+
+  /// The episode numbers [file] may stand for, the most likely one first.
+  /// Explicit forms can name several, as in S01E01-E02.
+  static ({bool isExplicit, List<num> values}) _numbersIn(TorrentFileStat file) {
+    final String name = _cleanName(file);
     final Iterable<RegExpMatch> explicit = _explicit.allMatches(name);
-    return (explicit.isNotEmpty ? explicit : _bare.allMatches(name))
-        .map((RegExpMatch match) => num.parse(match.group(1)!))
-        .where((num number) => number > 0)
-        .toList();
+    return (
+      isExplicit: explicit.isNotEmpty,
+      values: (explicit.isNotEmpty ? explicit : _bare.allMatches(name))
+          .map((RegExpMatch match) => num.parse(match.group(1)!))
+          .where((num number) => number > 0)
+          .toList(),
+    );
   }
 
   /// Returns the id of the file for an episode. [files] must not be empty.
@@ -77,13 +93,14 @@ class TorrentFileSelector {
     }
 
     final List<TorrentFileStat> episodes =
-        all.where((TorrentFileStat file) => !_special.hasMatch(_baseName(file))).toList(growable: false);
+        all.where((TorrentFileStat file) => !_isSpecial(file)).toList(growable: false);
     // An OVA series consists of nothing else.
     final List<TorrentFileStat> videos = episodes.isEmpty ? all : episodes;
 
-    final List<List<num>> numbers = <List<num>>[
+    final List<({bool isExplicit, List<num> values})> parsed = <({bool isExplicit, List<num> values})>[
       for (final TorrentFileStat video in videos) _numbersIn(video),
     ];
+    final List<List<num>> numbers = <List<num>>[for (final parse in parsed) parse.values];
     // A number in every name belongs to the title ("Kaiju No. 8"). Only one
     // occurrence goes, because episode 8 of that title carries it twice.
     final Set<num> shared = videos.length == 1
@@ -101,7 +118,7 @@ class TorrentFileSelector {
       final List<int> matches = <int>[
         for (int i = 0; i < videos.length; i++)
           // Later numbers belong to the episode's title ("05 - 12 Angry Men").
-          if (numbers[i].firstOrNull == wanted) i,
+          if (parsed[i].isExplicit ? numbers[i].contains(wanted) : numbers[i].firstOrNull == wanted) i,
       ];
       if (matches.length == 1) return videos[matches.single].id;
       if (matches.contains(positioned)) return videos[positioned!].id;

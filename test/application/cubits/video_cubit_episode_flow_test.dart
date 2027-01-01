@@ -313,7 +313,7 @@ void main() {
         if (withoutVideos.contains(number)) return <ext.Video>[];
         final bool wantsMagnet = url.startsWith('magnet:') &&
             (magnetEpisodes == null || magnetEpisodes.contains(number));
-        if (wantsMagnet) return <ext.Video>[_videoWithUrl(url)];
+        if (wantsMagnet) return <ext.Video>[_videoWithUrl(url), _videoWithUrl('https://example.com/b$number.mp4')];
         return <ext.Video>[_videoWithUrl('https://example.com/ep$number.mp4')];
       },
       playbackSessionFactory: () => NoopPlaybackSession(),
@@ -558,6 +558,54 @@ void main() {
       expect(cubitOrNull!.episodeNumberOf(cubitOrNull!.state.videoInfo), 11);
       await cubitOrNull!.markEpisodeAsWatched();
       expect(savedProgress, <int>[11]);
+    });
+
+    test('switching server while an episode loads plays and records that episode', () async {
+      final Completer<void> entered = Completer<void>();
+      final Completer<TorrentStatus?> pending = Completer<TorrentStatus?>();
+      torrentService.waitEntered = entered;
+      torrentService.pendingWait = pending;
+      await startCubit(
+        episodes: doubles(1, 12),
+        anime: animeWithEpisodes(12),
+        url: 'magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01',
+        playlistIndex: 11,
+        magnetEpisodes: <double>{3},
+      );
+      final Future<void> slow = cubitOrNull!.navigateToEpisode(2);
+      await entered.future;
+      expect(cubitOrNull!.selectableServers, hasLength(2));
+      await cubitOrNull!.selectVideoServer(1);
+      pending.complete(null);
+      await slow;
+      expect(player.mediaWrites, <String>['https://example.com/b3.0.mp4']);
+      expect(cubitOrNull!.episodeNumberOf(cubitOrNull!.state.videoInfo), 3);
+      expect(cubitOrNull!.state.videoInfo.videoIndex, 1);
+      await cubitOrNull!.markEpisodeAsWatched();
+      expect(savedProgress, <int>[3]);
+    });
+
+    test('a failing second server of a loading episode leaves the old episode', () async {
+      final Completer<void> entered = Completer<void>();
+      final Completer<TorrentStatus?> pending = Completer<TorrentStatus?>();
+      torrentService.waitEntered = entered;
+      torrentService.pendingWait = pending;
+      await startCubit(
+        episodes: doubles(1, 12),
+        anime: animeWithEpisodes(12),
+        url: 'magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01',
+        playlistIndex: 11,
+        magnetEpisodes: <double>{3},
+      );
+      final Future<void> slow = cubitOrNull!.navigateToEpisode(2);
+      await entered.future;
+      final Future<void> again = cubitOrNull!.selectVideoServer(0);
+      pending.complete(null);
+      await Future.wait(<Future<void>>[slow, again]);
+      expect(player.mediaWrites, isEmpty);
+      expect(cubitOrNull!.episodeNumberOf(cubitOrNull!.state.videoInfo), 12);
+      await cubitOrNull!.markEpisodeAsWatched();
+      expect(savedProgress, <int>[12]);
     });
 
     test('a slow episode never starts after a later choice without videos', () async {
