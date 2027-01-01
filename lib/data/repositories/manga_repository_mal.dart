@@ -5,6 +5,8 @@ import 'package:logger/logger.dart';
 import 'package:unyo/core/di/locator.dart';
 import 'package:unyo/core/enums/service.dart';
 import 'package:unyo/core/services/api/mal/mal_user_rate_service.dart';
+import 'package:unyo/core/services/media/media_id_service.dart';
+import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/data/models/mal/media/mal_list_status_policy.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/data/repositories/repository_mixin.dart';
@@ -38,16 +40,25 @@ class MangaRepositoryMal with RepositoryMixin implements MangaRepository {
   Future<MediaListEntry> updateMediaListEntry(
     MediaListEntry newMediaListEntry,
     Manga selectedManga,
-    User loggedUser,
-  ) async {
+    User loggedUser, {
+    String? previousStatus,
+  }) async {
     _logger.i("Updating Media List Entry to $newMediaListEntry on MyAnimeList");
     final MalUserModel? account = _malAccount(loggedUser);
     if (account == null) return MediaListEntryModel.empty();
+    final int? targetId = MediaIdService.mangaNativeIdFromRecord(selectedManga, Service.mal);
+    if (targetId == null) {
+      throw MediaLinkUnresolvedException(
+        "No verified MyAnimeList id for manga ${selectedManga.title.userPreferred} "
+        "(${selectedManga.id}); skipping the write instead of guessing",
+      );
+    }
     return _userRateService.updateEntry(
       user: account,
-      targetId: selectedManga.id,
+      targetId: targetId,
       target: MalListTarget.manga,
       entry: newMediaListEntry,
+      previousStatus: previousStatus,
     );
   }
 
@@ -61,9 +72,11 @@ class MangaRepositoryMal with RepositoryMixin implements MangaRepository {
     _logger.i("Fetching User Media List Entry from MyAnimeList for ${selectedManga.title.userPreferred}");
     final MalUserModel? account = _malAccount(loggedUser);
     if (account == null) return MediaListEntryModel.empty();
+    final int? targetId = MediaIdService.mangaNativeIdFromRecord(selectedManga, Service.mal);
+    if (targetId == null) return MediaListEntryModel.empty();
     return _userRateService.getEntry(
       user: account,
-      targetId: selectedManga.id,
+      targetId: targetId,
       target: MalListTarget.manga,
     );
   }

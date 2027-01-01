@@ -11,6 +11,7 @@ import 'package:unyo/core/di/locator.dart' show sl;
 import 'package:unyo/core/services/api/mal/mal_auth_service.dart';
 import 'package:unyo/core/services/api/mal/mal_rate_limiter.dart';
 import 'package:unyo/core/services/api/mal/mal_user_rate_service.dart';
+import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/data/repositories/manga_repository_mal.dart';
 import 'package:unyo/data/repositories/user_repository_mal.dart';
@@ -205,6 +206,36 @@ void main() {
         throwsA(isA<ArgumentError>()),
       );
       expect(wire.requests, isEmpty);
+    });
+
+
+    test('an AniList manga writes to its MAL idMal and an unaddressable one sends no write', () async {
+      wire.answers = <Object>[
+        (
+          200,
+          jsonEncode(<String, dynamic>{
+            'status': 'reading',
+            'num_chapters_read': 1,
+            'num_volumes_read': 0,
+          }),
+        ),
+      ];
+      final MangaModel translated = MangaModel.empty().copyWith(id: 30025, idMal: 25);
+
+      await repository.updateMediaListEntry(entry(progress: 1), translated, malUser());
+      expect(wire.requests.single.url.path, '/v2/manga/25/my_list_status');
+
+      wire.requests.clear();
+      final MangaModel unaddressable = MangaModel.empty().copyWith(id: 30025, idMal: 0);
+      await expectLater(
+        repository.updateMediaListEntry(entry(progress: 1), unaddressable, malUser()),
+        throwsA(isA<MediaLinkUnresolvedException>()),
+      );
+      expect(wire.requests, isEmpty, reason: 'no write may be sent without a verified MAL id');
+      expect(
+        (await repository.getMediaListEntry(unaddressable, malUser())).status,
+        MediaListEntryModel.empty().status,
+      );
     });
 
     test('a non-MyAnimeList account degrades to the empty entry without any request', () async {

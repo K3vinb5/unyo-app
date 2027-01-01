@@ -301,8 +301,9 @@ class AnimeRepositoryFactory implements AnimeRepository {
   Future<MediaListEntry> updateMediaListEntry(
     MediaListEntry newMediaListEntry,
     Anime selectedAnime,
-    User loggedUser,
-  ) async {
+    User loggedUser, {
+    String? previousStatus,
+  }) async {
     // Writes only ever go to the user provider, and only to an id we could
     // verify: a metadata-provider record carries a foreign native id.
     final Anime userRecord = await _asUserProviderRecord(selectedAnime, loggedUser, operation: "update");
@@ -313,6 +314,7 @@ class AnimeRepositoryFactory implements AnimeRepository {
           newMediaListEntry,
           userRecord,
           loggedUser,
+          previousStatus: previousStatus,
         );
       case Service.mal:
         _logger.i("Updating Media List Entry to $newMediaListEntry on MyAnimeList");
@@ -320,6 +322,7 @@ class AnimeRepositoryFactory implements AnimeRepository {
           newMediaListEntry,
           userRecord,
           loggedUser,
+          previousStatus: previousStatus,
         );
       case Service.shikimori:
         _logger.i("Updating Media List Entry to $newMediaListEntry on Shikimori");
@@ -327,6 +330,7 @@ class AnimeRepositoryFactory implements AnimeRepository {
           newMediaListEntry,
           userRecord,
           loggedUser,
+          previousStatus: previousStatus,
         );
       case Service.kitsu:
         _logger.i("Updating Media List Entry to $newMediaListEntry on Kitsu");

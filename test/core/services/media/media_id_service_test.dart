@@ -11,6 +11,7 @@ import 'package:unyo/core/services/media/media_link_proposal.dart';
 import 'package:unyo/core/services/api/dto/shikimori/anime_list_query_entity.dart';
 import 'package:unyo/data/models/shikimori/media/shikimori_anime_model.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
+import 'package:unyo/domain/entities/media/manga.dart';
 import 'package:unyo/domain/entities/media/title.dart';
 import 'package:unyo/domain/entities/user/settings.dart';
 import 'package:unyo/domain/entities/user/user.dart';
@@ -117,6 +118,13 @@ void main() {
           userService: userService,
           metadataService: metadataService,
         ),
+      );
+
+
+  Manga manga({int id = 30025, int idMal = 25}) => MangaModel.empty().copyWith(
+        id: id,
+        idMal: idMal,
+        title: const TitleModel(romaji: title, english: '', nativeTitle: '', userPreferred: title),
       );
 
   MediaLinkCandidate candidate(
@@ -602,6 +610,52 @@ void main() {
 
       expect(source.service, Service.shikimori, reason: 'the stale miss must not shadow this session');
       expect(source.isUnresolved, isFalse);
+    });
+  });
+
+
+  group('manga resolution', () {
+    test('manga lookup never reads or writes the anime cache even when MAL ids overlap', () async {
+      aniZip.anilistResponse = 25;
+      final Anime shiki = shikimoriAnime(id: '25', malId: '25');
+      final MediaDetailsSource before = await service.detailsSource(
+        shiki,
+        userWith(metadataService: Service.anilist),
+      );
+      expect(before.anime.id, 25);
+
+      final int? mangaId = await service.mangaNativeIdFor(manga(id: 30025, idMal: 25), Service.shikimori);
+
+      expect(mangaId, isNull, reason: 'no manga pivot may be derived from the anime chain');
+      expect(await cache.getByNativeId(Service.anilist, '30025'), isNull);
+      expect(await cache.getByNativeId(Service.shikimori, '30025'), isNull);
+      final MediaDetailsSource after = await service.detailsSource(
+        shiki,
+        userWith(metadataService: Service.anilist),
+      );
+      expect(after.anime.id, 25,
+          reason: 'the manga lookup must not poison the anime pivot with the manga native id');
+      expect((await cache.getByMalId(Service.anilist, 25))!.nativeId, '25');
+    });
+
+    test('manga identity and positive idMal are the only resolutions; no network pivot', () async {
+      aniZip.anilistResponse = 999;
+      lookup.probeResult = candidate('55555', malId: 25, service: Service.shikimori);
+      final int entriesBefore = cache.entries.length;
+
+      expect(await service.mangaNativeIdFor(manga(id: 30025, idMal: 25), Service.anilist), 30025);
+      expect(await service.mangaNativeIdFor(manga(id: 25, idMal: 25), Service.mal), 25);
+      expect(await service.mangaNativeIdFor(manga(id: 30025, idMal: 25), Service.shikimori), isNull);
+      expect(await service.mangaNativeIdFor(
+        MangaModel.empty().copyWith(id: 30025, idMal: 0),
+        Service.mal,
+      ), isNull);
+
+      expect(aniZip.anilistCalls, 0);
+      expect(aniZip.calls, 0);
+      expect(lookup.probeCalls, 0);
+      expect(lookup.searchCalls, 0);
+      expect(cache.entries.length, entriesBefore);
     });
   });
 

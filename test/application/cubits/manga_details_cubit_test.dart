@@ -624,7 +624,7 @@ void main() {
       verifyNever(() => userRepository.updateUserInfo(any()));
     });
 
-    test('shows an error when no verified AniList record matches the MAL id', () async {
+    test('shows the unlinked state without an error when the manga has no verified mapping', () async {
       await startDetailsPage(<String, Extension>{}, loggedUser: malUser);
       when(() => mangaRepository.getMangaDetails(any(), any(), service: any(named: 'service')))
           .thenThrow(const MediaLinkUnresolvedException('no verified AniList entry'));
@@ -633,9 +633,12 @@ void main() {
       await pumpEventQueue();
 
       expect(
-        cubit.state.effects.whereType<ShowSnackbarEffect>(),
-        isNotEmpty,
-        reason: 'an unresolved MAL list entry must surface an error instead of querying a foreign id',
+        cubit.state.effects.whereType<ShowSnackbarEffect>().where(
+              (ShowSnackbarEffect effect) =>
+                  effect.titleKey == 'error_generic_title' || effect.titleKey == 'error_connectivity_title',
+            ),
+        isEmpty,
+        reason: 'unlinked is an expected state, not an error snackbar',
       );
     });
   });
