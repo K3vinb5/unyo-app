@@ -585,6 +585,10 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
         state.loggedUser,
         previousStatus: previousStatus,
       );
+      // Home renders the user's current list (and its progress), so *every*
+      // successful write has to reload it (WP #110) even if this page closed or
+      // moved to another title while the write was in flight.
+      _reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated);
       if (isClosed || generation != _titleGeneration || state.selectedAnime.id != savedAnime.id) {
         _logger.d("Discarding save reply for anime ${savedAnime.id}, the page moved on.");
         return;
@@ -594,9 +598,6 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
       // the next save compared against what is really stored.
       _emitMediaListEntry(savedEntry);
       _reloadNotifier.emitReload(ReloadType.animeMediaListEntryUpdated);
-      // Home renders the user's current list (and its progress), so *every*
-      // successful write has to reload it (WP #110).
-      _reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated);
       await _refreshEntryAfterChange(savedAnime, generation);
       if (isClosed || generation != _titleGeneration || state.selectedAnime.id != savedAnime.id) return;
       if (!context.mounted) return;
@@ -633,6 +634,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
         savedAnime,
         state.loggedUser,
       );
+      _reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated);
       if (isClosed || generation != _titleGeneration || state.selectedAnime.id != savedAnime.id) {
         _logger.d("Discarding delete reply for anime ${savedAnime.id}, the page moved on.");
         return;
@@ -644,7 +646,6 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
           : MediaListEntryModel.empty();
       _emitMediaListEntry(empty);
       _reloadNotifier.emitReload(ReloadType.animeMediaListEntryUpdated);
-      _reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated);
       await _refreshEntryAfterChange(savedAnime, generation, expectNoEntry: true);
       if (isClosed || generation != _titleGeneration || state.selectedAnime.id != savedAnime.id) return;
       if (!context.mounted) return;

@@ -218,7 +218,7 @@ void main() {
   });
 
   tearDown(() async {
-    await cubit.close();
+    if (!cubit.isClosed) await cubit.close();
   });
 
   Future<void> startCubit(User user, Anime anime) async {
@@ -318,7 +318,8 @@ void main() {
       expect(cubit.state.selectedAnime.id, secondAnime.id);
       expect(cubit.state.mediaListEntry.progress, isNot(9));
       expect(cubit.state.newMediaListEntry.progress, isNot(9));
-      verifyNever(() => reloadNotifier.emitReload(any()));
+      verify(() => reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated)).called(1);
+      verifyNever(() => reloadNotifier.emitReload(ReloadType.animeMediaListEntryUpdated));
     });
 
     test('a title switch while a delete is running drops the late reply', () async {
@@ -338,7 +339,8 @@ void main() {
       expect(cubit.state.selectedAnime.id, secondAnime.id);
       expect(cubit.state.mediaListEntry.progress, isNot(9));
       expect(cubit.state.newMediaListEntry.progress, isNot(9));
-      verifyNever(() => reloadNotifier.emitReload(any()));
+      verify(() => reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated)).called(1);
+      verifyNever(() => reloadNotifier.emitReload(ReloadType.animeMediaListEntryUpdated));
     });
 
     test('a double tap on save sends one request', () async {
@@ -511,6 +513,112 @@ void main() {
             previousStatus: any(named: 'previousStatus'),
           )).captured.single as MediaListEntry;
       expect(written.score, 7.5);
+    });
+
+    group('home reload emission before closed/title checks', () {
+      test('closing the page during a save still emits the home reload', () async {
+        await startCubit(anilistUser, firstAnime);
+        final Completer<MediaListEntry> saveCompleter = Completer<MediaListEntry>();
+      when(() => animeRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+          .thenAnswer((_) => saveCompleter.future);
+        final Future<void> save = cubit.updateMediaListEntry(buildContext);
+        await pumpEventQueue();
+        await cubit.close();
+        saveCompleter.complete(entryWith(progress: 4, status: 'CURRENT'));
+        await save;
+
+        verify(() => reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated)).called(1);
+      });
+
+      test('closing the page during a delete still emits the home reload', () async {
+        await startCubit(anilistUser, firstAnime);
+        final Completer<MediaListEntry> deleteCompleter = Completer<MediaListEntry>();
+      when(() => animeRepository.deleteMediaListEntry(any(), any()))
+          .thenAnswer((_) => deleteCompleter.future);
+        final Future<void> remove = cubit.removeMediaListEntry(buildContext);
+        await pumpEventQueue();
+        await cubit.close();
+        deleteCompleter.complete(MediaListEntryModel.empty());
+        await remove;
+
+        verify(() => reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated)).called(1);
+      });
+
+      test('switching the title during a save still emits the home reload', () async {
+        await startCubit(anilistUser, firstAnime);
+        final Completer<MediaListEntry> saveCompleter = Completer<MediaListEntry>();
+      when(() => animeRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+          .thenAnswer((_) => saveCompleter.future);
+        final Future<void> save = cubit.updateMediaListEntry(buildContext);
+        await pumpEventQueue();
+        animeStreamController.add(secondAnime);
+        await pumpEventQueue();
+        saveCompleter.complete(entryWith(progress: 9, status: 'COMPLETED'));
+        await save;
+        await pumpEventQueue();
+
+        verify(() => reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated)).called(1);
+        expect(cubit.state.selectedAnime.id, secondAnime.id);
+        expect(cubit.state.newMediaListEntry.progress, isNot(9));
+      });
+
+      test('switching the title during a delete still emits the home reload', () async {
+        await startCubit(anilistUser, firstAnime);
+        final Completer<MediaListEntry> deleteCompleter = Completer<MediaListEntry>();
+      when(() => animeRepository.deleteMediaListEntry(any(), any()))
+          .thenAnswer((_) => deleteCompleter.future);
+        final Future<void> remove = cubit.removeMediaListEntry(buildContext);
+        await pumpEventQueue();
+        animeStreamController.add(secondAnime);
+        await pumpEventQueue();
+        deleteCompleter.complete(MediaListEntryModel.empty());
+        await remove;
+        await pumpEventQueue();
+
+        verify(() => reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated)).called(1);
+        expect(cubit.state.selectedAnime.id, secondAnime.id);
+      });
+
+      test('switching away and back during a save emits the home reload and drops the late save reply', () async {
+        await startCubit(anilistUser, firstAnime);
+        final Completer<MediaListEntry> saveCompleter = Completer<MediaListEntry>();
+      when(() => animeRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+          .thenAnswer((_) => saveCompleter.future);
+        final Future<void> save = cubit.updateMediaListEntry(buildContext);
+        await pumpEventQueue();
+        animeStreamController.add(secondAnime);
+        await pumpEventQueue();
+        animeStreamController.add(firstAnime);
+        await pumpEventQueue();
+        saveCompleter.complete(entryWith(progress: 9, status: 'COMPLETED'));
+        await save;
+        await pumpEventQueue();
+
+        verify(() => reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated)).called(1);
+        expect(cubit.state.selectedAnime.id, firstAnime.id);
+        expect(cubit.state.mediaListEntry.progress, isNot(9));
+        expect(cubit.state.newMediaListEntry.progress, isNot(9));
+      });
+
+      test('switching away and back during a delete emits the home reload and drops the late delete reply', () async {
+        await startCubit(anilistUser, firstAnime);
+        final Completer<MediaListEntry> deleteCompleter = Completer<MediaListEntry>();
+      when(() => animeRepository.deleteMediaListEntry(any(), any()))
+          .thenAnswer((_) => deleteCompleter.future);
+        final Future<void> remove = cubit.removeMediaListEntry(buildContext);
+        await pumpEventQueue();
+        animeStreamController.add(secondAnime);
+        await pumpEventQueue();
+        animeStreamController.add(firstAnime);
+        await pumpEventQueue();
+        deleteCompleter.complete(MediaListEntryModel.empty());
+        await remove;
+        await pumpEventQueue();
+
+        verify(() => reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated)).called(1);
+        expect(cubit.state.selectedAnime.id, firstAnime.id);
+        expect(MediaListEntryModel.isNoStatus(cubit.state.newMediaListEntry.status), isFalse);
+      });
     });
   });
 }

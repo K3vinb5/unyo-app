@@ -448,12 +448,12 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
         state.loggedUser,
         previousStatus: previousStatus,
       );
+      _reloadNotifier?.emitReload(ReloadType.homeMediaListEntryUpdated);
       if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) {
         _logger.d("Discarding save reply for manga ${savedManga.id}, the page moved on.");
         return;
       }
       _emitMediaListEntry(savedEntry);
-      _reloadNotifier?.emitReload(ReloadType.homeMediaListEntryUpdated);
       await _refreshEntryAfterChange(savedManga, generation);
       if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
       if (!context.mounted) return;
@@ -490,6 +490,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
         savedManga,
         state.loggedUser,
       );
+      _reloadNotifier?.emitReload(ReloadType.homeMediaListEntryUpdated);
       if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) {
         _logger.d("Discarding delete reply for manga ${savedManga.id}, the page moved on.");
         return;
@@ -498,7 +499,6 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
           ? removed
           : MediaListEntryModel.empty();
       _emitMediaListEntry(empty);
-      _reloadNotifier?.emitReload(ReloadType.homeMediaListEntryUpdated);
       await _refreshEntryAfterChange(savedManga, generation, expectNoEntry: true);
       if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
       if (!context.mounted) return;
