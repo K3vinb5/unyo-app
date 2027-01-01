@@ -151,6 +151,16 @@ abstract class SettingsModel with _$SettingsModel implements Settings {
     return settings.copyWith(metadataService: settings.service);
   }
 
+  /// Read-time rule for the account provider (WP #123): the account record that
+  /// owns these settings — which user box and model it was read from — is the
+  /// source of truth for [userService], not the persisted value. Rows written
+  /// before the field existed (or before a provider existed) carry the AniList
+  /// default even when the account is Shikimori-backed.
+  static SettingsModel reconcileUserService(SettingsModel settings, Service provider) {
+    if (settings.userService == provider) return settings;
+    return settings.copyWith(userService: provider);
+  }
+
   /// Read-time rule for the removed extension mirrors: stored settings still
   /// point at the two deleted Gitea repositories (which answer HTTP 200 with a
   /// login page). Each legacy URL is swapped for its live replacement, and
