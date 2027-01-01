@@ -49,7 +49,18 @@ void main() {
       expect(ExtensionIdentity.resolveChoice(<Extension>{pkgMatch}, savedEn), same(pkgMatch));
     });
 
-    test('falls back to name only when both name and language match', () {
+    test('falls back to name only when both name and language match for a legacy row with no package', () {
+      const ExtensionModel legacySaved = ExtensionModel(
+        name: 'MangaCloud',
+        pkg: '',
+        apk: 'old-en.apk',
+        icon: 'en.png',
+        lang: 'en',
+        version: '1.6.3',
+        nsfw: 0,
+        type: 'Tachiyomi',
+        repositoryUrl: 'https://dead.test/index.min.json',
+      );
       final ExtensionModel sameNameLang = _extension(
         name: 'MangaCloud',
         pkg: 'eu.kanade.tachiyomi.extension.es.mangacloud',
@@ -58,7 +69,23 @@ void main() {
         type: 'Tachiyomi',
       );
 
-      expect(ExtensionIdentity.resolveChoice(<Extension>{sameNameLang}, savedEn), same(sameNameLang));
+      expect(ExtensionIdentity.resolveChoice(<Extension>{sameNameLang}, legacySaved), same(sameNameLang));
+    });
+
+    test('a name-only match does not replace a non-empty saved package', () {
+      final ExtensionModel sameNameLang = _extension(
+        name: 'MangaCloud',
+        pkg: 'eu.kanade.tachiyomi.extension.es.mangacloud',
+        lang: 'en',
+        version: '1.6.4',
+        type: 'Tachiyomi',
+      );
+
+      expect(
+        ExtensionIdentity.resolveChoice(<Extension>{sameNameLang}, savedEn),
+        isNull,
+        reason: 'the saved package is gone, so the choice must stay untouched instead of saving another package',
+      );
     });
 
     test('returns null when the package is missing and the name matches another language', () {

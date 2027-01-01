@@ -148,6 +148,8 @@
   "error_connectivity_message": "De server heeft niet op dat verzoek gereageerd. Controleer je verbinding en probeer het opnieuw.",
   "error_connectivity_title": "Server niet bereikbaar",
   "error_entry_not_matched_account": "Dit item is nog niet gekoppeld aan je {service}-account, dus er is niets opgeslagen.",
+  "error_extension_check_message": "Deze site vraagt om een controle die de app niet kan voltooien. Kies een andere extensie.",
+  "error_extension_check_title": "Sitecontrole vereist",
   "error_extension_error_title": "{extension}-fout",
   "error_extension_no_results_try_again": "Geen resultaten van de extensie. Probeer het opnieuw.",
   "error_extension_not_found": "Extensie niet gevonden",

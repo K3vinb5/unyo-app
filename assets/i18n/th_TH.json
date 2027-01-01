@@ -148,6 +148,8 @@
   "error_connectivity_message": "เซิร์ฟเวอร์ไม่ตอบสนองต่อคำขอนั้น ตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง",
   "error_connectivity_title": "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้",
   "error_entry_not_matched_account": "รายการนี้ยังไม่ได้เชื่อมกับบัญชี {service} ของคุณ จึงยังไม่มีการบันทึกข้อมูล",
+  "error_extension_check_message": "เว็บไซต์นี้ขอให้ตรวจสอบซึ่งแอปไม่สามารถทำได้ เลือกส่วนขยายอื่น",
+  "error_extension_check_title": "ต้องตรวจสอบเว็บไซต์",
   "error_extension_error_title": "เกิดข้อผิดพลาดกับ {extension}",
   "error_extension_no_results_try_again": "ส่วนขยายไม่พบผลลัพธ์ ลองอีกครั้ง",
   "error_extension_not_found": "ไม่พบส่วนขยาย",

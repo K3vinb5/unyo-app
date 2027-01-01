@@ -148,6 +148,8 @@
   "error_connectivity_message": "Le serveur n'a pas répondu à cette requête. Vérifiez votre connexion et réessayez.",
   "error_connectivity_title": "Serveur injoignable",
   "error_entry_not_matched_account": "Cette entrée n'est pas encore liée à votre compte {service}, rien n'a donc été enregistré.",
+  "error_extension_check_message": "Ce site demande une vérification que l'application ne peut pas effectuer. Choisissez une autre extension.",
+  "error_extension_check_title": "Vérification du site requise",
   "error_extension_error_title": "Erreur : {extension}",
   "error_extension_no_results_try_again": "L'extension n'a renvoyé aucun résultat. Réessayez.",
   "error_extension_not_found": "Extension introuvable",

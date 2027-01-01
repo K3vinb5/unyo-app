@@ -52,12 +52,13 @@ bool shouldShowUpNextCard({
   required int playlistIndex,
   required int episodeCount,
   required int? dismissedPlaylistIndex,
+  bool? hasNextEpisode,
 }) {
   if (dismissedPlaylistIndex == playlistIndex) return false;
   return isUpNextWindowOpen(
     position: position,
     duration: duration,
-    hasNextEpisode: hasNextPlaylistEpisode(playlistIndex: playlistIndex, episodeCount: episodeCount),
+    hasNextEpisode: hasNextEpisode ?? hasNextPlaylistEpisode(playlistIndex: playlistIndex, episodeCount: episodeCount),
   );
 }
 
