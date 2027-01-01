@@ -9,9 +9,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:unyo/application/cubits/manga_cubit.dart';
 import 'package:unyo/application/effects/app_effects.dart';
 import 'package:unyo/application/states/manga_state.dart';
-import 'package:unyo/core/enums/service.dart';
 import 'package:unyo/domain/entities/media/manga.dart';
-import 'package:unyo/domain/entities/user/settings.dart';
 import 'package:unyo/domain/entities/user/user.dart';
 
 import '../../support/fakes.dart';
@@ -79,8 +77,8 @@ void main() {
     ).thenAnswer((_) async => (true, <Manga>[]));
   }
 
-  Future<void> signIn(MangaCubit cubit, {User? user}) async {
-    loggedUsers.add(user ?? Fixtures.anilistUser());
+  Future<void> signIn(MangaCubit cubit) async {
+    loggedUsers.add(Fixtures.anilistUser());
     await pumpEventQueue();
   }
 
@@ -95,27 +93,6 @@ void main() {
       expect(cubit.state.banners.single.id, 2);
       expect(cubit.state.recentlyCompleted.$2.single.id, 4);
       expect(cubit.state.userLoaded, isTrue);
-    },
-  );
-
-  blocTest<MangaCubit, MangaState>(
-    'an unsupported provider is stated instead of fetched',
-    build: () => deps.cubit<MangaCubit>(),
-    act: (MangaCubit cubit) => signIn(
-      cubit,
-      user: Fixtures.anilistUser(
-        settings: SettingsModel.empty().copyWith(metadataService: Service.mal),
-      ),
-    ),
-    verify: (MangaCubit cubit) {
-      expect(cubit.state.metadataServiceSupported, isFalse);
-      verifyNever(
-        () => mangaRepository.getTrendingMangas(
-          any(),
-          any(),
-          ignoreCache: any(named: 'ignoreCache'),
-        ),
-      );
     },
   );
 

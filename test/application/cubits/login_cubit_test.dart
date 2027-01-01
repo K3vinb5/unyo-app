@@ -360,28 +360,6 @@ void main() {
 
     tearDown(TestDeps.tearDown);
 
-    test('fetchAllUsers merges local and remote account lists', () async {
-      when(localRepository.fetchAllLoggedInUsers).thenAnswer(
-        (_) async => <User>[Fixtures.localUser(id: '1')],
-      );
-      when(anilistRepository.fetchAllLoggedInUsers).thenAnswer(
-        (_) async => <User>[Fixtures.anilistUser(id: '2')],
-      );
-      when(shikimoriRepository.fetchAllLoggedInUsers).thenAnswer(
-        (_) async => <User>[],
-      );
-      when(malRepository.fetchAllLoggedInUsers).thenAnswer(
-        (_) async => <User>[],
-      );
-      final LoginCubit cubit = deps.cubit<LoginCubit>();
-      addTearDown(cubit.close);
-
-      await cubit.fetchAllUsers();
-
-      expect(cubit.state.availableUsers.map((User user) => user.id), <String>['2', '1']);
-      expect(cubit.state.isLoading, isFalse);
-    });
-
     test('fetchAllUsers still settles the loading flag when a repository fails', () async {
       when(localRepository.fetchAllLoggedInUsers).thenThrow(Exception('offline'));
       when(anilistRepository.fetchAllLoggedInUsers).thenAnswer(

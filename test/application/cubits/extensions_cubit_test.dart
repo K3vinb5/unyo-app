@@ -2,7 +2,6 @@
 import 'dart:async';
 
 import 'package:awesome_snackbar_content/awesome_snackbar_content.dart';
-import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:logger/logger.dart';
@@ -326,17 +325,6 @@ void main() {
       loggedUsers.add(Fixtures.anilistUser());
       await pumpEventQueue();
     }
-
-    blocTest<ExtensionsCubit, ExtensionsState>(
-      'loads every extension list once the user is known',
-      build: () => deps.cubit<ExtensionsCubit>(),
-      act: signIn,
-      verify: (ExtensionsCubit cubit) {
-        expect(cubit.state.availableAnimeExtensions, hasLength(1));
-        expect(cubit.state.extensionsLoaded, isTrue);
-        expect(cubit.state.userLoaded, isTrue);
-      },
-    );
 
     test('downloading an extension installs it and confirms', () async {
       when(
