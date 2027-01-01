@@ -939,5 +939,30 @@ void main() {
       expect(cubit.state.mediaListEntry.progress, 9);
       expect(cubit.state.newMediaListEntry.progress, 9);
     });
+
+    test('a failed delete after a dropped first read reads the real entry again', () async {
+      final Completer<MediaListEntry> slowRead = Completer<MediaListEntry>();
+      int reads = 0;
+      when(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async {
+        reads++;
+        if (reads == 1) return slowRead.future;
+        return entryWith(progress: 5, status: 'CURRENT');
+      });
+      when(() => animeRepository.deleteMediaListEntry(any(), any()))
+          .thenThrow(HttpServerException(500, 'boom'));
+      await startCubit(malUserWithMetadata(Service.anilist), firstAnime);
+      await cubit.removeMediaListEntry(buildContext);
+      await pumpEventQueue();
+
+      expect(reads, greaterThanOrEqualTo(2));
+      expect(cubit.state.mediaListEntry.progress, 5);
+      expect(MediaListEntryModel.isNoStatus(cubit.state.mediaListEntry.status), isFalse);
+
+      slowRead.complete(MediaListEntryModel.empty().copyWith(progress: 1, status: 'PLANNING'));
+      await pumpEventQueue();
+      expect(cubit.state.mediaListEntry.progress, 5);
+      expect(MediaListEntryModel.isNoStatus(cubit.state.mediaListEntry.status), isFalse);
+    });
   });
 }

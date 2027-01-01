@@ -626,12 +626,15 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
     } on MediaLinkUnresolvedException catch (e, stackTrace) {
       if (isClosed || generation != _titleGeneration || state.selectedAnime.id != savedAnime.id) return;
       _handleUnresolvedChange(e, stackTrace, user: savedUser, operation: operation);
+      await _recoverUnreadEntry(savedUser, savedAnime);
     } on HttpServerException catch (e, stackTrace) {
       if (isClosed || generation != _titleGeneration || state.selectedAnime.id != savedAnime.id) return;
       handleError("Error updating Anime Entry:", responseBody: e.message, stackTrace: stackTrace);
+      await _recoverUnreadEntry(savedUser, savedAnime);
     } catch (e, stackTrace) {
       if (isClosed || generation != _titleGeneration || state.selectedAnime.id != savedAnime.id) return;
       handleError("Error updating Anime Entry: $e", stackTrace: stackTrace);
+      await _recoverUnreadEntry(savedUser, savedAnime);
     } finally {
       if (!isClosed && generation == _titleGeneration) {
         _isSaving = false;
@@ -684,18 +687,26 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
     } on MediaLinkUnresolvedException catch (e, stackTrace) {
       if (isClosed || generation != _titleGeneration || state.selectedAnime.id != savedAnime.id) return;
       _handleUnresolvedChange(e, stackTrace, user: savedUser, operation: operation);
+      await _recoverUnreadEntry(savedUser, savedAnime);
     } on HttpServerException catch (e, stackTrace) {
       if (isClosed || generation != _titleGeneration || state.selectedAnime.id != savedAnime.id) return;
       handleError("Error updating Anime Entry:", responseBody: e.message, stackTrace: stackTrace);
+      await _recoverUnreadEntry(savedUser, savedAnime);
     } catch (e, stackTrace) {
       if (isClosed || generation != _titleGeneration || state.selectedAnime.id != savedAnime.id) return;
       handleError("Error updating Anime Entry: $e", stackTrace: stackTrace);
+      await _recoverUnreadEntry(savedUser, savedAnime);
     } finally {
       if (!isClosed && generation == _titleGeneration) {
         _isSaving = false;
         emit(state.copyWith(isSaving: false));
       }
     }
+  }
+
+  Future<void> _recoverUnreadEntry(User loggedUser, Anime requestedAnime) async {
+    if (_entryReadSucceeded || isClosed) return;
+    await _getUserMediaListEntry(loggedUser, requestedAnime, ignoreCache: true);
   }
 
   void _handleUnresolvedChange(

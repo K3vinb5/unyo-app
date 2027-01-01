@@ -479,12 +479,15 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
     } on MediaLinkUnresolvedException catch (e, stackTrace) {
       if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
       _handleUnresolvedChange(e, stackTrace, user: savedUser, operation: operation);
+      await _recoverUnreadEntry(savedUser, savedManga);
     } on HttpServerException catch (e, stackTrace) {
       if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
       handleError("Error updating Manga Entry:", responseBody: e.message, stackTrace: stackTrace);
+      await _recoverUnreadEntry(savedUser, savedManga);
     } catch (e, stackTrace) {
       if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
       handleError("Error updating Manga Entry: $e", stackTrace: stackTrace);
+      await _recoverUnreadEntry(savedUser, savedManga);
     } finally {
       if (!isClosed && generation == _titleGeneration) {
         _isSaving = false;
@@ -534,18 +537,26 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
     } on MediaLinkUnresolvedException catch (e, stackTrace) {
       if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
       _handleUnresolvedChange(e, stackTrace, user: savedUser, operation: operation);
+      await _recoverUnreadEntry(savedUser, savedManga);
     } on HttpServerException catch (e, stackTrace) {
       if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
       handleError("Error updating Manga Entry:", responseBody: e.message, stackTrace: stackTrace);
+      await _recoverUnreadEntry(savedUser, savedManga);
     } catch (e, stackTrace) {
       if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
       handleError("Error updating Manga Entry: $e", stackTrace: stackTrace);
+      await _recoverUnreadEntry(savedUser, savedManga);
     } finally {
       if (!isClosed && generation == _titleGeneration) {
         _isSaving = false;
         emit(state.copyWith(isSaving: false));
       }
     }
+  }
+
+  Future<void> _recoverUnreadEntry(User loggedUser, Manga requestedManga) async {
+    if (_entryReadSucceeded || isClosed) return;
+    await _getUserMediaListEntry(loggedUser, requestedManga, ignoreCache: true);
   }
 
   MediaListEntryModel get _draft {
@@ -646,14 +657,18 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
   /// The viewer's entry for the title, read from the user provider so the
   /// editor is seeded with the values that provider actually stores (notably
   /// Shikimori's REST chapters/volumes, which the GraphQL details payload lacks).
-  Future<void> _getUserMediaListEntry(User loggedUser, Manga selectedManga) async {
+  Future<void> _getUserMediaListEntry(User loggedUser, Manga selectedManga, {bool ignoreCache = false}) async {
     final int requestedMangaId = selectedManga.id;
     final int generation = _titleGeneration;
     final int readSequence = ++_listReadSequence;
     final int readToken = _listFreshness.beginRead();
     try {
       _logger.i("Fetching User Media List Entry for ${selectedManga.title.userPreferred}");
-      final MediaListEntry entry = await _mangaRepository.getMediaListEntry(selectedManga, loggedUser);
+      final MediaListEntry entry = await _mangaRepository.getMediaListEntry(
+        selectedManga,
+        loggedUser,
+        ignoreCache: ignoreCache,
+      );
       if (isClosed ||
           generation != _titleGeneration ||
           state.selectedManga.id != requestedMangaId ||
