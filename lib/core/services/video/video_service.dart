@@ -248,6 +248,31 @@ class VideoService implements VideoPlaybackCommands {
     };
   }
 
+  static const int _minTextureHeight = 1080;
+
+  /// Creates the video texture once the size of the media just set is known.
+  ///
+  /// Each media needs its own call: setting one cancels a request that still
+  /// waits for the size of the one before. An existing texture is kept, because
+  /// fvp 0.39 stops loading the next media when a texture is released on a
+  /// player in use. Later media are drawn into it with their own aspect ratio,
+  /// so it is not created smaller than full HD.
+  Future<void> _ensureTexture() async {
+    bool hasTexture() => (_player.textureId.value ?? -1) >= 0;
+    try {
+      if (hasTexture()) return;
+      final Size? size = await _player.textureSize;
+      if (_isDisposed || size == null || size.isEmpty || hasTexture()) return;
+      final double scale = size.height < _minTextureHeight ? _minTextureHeight / size.height : 1;
+      await _player.updateTexture(
+        width: (size.width * scale).round(),
+        height: (size.height * scale).round(),
+      );
+    } catch (e, st) {
+      _logger.w("Could not create the video texture", error: e, stackTrace: st);
+    }
+  }
+
   /// Hands [media] to the player and releases the torrents of earlier ones.
   void _setMedia(_ResolvedMedia media) {
     _isSwitching = false;
@@ -255,14 +280,7 @@ class VideoService implements VideoPlaybackCommands {
     _isVideoReady = false;
     _isBuffering = true;
     _player.media = media.url;
-    // Setting a media cancels a texture request that is still waiting for the
-    // size of the one before, so each media needs its own.
-    unawaited(
-      _player.updateTexture().then<void>(
-        (_) {},
-        onError: (Object e) => _logger.w("Could not create the video texture: $e"),
-      ),
-    );
+    unawaited(_ensureTexture());
     _restoreHeldMedia = _captureRequest();
     for (final String hash in _torrentHashes.toList()) {
       if (hash == media.torrentHash) continue;

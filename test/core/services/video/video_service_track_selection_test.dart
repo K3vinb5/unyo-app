@@ -1,6 +1,7 @@
 // External dependencies
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fvp/mdk.dart' as mdk;
 import 'package:get_it/get_it.dart';
@@ -163,13 +164,20 @@ class FakePlayer implements mdk.Player {
     mdk.SeekFlag flags = const mdk.SeekFlag(mdk.SeekFlag.defaultFlags),
   }) async => 0;
 
-  /// How many media were set before each texture request.
-  final List<int> textureRequests = <int>[];
+  /// The size the media reports; null when another media was set first.
+  Size? videoSize = const Size(640, 360);
+  final List<(int?, int?)> textures = <(int?, int?)>[];
+
+  @override
+  final ValueNotifier<int?> textureId = ValueNotifier<int?>(null);
+
+  @override
+  Future<Size?> get textureSize async => videoSize;
 
   @override
   Future<int> updateTexture({int? width, int? height, bool? tunnel, bool? fit}) async {
-    textureRequests.add(mediaWrites.length);
-    return 1;
+    textures.add((width, height));
+    return textureId.value = textures.length;
   }
 
   @override
@@ -733,17 +741,28 @@ void main() {
       expect(query.keys, unorderedEquals(<String>['xt', 'dn', 'tr']));
     });
 
-    test('every media gets a texture request after it was set', () async {
-      final video.Video first = magnetVideo('https://example.com/1.mp4');
-      final video.Video second = magnetVideo('https://example.com/2.mp4');
-      final VideoService service = serviceWithVideo(first);
-      for (final video.Video next in <video.Video>[first, second]) {
+    test('the texture is made once, for the first media that reports a size, in full HD', () async {
+      final List<video.Video> videos = <video.Video>[
+        for (int i = 1; i <= 3; i++) magnetVideo('https://example.com/$i.mp4'),
+      ];
+      final VideoService service = serviceWithVideo(videos.first);
+      Future<void> change(video.Video next) async {
         await service.changeVideo(video: next, alternativeVideos: <video.Video>[next], videoIndex: 0, episodeIndex: 0);
+        await pumpEventQueue();
       }
-      // fvp drops a request made before the media was set, which left the
-      // picture black.
-      expect(player.mediaWrites, hasLength(2));
-      expect(player.textureRequests, <int>[1, 2]);
+
+      // fvp answers null when a later media cancelled the request.
+      player.videoSize = null;
+      await change(videos[0]);
+      expect(player.textures, isEmpty);
+
+      player.videoSize = const Size(640, 360);
+      await change(videos[1]);
+      expect(player.textures, <(int?, int?)>[(1920, 1080)]);
+
+      // Releasing a texture in use stops the next media from loading.
+      await change(videos[2]);
+      expect(player.textures, hasLength(1));
     });
 
     test('a failed change reports it, and events of the old media do not count for the new one', () async {
