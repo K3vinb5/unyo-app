@@ -32,6 +32,7 @@ import 'package:unyo/core/services/video/skip_window.dart';
 import 'package:unyo/core/services/video/video_display_mode_store.dart';
 import 'package:unyo/core/services/video/up_next_window.dart';
 import 'package:unyo/core/services/video/video_service.dart';
+import 'package:unyo/domain/utils/episode_index.dart';
 import 'package:unyo/domain/repositories/anime_repository.dart';
 import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/data/repositories/extension_repository_aniyomi.dart';
@@ -247,7 +248,7 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
     final session = _playbackSession;
     if (session == null) return;
     final animeTitle = state.selectedAnime.title.userPreferred;
-    final episode = videoInfo.playlistIndex + 1;
+    final int episode = episodeNumberOf(videoInfo);
     final cover = state.selectedAnime.coverImage;
     _publishedDuration = duration;
     session.publishMetadata(
@@ -261,6 +262,15 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
       ),
     );
   }
+
+  /// Episode number shown and saved as progress for [videoInfo]. The extension
+  /// list may hold extras, so the position in it is not always the number.
+  int episodeNumberOf(VideoInfo videoInfo) => EpisodeIndex.episodeNumberAt(
+        state.extensionEpisodeResults
+            .map((JSEpisode episode) => episode.getEpisode_number().toInt())
+            .toList(growable: false),
+        videoInfo.playlistIndex,
+      );
 
   /// OS "next": advance one episode in the list. MPRIS hardcodes CanGoNext to
   /// true, so the bounds check has to live here.
@@ -302,7 +312,7 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
     double formattedDuration = selectedAnime.duration > 0 ? selectedAnime.duration * 60 : 24 * 60;
     ApiResponse<AniskipTimesEntity> aniskipResponse =
       await _httpService.get(
-          "${config.aniskiBaseEndpoint}/v2/skip-times/${selectedAnime.idMal}/${videoInfo.playlistIndex + 1}?types=op&types=ed&episodeLength=$formattedDuration",
+          "${config.aniskiBaseEndpoint}/v2/skip-times/${selectedAnime.idMal}/${episodeNumberOf(videoInfo)}?types=op&types=ed&episodeLength=$formattedDuration",
           fromJson: AniskipTimesEntity.fromJson
       );
     if (aniskipResponse.statusCode > 299 || aniskipResponse.data.statusCode > 299) {
@@ -423,7 +433,7 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
   void _sendMediaToCastSession(CastSession session) {
     final video = state.videoInfo.currentVideo;
     final anime = state.selectedAnime;
-    final episodeNumber = state.videoInfo.playlistIndex + 1;
+    final int episodeNumber = episodeNumberOf(state.videoInfo);
 
     // Determine the content type based on the video URL
     final contentType = _getContentType(video.videoUrl);
@@ -637,7 +647,11 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
     final Anime requestedAnime = state.selectedAnime;
     final int requestedAnimeId = requestedAnime.id;
     final User loggedUser = state.loggedUser;
-    final int watchedThrough = state.videoInfo.playlistIndex + 1;
+    final int watchedThrough = episodeNumberOf(state.videoInfo);
+    if (watchedThrough < 1) {
+      _logger.d("Extras such as a preview are not list progress.");
+      return;
+    }
     if (!_mediaListEntryNotifier.currentEntryRead) {
       try {
         _logger.i("List entry was not read; reading it before marking episode $watchedThrough watched");

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
 // Internal dependencies
+import 'package:unyo_lib/jmodels/jsepisode.dart';
 import 'package:unyo/application/cubits/anime_details_cubit.dart';
 import 'package:unyo/application/cubits/video_cubit.dart';
 import 'package:unyo/application/effects/app_effects.dart';
@@ -73,6 +74,8 @@ class MockMediaListNotifier extends Mock implements MediaListNotifier {}
 class MockUserRepository extends Mock implements UserRepository {}
 
 class MockExtensionRepositoryAniyomi extends Mock implements ExtensionRepositoryAniyomi {}
+
+class MockJSEpisode extends Mock implements JSEpisode {}
 
 class MockReloadNotifier extends Mock implements ReloadNotifier {}
 
@@ -361,6 +364,30 @@ void main() {
       verify(() => reloadNotifier.emitReload(ReloadType.videoMediaListEntryUpdated)).called(1);
       expect(mediaListEntryNotifier.currentMediaListEntry.progress, 0,
           reason: 'another title may own the notifier once the player is gone');
+    });
+
+    test('a preview in the extension list does not shift the saved progress', () async {
+      JSEpisode numbered(double number) {
+        final JSEpisode episode = MockJSEpisode();
+        when(() => episode.getEpisode_number()).thenReturn(number);
+        return episode;
+      }
+
+      mediaListEntryNotifier.updateSelectedMediaListEntry(MediaListEntryModel.empty(), entryRead: true);
+      when(() => animeRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+          .thenAnswer((Invocation invocation) async => invocation.positionalArguments.first as MediaListEntry);
+      final List<JSEpisode> episodes = <JSEpisode>[numbered(0), numbered(1), numbered(2)];
+
+      cubit.seed(videoState(entry: MediaListEntryModel.empty()).copyWith(extensionEpisodeResults: episodes));
+      await cubit.markEpisodeAsWatched();
+      verifyNever(() => animeRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
+
+      cubit.seed(videoState(entry: MediaListEntryModel.empty(), episodeIndex: 1).copyWith(extensionEpisodeResults: episodes));
+      await cubit.markEpisodeAsWatched();
+      final MediaListEntry written = verify(() => animeRepository.updateMediaListEntry(captureAny(), any(), any(), previousStatus: any(named: 'previousStatus')))
+          .captured
+          .single as MediaListEntry;
+      expect(written.progress, 1);
     });
 
     test('a failed re-read does not downgrade a completed show', () async {

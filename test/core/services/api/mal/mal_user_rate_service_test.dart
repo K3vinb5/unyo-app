@@ -658,8 +658,8 @@ void main() {
 
     test('scores clamp into MAL\'s 0-10 range (12 -> 10, 0 stays 0)', () async {
       answers = <Object>[
-        (200, jsonEncode(<String, dynamic>{'score': 10})),
-        (200, jsonEncode(<String, dynamic>{'score': 0})),
+        (200, jsonEncode(<String, dynamic>{'status': 'watching', 'score': 10})),
+        (200, jsonEncode(<String, dynamic>{'status': 'watching', 'score': 0})),
       ];
 
       await service.updateEntry(
@@ -677,6 +677,14 @@ void main() {
 
       expect(requests[0].bodyFields['score'], '10', reason: 'out-of-range scores clamp instead of leaking 12');
       expect(requests[1].bodyFields['score'], '0', reason: 'a user-set 0 is a real value and is sent as-is');
+    });
+
+    test('a reply without a status is an error, not an empty stored entry', () async {
+      answers = <Object>[(200, '{}')];
+      await expectLater(
+        service.updateEntry(user: userWith(), targetId: 15, target: MalListTarget.anime, entry: entry(score: 7)),
+        throwsA(isA<StateError>()),
+      );
     });
 
     test('an empty status throws and never sends a DELETE', () async {
