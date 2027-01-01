@@ -35,6 +35,7 @@ import 'package:unyo/core/services/media/media_id_service.dart';
 import 'package:unyo/core/services/media/media_link_candidate.dart';
 import 'package:unyo/core/services/media/media_link_proposal.dart';
 import 'package:unyo/presentation/widgets/media_link_dialog.dart';
+import 'package:unyo/domain/utils/episode_list.dart';
 import '../../core/di/locator.dart' show setupTestLocator;
 
 class MockAnimeRepository extends Mock implements AnimeRepository {}
@@ -136,6 +137,7 @@ void main() {
     registerFallbackValue(MediaListEntryModel.empty());
     registerFallbackValue(UserModel.empty());
     registerFallbackValue(ExtensionModel.empty());
+    registerFallbackValue(EpisodeList.empty);
   });
 
   setUp(() async {
@@ -183,7 +185,7 @@ void main() {
     when(() => episodesInfoNotifier.updateSelectedEpisodeInfo(any())).thenReturn(null);
     when(() => mediaListEntryNotifier.updateSelectedMediaListEntry(any())).thenReturn(null);
     when(() => extensionNotifier.updateSelectedExtension(any())).thenReturn(null);
-    when(() => episodesNotifier.updateSelectedJSEpisodes(any())).thenReturn(null);
+    when(() => episodesNotifier.updateSelectedEpisodes(any())).thenReturn(null);
 
     cubit = AnimeDetailsCubit(
       animeRepository,
