@@ -294,8 +294,8 @@ class MangaRepositoryFactory implements MangaRepository {
     }
   }
 
-  /// Writes the viewer's manga entry (WP #167), and removes it when
-  /// [newMediaListEntry] carries no status.
+  /// Writes the viewer's manga entry (WP #167). A draft carrying no status is
+  /// refused — a save never deletes; removal is [deleteMediaListEntry]'s job.
   ///
   /// Writes only ever go to the user provider, and only to a record that
   /// already carries that provider's native id: manga has no MAL-pivot chain
