@@ -221,18 +221,18 @@ return $default(_that.hash,_that.name,_that.title,_that.poster,_that.category,_t
 }
 
 /// @nodoc
-@JsonSerializable()
 
+@JsonSerializable(fieldRename: FieldRename.snake)
 class _TorrentStatusModel implements TorrentStatusModel {
-  const _TorrentStatusModel({required this.hash, required this.name, required this.title, required this.poster, required this.category, required this.stat, this.statString, this.downloadSpeed, this.uploadSpeed, this.activePeers, this.totalPeers, this.connectedSeeders, this.torrentSize, this.preloadedBytes, this.preloadSize, final  List<TorrentFileStat> fileStats = const <TorrentFileStat>[]}): _fileStats = fileStats;
+  const _TorrentStatusModel({required this.hash, this.name = '', this.title = '', this.poster = '', this.category = '', this.stat = 0, this.statString, this.downloadSpeed, this.uploadSpeed, this.activePeers, this.totalPeers, this.connectedSeeders, this.torrentSize, this.preloadedBytes, this.preloadSize, final  List<TorrentFileStat> fileStats = const <TorrentFileStat>[]}): _fileStats = fileStats;
   factory _TorrentStatusModel.fromJson(Map<String, dynamic> json) => _$TorrentStatusModelFromJson(json);
 
 @override final  String hash;
-@override final  String name;
-@override final  String title;
-@override final  String poster;
-@override final  String category;
-@override final  int stat;
+@override@JsonKey() final  String name;
+@override@JsonKey() final  String title;
+@override@JsonKey() final  String poster;
+@override@JsonKey() final  String category;
+@override@JsonKey() final  int stat;
 @override final  String? statString;
 @override final  double? downloadSpeed;
 @override final  double? uploadSpeed;

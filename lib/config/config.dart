@@ -65,6 +65,10 @@ const Set<String> cacheDisabledHosts = <String>{
 const Set<String> cacheIgnoredHeaders = <String>{
   'Authorization'
 };
-// Extensions condiguration
-const String aniyomiExtensionsDefaultRepositoryUrl = 'https://gitea.k3vinb5.dev/Backups/kohi-den-extensions/raw/branch/main/index.min.json';
-const String tachiyomiExtensionsDefaultRepositoryUrl = 'https://gitea.k3vinb5.dev/Backups/keiyoushi-extensions/raw/branch/repo/index.min.json';
+// Extensions configuration
+const String aniyomiExtensionsDefaultRepositoryUrl = 'https://raw.githubusercontent.com/yuzono/anime-repo/repo/index.json';
+const String tachiyomiExtensionsDefaultRepositoryUrl = 'https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json';
+/// Removed Gitea mirrors kept only so stored settings and installed-extension
+/// rows can be migrated away from them on read/startup.
+const String aniyomiExtensionsLegacyRepositoryUrl = 'https://gitea.k3vinb5.dev/Backups/kohi-den-extensions/raw/branch/main/index.min.json';
+const String tachiyomiExtensionsLegacyRepositoryUrl = 'https://gitea.k3vinb5.dev/Backups/keiyoushi-extensions/raw/branch/repo/index.min.json';

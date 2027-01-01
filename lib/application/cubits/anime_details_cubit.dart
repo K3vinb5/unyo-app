@@ -28,6 +28,8 @@ import 'package:unyo/core/notification/reload/reload_type.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/notification/video_info_notifier.dart';
 import 'package:unyo/core/services/api/http/http_exception.dart';
+import 'package:unyo/core/services/extensions/extension_check_error.dart';
+import 'package:unyo/core/services/extensions/extension_identity.dart';
 import 'package:unyo/core/services/media/media_provenance.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/data/models/local/user/local_user_model.dart';
@@ -51,7 +53,7 @@ import 'package:unyo/core/services/media/media_id_service.dart';
 import 'package:unyo/core/services/media/media_link_candidate.dart';
 import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/core/services/media/media_link_proposal.dart';
-import 'package:unyo/domain/utils/episode_index.dart';
+import 'package:unyo/domain/utils/episode_list.dart';
 import 'package:unyo/domain/entities/media/media_character.dart';
 import 'package:unyo/presentation/dialogs/anime_details_media_entry_dialog.dart';
 import 'package:unyo/presentation/dialogs/character_dialog.dart';
@@ -153,7 +155,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
           animeServerDialogLoading: false,
           extensionAnimeResults: [],
           selectedAnimeResultIndex: 0,
-          extensionEpisodeResults: [],
+          extensionEpisodeResults: EpisodeList.empty,
           extensionVideoResults: [],
         ),
       ) {
@@ -207,6 +209,10 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
           _getAlternativeImage(state.loggedUser, state.selectedAnime, ignoreCache: true);
         }
       }
+      if (reloadType == ReloadType.installedExtensionsChanged) {
+        _logger.i("Reloading installed extensions after repository relink");
+        _refreshInstalledExtensions();
+      }
     });
     _loadInstalledExtensions();
   }
@@ -223,7 +229,12 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
     if (isSameTitle) {
       // A repeated emission of the same id is just an echo: refetch what the
       // page already shows, but clear nothing — the resolved state stays.
-      emit(state.copyWith(selectedAnime: anime));
+      final EpisodeList previous = state.extensionEpisodeResults;
+      final EpisodeList rebuilt = previous.withTotal(anime.episodes);
+      emit(state.copyWith(selectedAnime: anime, extensionEpisodeResults: rebuilt));
+      if (!identical(rebuilt, previous)) {
+        _selectedEpisodesNotifier.updateSelectedEpisodes(rebuilt);
+      }
       _getAnimeDetails(state.loggedUser, anime);
       _getEpisodesDetails(state.loggedUser, anime);
       return;
@@ -242,7 +253,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
       selectedExtension: null,
       extensionAnimeResults: [],
       selectedAnimeResultIndex: 0,
-      extensionEpisodeResults: [],
+      extensionEpisodeResults: EpisodeList.empty,
       extensionVideoResults: [],
       animeServerDialogReady: false,
       episodesInfo: const <EpisodeInfo>[],
@@ -266,10 +277,10 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
       _logger.d("Extensions are not loaded yet, leaving the resolution of anime ${anime.id} to the initial load.");
       return;
     }
-    Extension? carriedExtension = previousExtension != null &&
-            state.installedExtensions.any((extension) => extension.name == previousExtension.name)
-        ? previousExtension
-        : null;
+    final Extension? carriedExtension = ExtensionIdentity.resolveChoice(
+      state.installedExtensions,
+      previousExtension,
+    );
     await _setSelectedExtension(
       state.loggedUser,
       anime,
@@ -318,45 +329,12 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
   }
 
   Future<void> selectAnimeExtension(String? selectedAnimeExtensionName) async {
-    Extension? selectedExtension =
-        state.installedExtensions
-            .where((extension) => selectedAnimeExtensionName == extension.name)
-            .firstOrNull;
+    final Extension? selectedExtension = ExtensionIdentity.resolveSelection(
+      state.installedExtensions,
+      selectedAnimeExtensionName,
+    );
     if (selectedExtension != null) {
-      emit(state.copyWith(selectedExtension: selectedExtension));
-      _selectedExtensionNotifier.updateSelectedExtension(selectedExtension);
-      switch (state.loggedUser) {
-        case AnilistUserModel anilistUserModel:
-          // Persisting the choice must never block fetching from the extension.
-          try {
-            SettingsModel userSettings = anilistUserModel.settings as SettingsModel;
-            Map<String, Extension> mediaExtensionsConfigUpdated = Map.from(userSettings.mediaExtensionConfigs);
-            mediaExtensionsConfigUpdated.addAll({state.selectedAnime.id.toString(): selectedExtension});
-            await _userRepository.updateUserInfo(
-              anilistUserModel.copyWith(
-                settings: userSettings.copyWith(mediaExtensionConfigs: mediaExtensionsConfigUpdated),
-              ),
-            );
-          } catch (e, stackTrace) {
-            _logger.w("Failed to persist the selected extension: $e", stackTrace: stackTrace);
-          }
-        case ShikimoriUserModel shikimoriUserModel:
-          try {
-            SettingsModel userSettings = shikimoriUserModel.settings as SettingsModel;
-            Map<String, Extension> mediaExtensionsConfigUpdated = Map.from(userSettings.mediaExtensionConfigs);
-            mediaExtensionsConfigUpdated.addAll({state.selectedAnime.id.toString(): selectedExtension});
-            await _userRepository.updateUserInfo(
-              shikimoriUserModel.copyWith(
-                settings: userSettings.copyWith(mediaExtensionConfigs: mediaExtensionsConfigUpdated),
-              ),
-            );
-          } catch (e, stackTrace) {
-            _logger.w("Failed to persist the selected extension: $e", stackTrace: stackTrace);
-          }
-        case LocalUserModel _:
-      }
-      if (isClosed) return;
-      await _getAnimeInfoFromSelectedExtension(selectedExtension);
+      await _selectAnimeExtension(selectedExtension);
     } else {
       _logger.w("Selected extension $selectedAnimeExtensionName not found among installed extensions.");
       showSnackBarEffect(
@@ -365,6 +343,43 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
         contentType: ContentType.warning,
       );
     }
+  }
+
+  Future<void> _selectAnimeExtension(Extension selectedExtension) async {
+    emit(state.copyWith(selectedExtension: selectedExtension));
+    _selectedExtensionNotifier.updateSelectedExtension(selectedExtension);
+    switch (state.loggedUser) {
+      case AnilistUserModel anilistUserModel:
+        // Persisting the choice must never block fetching from the extension.
+        try {
+          SettingsModel userSettings = anilistUserModel.settings as SettingsModel;
+          Map<String, Extension> mediaExtensionsConfigUpdated = Map.from(userSettings.mediaExtensionConfigs);
+          mediaExtensionsConfigUpdated.addAll({state.selectedAnime.id.toString(): selectedExtension});
+          await _userRepository.updateUserInfo(
+            anilistUserModel.copyWith(
+              settings: userSettings.copyWith(mediaExtensionConfigs: mediaExtensionsConfigUpdated),
+            ),
+          );
+        } catch (e, stackTrace) {
+          _logger.w("Failed to persist the selected extension: $e", stackTrace: stackTrace);
+        }
+      case ShikimoriUserModel shikimoriUserModel:
+        try {
+          SettingsModel userSettings = shikimoriUserModel.settings as SettingsModel;
+          Map<String, Extension> mediaExtensionsConfigUpdated = Map.from(userSettings.mediaExtensionConfigs);
+          mediaExtensionsConfigUpdated.addAll({state.selectedAnime.id.toString(): selectedExtension});
+          await _userRepository.updateUserInfo(
+            shikimoriUserModel.copyWith(
+              settings: userSettings.copyWith(mediaExtensionConfigs: mediaExtensionsConfigUpdated),
+            ),
+          );
+        } catch (e, stackTrace) {
+          _logger.w("Failed to persist the selected extension: $e", stackTrace: stackTrace);
+        }
+      case LocalUserModel _:
+    }
+    if (isClosed) return;
+    await _getAnimeInfoFromSelectedExtension(selectedExtension);
   }
 
   void openAnimeDetailsMediaEntryDialog(BuildContext context) {
@@ -421,10 +436,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
       // Episode buttons pass the episode number they are labelled with; the
       // extension list does not have to start at 1 or be contiguous, so that
       // number has to be resolved against it instead of used as a position.
-      int resolvedEpisodeIndex = EpisodeIndex.resolveExtensionEpisodeIndex(
-        state.extensionEpisodeResults,
-        episodeNumber,
-      );
+      final int resolvedEpisodeIndex = state.extensionEpisodeResults.numbering.indexOf(episodeNumber);
       if (resolvedEpisodeIndex < 0) {
         _logger.w("Episode $episodeNumber is not part of the extension episode results.");
         showSnackBarEffect(
@@ -741,6 +753,25 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
     await _getAnimeDetails(state.loggedUser, selectedAnime);
   }
 
+  Future<void> _refreshInstalledExtensions() async {
+    try {
+      final Set<Extension> installedExtensions = await _extensionRepositoryAniyomi
+          .getInstalledAnimeExtensions(state.loggedUser);
+      if (isClosed) return;
+      emit(state.copyWith(installedExtensions: installedExtensions));
+      final Extension? current = state.selectedExtension;
+      if (current != null) {
+        final Extension? updated = ExtensionIdentity.resolveChoice(installedExtensions, current);
+        if (updated != null && updated != current) {
+          emit(state.copyWith(selectedExtension: updated));
+          _selectedExtensionNotifier.updateSelectedExtension(updated);
+        }
+      }
+    } catch (e, stackTrace) {
+      handleError("Failed to reload installed extensions $e", stackTrace: stackTrace);
+    }
+  }
+
   Future<void> _loadInstalledExtensions() async {
     try {
       _logger.i("Loading installed extensions for Aniyomi");
@@ -839,7 +870,15 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
         );
       }
     } catch (e, stackTrace) {
-      handleError("Error fetching Anime Info from selected extension: $e", stackTrace: stackTrace);
+      if (isExtensionCheckError(e)) {
+        showSnackBarEffect(
+          'error_extension_check_title',
+          messageKey: 'error_extension_check_message',
+          contentType: ContentType.failure,
+        );
+      } else {
+        handleError("Error fetching Anime Info from selected extension: $e", stackTrace: stackTrace);
+      }
     }
   }
 
@@ -900,9 +939,10 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
       // the previous title; it must not land on the title that is open now.
       if (isClosed || state.selectedAnime.id != requestedAnimeId) return false;
       if (episodeResults.isNotEmpty) {
-        List<JSEpisode> sortedEpisodes = episodeResults.sorted((animeEpisode1, animeEpisode2) => animeEpisode1.getEpisode_number().toInt() - animeEpisode2.getEpisode_number().toInt());
-        emit(state.copyWith(extensionEpisodeResults: sortedEpisodes));
-        _selectedEpisodesNotifier.updateSelectedJSEpisodes(sortedEpisodes);
+        List<JSEpisode> sortedEpisodes = episodeResults.sorted((animeEpisode1, animeEpisode2) => animeEpisode1.getEpisode_number().compareTo(animeEpisode2.getEpisode_number()));
+        final EpisodeList list = EpisodeList.fromEpisodes(sortedEpisodes, total: state.selectedAnime.episodes);
+        emit(state.copyWith(extensionEpisodeResults: list));
+        _selectedEpisodesNotifier.updateSelectedEpisodes(list);
         return true;
       } else {
         showSnackBarEffect(
@@ -918,7 +958,15 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
         return false;
       }
     } catch (e, stackTrace) {
-      handleError("Error fetching Episodes Info from selected extension: $e", stackTrace: stackTrace);
+      if (isExtensionCheckError(e)) {
+        showSnackBarEffect(
+          'error_extension_check_title',
+          messageKey: 'error_extension_check_message',
+          contentType: ContentType.failure,
+        );
+      } else {
+        handleError("Error fetching Episodes Info from selected extension: $e", stackTrace: stackTrace);
+      }
       return false;
     }
   }
@@ -974,7 +1022,15 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
         return false;
       }
     } catch (e, stackTrace) {
-      handleError("Error fetching Videos Info from selected extension: $e", stackTrace: stackTrace);
+      if (isExtensionCheckError(e)) {
+        showSnackBarEffect(
+          'error_extension_check_title',
+          messageKey: 'error_extension_check_message',
+          contentType: ContentType.failure,
+        );
+      } else {
+        handleError("Error fetching Videos Info from selected extension: $e", stackTrace: stackTrace);
+      }
       return false;
     }
   }
@@ -1067,10 +1123,22 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
           savedExtension = userSettings.mediaExtensionConfigs[selectedAnime.id.toString()];
         case LocalUserModel _:
       }
-      if (savedExtension != null) {
-        await selectAnimeExtension(savedExtension.name);
+      final Extension? resolvedSaved = ExtensionIdentity.resolveChoice(
+        state.installedExtensions,
+        savedExtension,
+      );
+      if (savedExtension != null && resolvedSaved == null) {
+        _logger.w(
+          "Saved extension ${savedExtension.name} (${savedExtension.pkg}, ${savedExtension.lang}) no longer matches an installed extension; leaving the saved choice untouched",
+        );
+      }
+      if (resolvedSaved != null) {
+        await _selectAnimeExtension(resolvedSaved);
         return;
       }
+      // An unresolved saved choice is ignored without persisting a fallback:
+      // valid installed entries below are selected/auto-selected as if nothing
+      // had been saved.
       if (carriedExtension != null) {
         // Switching titles from a loaded screen implies the user is already in
         // that extension, so the choice is carried over instead of prompting.

@@ -42,6 +42,7 @@ import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/domain/repositories/media_id_cache.dart';
 import 'package:unyo/presentation/drawers/anime_server_selection_drawer.dart';
 
+import 'package:unyo/domain/utils/episode_list.dart';
 import '../../core/di/locator.dart' show setupTestLocator;
 
 class MockBuildContext extends Mock implements BuildContext {}
@@ -128,9 +129,12 @@ void main() {
     TestWidgetsFlutterBinding.ensureInitialized();
     registerFallbackValue(UserModel.empty());
     registerFallbackValue(ExtensionModel.empty());
+    registerFallbackValue(EpisodeList.empty);
     registerFallbackValue(AnimeModel.empty());
     registerFallbackValue(MediaListEntryModel.empty());
     registerFallbackValue(MockJSAnime());
+    registerFallbackValue(EpisodeList.empty);
+    registerFallbackValue(MockJSEpisode());
   });
 
   setUp(() async {
@@ -256,7 +260,7 @@ void main() {
         (_) async => <JSEpisode>[episodeWithNumber(13), episodeWithNumber(14)],
       );
       when(() => extensionNotifier.updateSelectedExtension(any())).thenReturn(null);
-      when(() => episodesNotifier.updateSelectedJSEpisodes(any())).thenReturn(null);
+      when(() => episodesNotifier.updateSelectedEpisodes(any())).thenReturn(null);
       when(() => mediaListEntryNotifier.updateSelectedMediaListEntry(any())).thenReturn(null);
       when(() => episodesInfoNotifier.updateSelectedEpisodeInfo(any())).thenReturn(null);
       when(() => animeRepository.getAnimeDetails(any(), any(), service: any(named: 'service')))
@@ -375,7 +379,7 @@ void main() {
       when(() => episodesInfoNotifier.updateSelectedEpisodeInfo(any())).thenReturn(null);
       when(() => mediaListEntryNotifier.updateSelectedMediaListEntry(any())).thenReturn(null);
       when(() => extensionNotifier.updateSelectedExtension(any())).thenReturn(null);
-      when(() => episodesNotifier.updateSelectedJSEpisodes(any())).thenReturn(null);
+      when(() => episodesNotifier.updateSelectedEpisodes(any())).thenReturn(null);
       when(() => extensionRepository.getInstalledAnimeExtensions(any()))
           .thenAnswer((_) async => <Extension>{testExtension});
 
@@ -461,6 +465,117 @@ void main() {
       expect(cubit.state.extensionAnimeResults, hasLength(2));
       expect(cubit.state.selectedAnimeResultIndex, 1);
       expect(snackbars.any((effect) => effect.titleKey == 'error_generic_title'), isFalse, reason: rendered.join('; '));
+    });
+
+    test('shows the extension check notice when search is stopped by a captcha check', () async {
+      when(() => extensionRepository.getAnimeSearchResults(any(), any())).thenThrow(
+        'Exception in Java code called through JNI: java.lang.IllegalStateException: '
+        "Captcha needs interaction, but the app isn't in the foreground\n\n"
+        "java.lang.IllegalStateException: Captcha needs interaction, but the app isn't in the foreground",
+      );
+      await emitAnimeIntoState();
+
+      await cubit.selectAnimeExtension(testExtension.name);
+      await pumpEventQueue();
+
+      final List<ShowSnackbarEffect> snackbars = snackbarsOf(cubit.state);
+      expect(
+        snackbars.any(
+          (effect) =>
+              effect.titleKey == 'error_extension_check_title' &&
+              effect.messageKey == 'error_extension_check_message',
+        ),
+        isTrue,
+      );
+      expect(snackbars.any((effect) => effect.titleKey == 'error_generic_title'), isFalse);
+    });
+
+    test('shows the extension check notice when the episode list is stopped by a Cloudflare check', () async {
+      final MockJSAnime extensionAnime = mockAnimeWithTitle(userPreferredTitle);
+      when(() => extensionRepository.getAnimeSearchResults(any(), any()))
+          .thenAnswer((_) async => <JSAnime>[extensionAnime]);
+      when(() => extensionRepository.getAnimeEpisodeList(any(), any())).thenThrow(
+        'Exception in Java code called through JNI: '
+        'eu.kanade.tachiyomi.network.interceptor.CloudflareBypassException: '
+        'Cloudflare challenge could not be completed in WebView\n\n'
+        'eu.kanade.tachiyomi.network.interceptor.CloudflareBypassException: '
+        'Cloudflare challenge could not be completed in WebView',
+      );
+      await emitAnimeIntoState();
+      await cubit.selectAnimeExtension(testExtension.name);
+      await pumpEventQueue();
+
+      await cubit.openAnimeServerSelectionDrawer(MockBuildContext(), 1);
+      await pumpEventQueue();
+
+      final List<ShowSnackbarEffect> snackbars = snackbarsOf(cubit.state);
+      expect(
+        snackbars.any(
+          (effect) =>
+              effect.titleKey == 'error_extension_check_title' &&
+              effect.messageKey == 'error_extension_check_message',
+        ),
+        isTrue,
+      );
+      expect(snackbars.any((effect) => effect.titleKey == 'error_generic_title'), isFalse);
+    });
+
+    test('shows the extension check notice when the video list is stopped by a Cloudflare check', () async {
+      final MockJSAnime extensionAnime = mockAnimeWithTitle(userPreferredTitle);
+      when(() => extensionRepository.getAnimeSearchResults(any(), any()))
+          .thenAnswer((_) async => <JSAnime>[extensionAnime]);
+      when(() => extensionRepository.getAnimeEpisodeList(any(), any()))
+          .thenAnswer((_) async => <JSEpisode>[episodeWithNumber(1)]);
+      when(() => extensionRepository.getAnimeVideoList(any(), any())).thenThrow(
+        'Exception in Java code called through JNI: '
+        'eu.kanade.tachiyomi.network.interceptor.CloudflareBypassException: '
+        'Cloudflare challenge could not be completed in WebView\n\n'
+        'eu.kanade.tachiyomi.network.interceptor.CloudflareBypassException: '
+        'Cloudflare challenge could not be completed in WebView',
+      );
+      await emitAnimeIntoState();
+      await cubit.selectAnimeExtension(testExtension.name);
+      await pumpEventQueue();
+      await cubit.openAnimeServerSelectionDrawer(MockBuildContext(), 1);
+      await pumpEventQueue();
+
+      final List<ShowDrawerDialogEffect> drawers =
+          cubit.state.effects.whereType<ShowDrawerDialogEffect>().toList();
+      expect(drawers, hasLength(1));
+      final AnimeServerSelectionDrawer drawer = drawers.single.drawerDialog as AnimeServerSelectionDrawer;
+      final bool keepOpen = await drawer.onOpen();
+
+      expect(keepOpen, isFalse);
+      final List<ShowSnackbarEffect> snackbars = snackbarsOf(cubit.state);
+      expect(
+        snackbars.any(
+          (effect) =>
+              effect.titleKey == 'error_extension_check_title' &&
+              effect.messageKey == 'error_extension_check_message',
+        ),
+        isTrue,
+      );
+      expect(snackbars.any((effect) => effect.titleKey == 'error_generic_title'), isFalse);
+    });
+
+    test('keeps the generic notice for other extension search errors', () async {
+      when(() => extensionRepository.getAnimeSearchResults(any(), any()))
+          .thenThrow(Exception('broken extension'));
+      await emitAnimeIntoState();
+
+      await cubit.selectAnimeExtension(testExtension.name);
+      await pumpEventQueue();
+
+      final List<ShowSnackbarEffect> snackbars = snackbarsOf(cubit.state);
+      expect(
+        snackbars.any(
+          (effect) =>
+              effect.titleKey == 'error_generic_title' &&
+              effect.messageKey == 'error_generic_message',
+        ),
+        isTrue,
+      );
+      expect(snackbars.any((effect) => effect.titleKey == 'error_extension_check_title'), isFalse);
     });
 
     group('metadata-service reload', () {
@@ -919,6 +1034,7 @@ void main() {
     Future<void> startDetailsPage(
       Map<String, Extension> savedMappings, {
       Completer<Set<Extension>>? pendingExtensions,
+      Set<Extension>? installedExtensions,
     }) async {
       animeStreamController = StreamController<Anime>.broadcast();
       addTearDown(animeStreamController.close);
@@ -940,10 +1056,10 @@ void main() {
       when(() => episodesInfoNotifier.updateSelectedEpisodeInfo(any())).thenReturn(null);
       when(() => mediaListEntryNotifier.updateSelectedMediaListEntry(any())).thenReturn(null);
       when(() => extensionNotifier.updateSelectedExtension(any())).thenReturn(null);
-      when(() => episodesNotifier.updateSelectedJSEpisodes(any())).thenReturn(null);
+      when(() => episodesNotifier.updateSelectedEpisodes(any())).thenReturn(null);
       when(() => userRepository.updateUserInfo(any())).thenAnswer((_) async {});
       when(() => extensionRepository.getInstalledAnimeExtensions(any())).thenAnswer(
-        (_) => pendingExtensions?.future ?? Future.value(<Extension>{testExtension}),
+        (_) => pendingExtensions?.future ?? Future.value(installedExtensions ?? <Extension>{testExtension}),
       );
       when(() => extensionRepository.getAnimeSearchResults(any(), any())).thenAnswer((invocation) async {
         final String query = invocation.positionalArguments.first as String;
@@ -1144,6 +1260,92 @@ void main() {
         isEmpty,
         reason: 'a discarded fetch must not snackbar a result the page does not show',
       );
+    });
+
+    test('a saved choice picks the matching package among same-name language editions', () async {
+      const ExtensionModel arEdition = ExtensionModel(
+        name: 'MangaCloud',
+        pkg: 'eu.kanade.tachiyomi.extension.ar.mangacloud',
+        apk: 'ar.apk',
+        icon: 'ar.png',
+        lang: 'ar',
+        version: '1.6.4',
+        nsfw: 0,
+        type: 'aniyomi',
+        repositoryUrl: 'https://dead.test/index.min.json',
+      );
+      const ExtensionModel enEdition = ExtensionModel(
+        name: 'MangaCloud',
+        pkg: 'eu.kanade.tachiyomi.extension.en.mangacloud',
+        apk: 'en.apk',
+        icon: 'en.png',
+        lang: 'en',
+        version: '1.6.4',
+        nsfw: 0,
+        type: 'aniyomi',
+        repositoryUrl: 'https://live.test/index.json',
+      );
+      const ExtensionModel savedOldEn = ExtensionModel(
+        name: 'MangaCloud',
+        pkg: 'eu.kanade.tachiyomi.extension.en.mangacloud',
+        apk: 'old-en.apk',
+        icon: 'en.png',
+        lang: 'en',
+        version: '1.6.3',
+        nsfw: 0,
+        type: 'aniyomi',
+        repositoryUrl: 'https://dead.test/index.min.json',
+      );
+      await startDetailsPage(
+        <String, Extension>{firstAnime.id.toString(): savedOldEn},
+        installedExtensions: <Extension>{arEdition, enEdition},
+      );
+      animeStreamController.add(firstAnime);
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedExtension, same(enEdition));
+      expect(searchQueries.last, firstTitle.userPreferred);
+    });
+
+    test('a saved choice stored only by name still resolves after the relink', () async {
+      const ExtensionModel savedByName = ExtensionModel(
+        name: 'TestExtension',
+        pkg: '',
+        apk: 'old.apk',
+        icon: 'icon.png',
+        lang: 'en',
+        version: '0.1.0',
+        nsfw: 0,
+        type: 'aniyomi',
+        repositoryUrl: 'https://dead.test/index.min.json',
+      );
+      await startDetailsPage(<String, Extension>{firstAnime.id.toString(): savedByName});
+      animeStreamController.add(firstAnime);
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedExtension, same(testExtension));
+      expect(searchQueries.last, firstTitle.userPreferred);
+    });
+
+    test('an unresolvable saved choice is treated as unsaved and never overwritten', () async {
+      const ExtensionModel savedWrongLanguage = ExtensionModel(
+        name: 'TestExtension',
+        pkg: 'other.pkg',
+        apk: 'old.apk',
+        icon: 'icon.png',
+        lang: 'ja',
+        version: '0.1.0',
+        nsfw: 0,
+        type: 'aniyomi',
+        repositoryUrl: 'https://dead.test/index.min.json',
+      );
+      await startDetailsPage(<String, Extension>{firstAnime.id.toString(): savedWrongLanguage});
+      animeStreamController.add(firstAnime);
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedExtension, isNull);
+      expect(searchQueries, isEmpty);
+      verifyNever(() => userRepository.updateUserInfo(any()));
     });
   });
 

@@ -225,6 +225,7 @@ class _ExtensionsViewState extends State<_ExtensionsView> with TickerProviderSta
                                 version: extension.version,
                                 nsfw: extension.nsfw,
                                 repoUrl: extension.repositoryUrl,
+                                isBusy: state.busyExtensionPkgs.contains(extension.pkg),
                                 onDownloadPressed: () =>
                                     context.read<ExtensionsCubit>().downloadExtension(extension),
                               ),
@@ -256,6 +257,7 @@ class _ExtensionsViewState extends State<_ExtensionsView> with TickerProviderSta
                                 version: extension.version,
                                 nsfw: extension.nsfw,
                                 repoUrl: extension.repositoryUrl,
+                                isBusy: state.busyExtensionPkgs.contains(extension.pkg),
                                 onDownloadPressed: () =>
                                     context.read<ExtensionsCubit>().downloadExtension(extension),
                               ),
@@ -287,6 +289,7 @@ class _ExtensionsViewState extends State<_ExtensionsView> with TickerProviderSta
                                 version: extension.version,
                                 nsfw: extension.nsfw,
                                 repoUrl: extension.repositoryUrl,
+                                isBusy: state.busyExtensionPkgs.contains(extension.pkg),
                                 onUpdatePressed: state.animeExtensionUpdates.containsKey(extension.pkg)
                                     ? () => context.read<ExtensionsCubit>().updateExtension(extension)
                                     : null,
@@ -321,6 +324,7 @@ class _ExtensionsViewState extends State<_ExtensionsView> with TickerProviderSta
                                 version: extension.version,
                                 nsfw: extension.nsfw,
                                 repoUrl: extension.repositoryUrl,
+                                isBusy: state.busyExtensionPkgs.contains(extension.pkg),
                                 onUpdatePressed: state.mangaExtensionUpdates.containsKey(extension.pkg)
                                     ? () => context.read<ExtensionsCubit>().updateExtension(extension)
                                     : null,

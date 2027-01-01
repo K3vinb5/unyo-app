@@ -1,10 +1,8 @@
 // External dependencies
 import 'dart:async';
 import 'dart:io';
-import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fuzzywuzzy/fuzzywuzzy.dart';
 import 'package:fvp/mdk.dart' as mdk;
 import 'package:logger/logger.dart';
 
@@ -13,13 +11,18 @@ import 'package:unyo/domain/entities/extension/headers.dart' as ext;
 import 'package:unyo/domain/entities/extension/track.dart' as ext;
 import 'package:unyo/domain/entities/extension/video.dart' as ext;
 import 'package:unyo/core/di/locator.dart';
+import 'package:unyo/core/services/api/http/http_exception.dart';
 import 'package:unyo/core/services/media/playback_session.dart';
+import 'package:unyo/core/services/torrent/torrent_file_selector.dart';
 import 'package:unyo/core/services/torrent/torrent_service.dart';
 import 'package:unyo/core/services/video/video_playback_commands.dart';
-import 'package:unyo/domain/entities/torrent/torrent_file_stat.dart';
+import 'package:unyo/domain/entities/torrent/torrent_status.dart';
 import 'package:unyo/presentation/widgets/text/text_utils.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/window_manager.dart';
+
+/// What the player loads, with the torrent that serves it.
+typedef _ResolvedMedia = ({String url, String? torrentHash});
 
 class VideoService implements VideoPlaybackCommands {
   // Services
@@ -30,7 +33,36 @@ class VideoService implements VideoPlaybackCommands {
   ext.Video _video;
   List<ext.Video> _alternativeVideos;
   int _videoIndex;
-  int _episodeIndex; // This will be used for getting the correct video out of a playlist from a magnet / torrent
+  int _episodeIndex; // Position of the episode in the extension list
+  int _episodeCount;
+
+  /// Whether the title is known to have one episode, such as a movie.
+  bool _isSingleEpisode;
+  num _episodeNumber; // The title's episode number
+  num? _extensionNumber; // The extension's own number (later seasons)
+  int _requestGeneration = 0;
+
+  /// From [resetService] until the next media is set. Status events in between
+  /// belong to the media being left and must not start it again.
+  bool _isSwitching = false;
+
+  /// Whether the media the player holds has been loaded.
+  bool _isMediaLoaded = false;
+
+  /// Whether the media set last has reported that it is loading. An `invalid`
+  /// before that belongs to the media it replaced.
+  bool _hasMediaStartedLoading = false;
+
+  /// Puts back the episode and server of the media the player holds, after a
+  /// request that got as far as the fields but not to the player.
+  void Function()? _restoreHeldMedia;
+
+  /// Whether any media has been handed to the player.
+  bool get hasMedia => _restoreHeldMedia != null;
+
+  /// Whether the last request ended before the player was given its media.
+  bool get hasLoadFailed => _hasLoadFailed;
+  bool _hasLoadFailed = false;
   final void Function(String) _onErrorCallback;
 
   final mdk.Player _player;
@@ -55,6 +87,8 @@ class VideoService implements VideoPlaybackCommands {
   bool _isDisposed = false;
   StreamSubscription<({mdk.MediaStatus oldValue, mdk.MediaStatus newValue})>?
   _mediaStatusSubscription;
+  StreamSubscription<({mdk.PlaybackState oldValue, mdk.PlaybackState newValue})>? _playbackStateSubscription;
+
   /// Playback transitions for the OS media session. Broadcasts on
   /// play/pause/seek/speed/buffer changes only — never per tick.
   final StreamController<PlaybackSnapshot> _playbackEvents =
@@ -78,9 +112,17 @@ class VideoService implements VideoPlaybackCommands {
     required List<ext.Video> alternativeVideos,
     required int videoIndex,
     required int episodeIndex,
+    int? episodeCount,
+    bool isSingleEpisode = false,
+    num? episodeNumber,
+    num? extensionNumber,
     required void Function(String) onErrorCallback,
     @visibleForTesting mdk.Player? player,
   }) : _episodeIndex = episodeIndex,
+       _episodeCount = episodeCount ?? 1,
+       _isSingleEpisode = isSingleEpisode,
+       _episodeNumber = episodeNumber ?? episodeIndex + 1,
+       _extensionNumber = extensionNumber,
        _videoIndex = videoIndex,
        _video = video,
        _alternativeVideos = alternativeVideos,
@@ -91,6 +133,7 @@ class VideoService implements VideoPlaybackCommands {
       // only wire the status stream.
       _initialFullscreen = false;
       _isFullscreen = false;
+      _restoreHeldMedia = _captureRequest();
       _listenToMediaStatus();
       return;
     }
@@ -104,51 +147,177 @@ class VideoService implements VideoPlaybackCommands {
     _mediaStatusSubscription = _player.onMediaStatus.listen(
       (event) => _onMediaStatusInit(event.oldValue, event.newValue),
     );
+    // While a media starts, the player goes playing, paused, playing. The last
+    // step can come after the last media status, and without it the controls
+    // would take the video for paused and stop updating.
+    _playbackStateSubscription = _player.onStateChanged.listen((_) {
+      if (!_isDisposed) _emitPlaybackState();
+    });
   }
+
+  bool _isStale(int generation) => _isDisposed || generation != _requestGeneration;
 
   /// Inits asynchronous properties and sets player media
   Future<void> _initAsync() async {
+    final int generation = _requestGeneration;
     _initialFullscreen = await windowManager.isFullScreen();
+    if (_isDisposed) return;
     _isFullscreen = _initialFullscreen;
+    // Also when another episode was chosen meanwhile: this is the only place
+    // that attaches the listener.
     _listenToMediaStatus();
+    if (_isStale(generation)) return;
     try {
-      final resolvedUrl = await _resolveVideoUrl(_video.videoUrl);
-      _player.media = resolvedUrl;
+      final _ResolvedMedia media = await _resolveVideoUrl(_video.videoUrl, generation);
+      if (_isStale(generation)) return;
+      _setMedia(media);
       await _player.prepare();
+      if (_isStale(generation)) return;
     } catch (e, st) {
       _logger.e("Failed to resolve video URL in _initAsync", error: e, stackTrace: st);
-      _onErrorCallback(e.toString());
+      if (_isStale(generation)) return;
+      _hasLoadFailed = true;
+      _onErrorCallback(_errorMessage(e));
+      return;
     }
     _player.loop = 0;
   }
 
-  Future<void> changeVideo({
+  /// [onMediaSet] runs as soon as the player holds the new media, before it is
+  /// prepared: a request that fails after that keeps this episode.
+  /// Returns whether the player was given the new media. When it was not, the
+  /// previous episode stays selected, or a newer request has taken over.
+  Future<bool> changeVideo({
     required ext.Video video,
     required List<ext.Video> alternativeVideos,
     required int videoIndex,
     required int episodeIndex,
+    int? episodeCount,
+    num? episodeNumber,
+    num? extensionNumber,
+    bool isSingleEpisode = false,
+    void Function()? onMediaSet,
   }) async {
-    _attemptDisposeTorrent();
+    final int generation = ++_requestGeneration;
+    _hasLoadFailed = false;
     _video = video;
     _alternativeVideos = alternativeVideos;
     _videoIndex = videoIndex;
     _episodeIndex = episodeIndex;
+    _episodeCount = episodeCount ?? _episodeCount;
+    _episodeNumber = episodeNumber ?? episodeIndex + 1;
+    _extensionNumber = extensionNumber;
+    _isSingleEpisode = isSingleEpisode;
+    _isSwitching = true;
     _isVideoReady = false;
     _isBuffering = true;
     _emitPlaybackState();
-    // A new media starts from the defaults again: auto-selection on load picks
-    // the first subtitle track and the player default audio.
-    _subtitleIndex = -1;
-    _audioIndex = -1;
-    _subtitlesDisabledByUser = false;
     try {
-      final resolvedUrl = await _resolveVideoUrl(_video.videoUrl);
-      _player.media = resolvedUrl;
-      await _player.prepare();
+      final _ResolvedMedia media = await _resolveVideoUrl(_video.videoUrl, generation);
+      if (_isStale(generation)) return false;
+      // A new media starts from the defaults again: auto-selection on load picks
+      // the first subtitle track and the player default audio.
+      _subtitleIndex = -1;
+      _audioIndex = -1;
+      _subtitlesDisabledByUser = false;
+      _setMedia(media);
     } catch (e, st) {
       _logger.e("Failed to resolve video URL on change", error: e, stackTrace: st);
-      _onErrorCallback(e.toString());
+      if (_isStale(generation)) return false;
+      _hasLoadFailed = true;
+      keepCurrentMedia();
+      _onErrorCallback(_errorMessage(e));
+      return false;
     }
+    onMediaSet?.call();
+    try {
+      await _player.prepare();
+    } catch (e, st) {
+      _logger.e("Failed to prepare the new media", error: e, stackTrace: st);
+      if (!_isStale(generation)) _onErrorCallback(_errorMessage(e));
+    }
+    return true;
+  }
+
+  void Function() _captureRequest() {
+    final ext.Video video = _video;
+    final List<ext.Video> alternativeVideos = _alternativeVideos;
+    final int videoIndex = _videoIndex;
+    final int episodeIndex = _episodeIndex;
+    final int episodeCount = _episodeCount;
+    final num episodeNumber = _episodeNumber;
+    final num? extensionNumber = _extensionNumber;
+    final bool isSingleEpisode = _isSingleEpisode;
+    return () {
+      _video = video;
+      _alternativeVideos = alternativeVideos;
+      _videoIndex = videoIndex;
+      _episodeIndex = episodeIndex;
+      _episodeCount = episodeCount;
+      _episodeNumber = episodeNumber;
+      _extensionNumber = extensionNumber;
+      _isSingleEpisode = isSingleEpisode;
+    };
+  }
+
+  static const int _minTextureHeight = 1080;
+
+  /// The creation that is running, so that no second one starts and [dispose]
+  /// can wait for it.
+  Future<void>? _textureCreation;
+
+  /// Creates the video texture when a media has loaded and there is none yet.
+  ///
+  /// Not when the media is set: late events of the media before answer that
+  /// request with null. An existing texture is kept, because fvp 0.39 stops
+  /// loading the next media when a texture is released on a player in use. Later
+  /// media are drawn into it with their own aspect ratio, so it is not created
+  /// smaller than full HD.
+  Future<void> _ensureTexture() async {
+    bool isNeeded() => !_isDisposed && _textureCreation == null && (_player.textureId.value ?? -1) < 0;
+    if (!isNeeded()) return;
+    final Size? size = await _player.textureSize;
+    if (size == null || size.isEmpty || !isNeeded()) return;
+    final double scale = size.height < _minTextureHeight ? _minTextureHeight / size.height : 1;
+    final Future<void> creation = _createTexture((size.width * scale).round(), (size.height * scale).round());
+    _textureCreation = creation;
+    await creation;
+    _textureCreation = null;
+  }
+
+  Future<void> _createTexture(int width, int height) async {
+    try {
+      await _player.updateTexture(width: width, height: height);
+    } catch (e, st) {
+      _logger.w("Could not create the video texture", error: e, stackTrace: st);
+    }
+  }
+
+  /// Hands [media] to the player and releases the torrents of earlier ones.
+  void _setMedia(_ResolvedMedia media) {
+    _isSwitching = false;
+    _isMediaLoaded = false;
+    _isVideoReady = false;
+    _isBuffering = true;
+    _player.media = media.url;
+    _hasMediaStartedLoading = false;
+    _restoreHeldMedia = _captureRequest();
+    for (final String hash in _torrentHashes.toList()) {
+      if (hash == media.torrentHash) continue;
+      _torrentService.removeTorrent(hash);
+      _torrentHashes.remove(hash);
+    }
+  }
+
+  /// Ends a switch that did not work out: the player still holds the media from
+  /// before, paused, and it can be played again.
+  void keepCurrentMedia() {
+    _requestGeneration++;
+    _restoreHeldMedia?.call();
+    _isSwitching = false;
+    _isVideoReady = _isMediaLoaded;
+    _isBuffering = !_isMediaLoaded;
+    _emitPlaybackState();
   }
 
   // Getters
@@ -278,9 +447,12 @@ class VideoService implements VideoPlaybackCommands {
     return false;
   }
 
+  /// Call when another episode is chosen: pauses, and drops a request that is
+  /// still running so it cannot start under the wrong title.
   bool resetService() {
+    _requestGeneration++;
+    _isSwitching = true;
     _player.state = mdk.PlaybackState.paused;
-    _isBuffering = true;
     _isVideoReady = false;
     _isBuffering = true;
     _isLoading = false;
@@ -288,10 +460,14 @@ class VideoService implements VideoPlaybackCommands {
     return true;
   }
 
+  /// Switches the server of the episode the player holds. While another episode
+  /// is loading this does nothing: the cubit starts that episode again instead.
   Future<void> swapVideoUrl(int index) async {
+    if (_isSwitching) return;
     if (index < 0 || index >= _alternativeVideos.length) {
       return;
     }
+    final int generation = ++_requestGeneration;
     pause();
     ext.Video video = _alternativeVideos[index];
     _videoIndex = index;
@@ -300,15 +476,20 @@ class VideoService implements VideoPlaybackCommands {
     _isVideoReady = false;
     _isBuffering = true;
     try {
-      final resolvedUrl = await _resolveVideoUrl(video.videoUrl);
-      _player.media = resolvedUrl;
+      final _ResolvedMedia media = await _resolveVideoUrl(video.videoUrl, generation);
+      if (_isStale(generation)) return;
+      _setMedia(media);
       await _player.prepare();
+      if (_isStale(generation)) return;
     } catch (e, st) {
       _logger.e("Failed to resolve video URL on swap", error: e, stackTrace: st);
-      _onErrorCallback(e.toString());
+      if (_isStale(generation)) return;
+      if (hasMedia) keepCurrentMedia();
+      _onErrorCallback(_errorMessage(e));
       return;
     }
     await _player.seek(position: position.inMilliseconds, flags: _seekFlags);
+    if (_isStale(generation)) return;
     play();
   }
 
@@ -441,112 +622,132 @@ class VideoService implements VideoPlaybackCommands {
   @override
   bool setFullscreen(bool fullscreen) {
     _isFullscreen = fullscreen;
-    windowManager.setFullScreen(fullscreen);
+    unawaited(windowManager.setFullScreen(fullscreen).catchError((Object _) {}));
     return true;
   }
 
   bool setPreventSleep(bool preventSleep) {
-    WakelockPlus.toggle(enable: preventSleep);
-    return true;
-  }
-
-  bool updateTexture() {
-    _player.updateTexture();
+    unawaited(WakelockPlus.toggle(enable: preventSleep).catchError((Object _) {}));
     return true;
   }
 
   void dispose() {
+    _requestGeneration++;
     _isDisposed = true;
     _emitPlaybackState();
     _playbackEvents.close();
     playing.dispose();
     _mediaStatusSubscription?.cancel();
+    _playbackStateSubscription?.cancel();
     setFullscreen(_initialFullscreen);
-    _player.dispose();
+    final Future<void>? creation = _textureCreation;
+    if (creation == null) {
+      _player.dispose();
+    } else {
+      // A texture that appears after the player is gone would point at it.
+      _player.state = mdk.PlaybackState.paused;
+      creation.timeout(const Duration(seconds: 2), onTimeout: () {}).whenComplete(_player.dispose);
+    }
     _attemptDisposeTorrent();
   }
 
+  String _errorMessage(Object error) {
+    if (error is HttpException) {
+      return error.message.trim().isEmpty ? 'The server returned an error.' : error.message;
+    }
+    if (error is FormatException) return error.message;
+    final String text = error.toString();
+    return text.trim().isEmpty ? 'Something went wrong while loading the video.' : text;
+  }
+
   // Magnet / Torrent resolution
-  Future<String> _resolveVideoUrl(String url) async {
+  Future<_ResolvedMedia> _resolveVideoUrl(String url, int generation) async {
     if (!url.toLowerCase().startsWith("magnet:")) {
-      return url;
+      return (url: url, torrentHash: null);
     }
-    final cleanMagnet = _cleanMagnetUrl(url);
-    final hash = _extractHashFromMagnet(cleanMagnet);
-    final status = await _torrentService.addTorrent(cleanMagnet);
-    _torrentHashes.add(status.hash);
-    if (status.stat >= 2 && status.fileStats.isNotEmpty) {
-      final fileIndex = _selectFileIndex(status.fileStats, _episodeIndex);
-      return _torrentService.getStreamUrl(hash, fileIndex);
+    final String cleanMagnet = _prepareMagnetUrl(url);
+    TorrentStatus status = await _torrentService.addTorrent(cleanMagnet);
+    if (_isDisposed) {
+      _torrentService.removeTorrent(status.hash);
+      return (url: url, torrentHash: null);
     }
-    _logger.w("No metadata available, streaming with fallback index $_episodeIndex");
-    return _torrentService.getStreamUrl(hash, _episodeIndex);
-  }
-
-  int _selectFileIndex(List<TorrentFileStat> files, int episodeIndex) {
-    if (files.isEmpty) return 0;
-    if (files.length == 1) return files.first.id;
-
-    // Strategy 1: Fuzzy match filename against episode patterns
-    final patterns = [
-      "episode $episodeIndex",
-      "e$episodeIndex",
-      "ep$episodeIndex",
-      episodeIndex.toString().padLeft(2, '0'),
-    ];
-    final List<(int, TorrentFileStat)> allScores = [];
-    for (final pattern in patterns) {
-      for (final file in files) {
-        final fileName = file.path.toLowerCase();
-        final score = tokenSortRatio(pattern, fileName);
-        allScores.add((score, file));
-      }
+    // The server answers with the hex infohash it serves files under; the magnet
+    // may carry the same hash in base32, which the server does not accept.
+    final String hash = status.hash;
+    // A newer request may want the same torrent, so a stale one stays until the
+    // next media is set.
+    _torrentHashes.add(hash);
+    if (_isStale(generation)) return (url: url, torrentHash: null);
+    if (status.fileStats.isEmpty) {
+      status = await _torrentService.waitForFiles(
+            hash,
+            isCancelled: () => _isStale(generation),
+          ) ??
+          status;
+      if (_isStale(generation)) return (url: url, torrentHash: null);
     }
-    allScores.sort((a, b) => b.$1.compareTo(a.$1));
-    if (allScores.isNotEmpty && allScores.first.$1 > 60) {
-      return allScores.first.$2.id;
-    }
-
-    // Strategy 2: Direct id match with episode index
-    final directMatch = files.firstWhereOrNull((f) => f.id == episodeIndex);
-    if (directMatch != null) return directMatch.id;
-
-    // Strategy 3: Fallback to first file
-    return files.first.id;
-  }
-
-  /// Removes non-standard query parameters
-  String _cleanMagnetUrl(String magnet) {
-    try {
-      final uri = Uri.parse(magnet);
-      final standardParams = ['xt', 'dn', 'tr', 'ws', 'xs', 'as', 'mt', 'kt'];
-      final cleanedQuery = Map<String, List<String>>.fromEntries(
-        uri.queryParametersAll.entries.where((e) => standardParams.contains(e.key.toLowerCase())),
+    if (status.fileStats.isNotEmpty) {
+      final int fileId = TorrentFileSelector.select(
+        status.fileStats,
+        episodeIndex: _episodeIndex,
+        episodeCount: _episodeCount,
+        episodeNumber: _episodeNumber,
+        extensionNumber: _extensionNumber,
+        isSingleEpisode: _isSingleEpisode,
       );
-      final cleanedUri = uri.replace(queryParameters: cleanedQuery.isEmpty ? null : cleanedQuery);
-      return cleanedUri.toString();
-    } catch (e) {
-      return magnet;
+      return (url: _torrentService.getStreamUrl(hash, fileId), torrentHash: hash);
     }
+    if (_isSingleEpisode) {
+      return (url: _torrentService.getStreamUrl(hash, 1), torrentHash: hash);
+    }
+    throw const FormatException('No torrent files were found for this episode.');
   }
 
-  String _extractHashFromMagnet(String magnet) {
+  static const Set<String> _magnetParameters = <String>{'dn', 'tr', 'ws', 'xs', 'as'};
+
+  /// Keeps one valid btih under a lowercase `xt`, in upper case when it is
+  /// base32: TorrServer rejects other hashes before it and lowercase base32.
+  /// The other standard parameters stay; many torrents have peers only on their
+  /// own trackers (`tr`, also written `tr.1`).
+  String _prepareMagnetUrl(String magnet) {
+    final Uri uri;
     try {
-      final uri = Uri.parse(magnet);
-      final xt = uri.queryParameters['xt'];
-      if (xt != null && xt.startsWith("urn:btih:")) {
-        return xt.substring("urn:btih:".length).toLowerCase();
+      uri = Uri.parse(magnet);
+    } catch (_) {
+      throw const FormatException('The magnet link is not a valid URI.');
+    }
+    String? hash;
+    for (final MapEntry<String, List<String>> entry in uri.queryParametersAll.entries) {
+      if (entry.key.toLowerCase() != 'xt') continue;
+      for (final String value in entry.value) {
+        if (!value.toLowerCase().startsWith('urn:btih:')) continue;
+        final String raw = value.substring('urn:btih:'.length);
+        if (RegExp(r'^[0-9a-fA-F]{40}$').hasMatch(raw)) {
+          hash = raw;
+          break;
+        }
+        if (RegExp(r'^[A-Za-z2-7]{32}$').hasMatch(raw)) {
+          hash = raw.toUpperCase();
+          break;
+        }
+        throw FormatException(
+          'The magnet link has an invalid infohash "$raw": expected 40 hex or 32 base32 characters.',
+        );
       }
-    } catch (e) {
-      _logger.w("Failed to parse magnet URI: $e");
+      if (hash != null) break;
     }
-    // Fallback: try to extract 40-char hex hash from the string
-    final hexHashMatch = RegExp(r'([0-9a-fA-F]{40})').firstMatch(magnet);
-    if (hexHashMatch != null) {
-      return hexHashMatch.group(1)!.toLowerCase();
+    if (hash == null) {
+      throw const FormatException('The magnet link is missing a btih infohash.');
     }
-    _logger.e("Could not extract infohash from magnet URI");
-    throw Exception("Could not extract infohash from magnet URI");
+    final StringBuffer result = StringBuffer('magnet:?xt=urn:btih:$hash');
+    for (final MapEntry<String, List<String>> entry in uri.queryParametersAll.entries) {
+      final String key = entry.key.toLowerCase().split('.').first;
+      if (!_magnetParameters.contains(key)) continue;
+      for (final String value in entry.value) {
+        if (value.isNotEmpty) result.write('&$key=${Uri.encodeQueryComponent(value)}');
+      }
+    }
+    return result.toString();
   }
 
   void _attemptDisposeTorrent() {
@@ -608,6 +809,12 @@ class VideoService implements VideoPlaybackCommands {
 
   bool _onMediaStatusInit(mdk.MediaStatus oldStatus, mdk.MediaStatus newStatus) {
     if (_isDisposed) return false;
+    if (newStatus.test(mdk.MediaStatus.loading)) _hasMediaStartedLoading = true;
+    if (newStatus.test(mdk.MediaStatus.loaded)) {
+      _isMediaLoaded = true;
+      unawaited(_ensureTexture());
+    }
+    if (_isSwitching) return false;
 
     if (newStatus.test(mdk.MediaStatus.loaded) && !_isVideoReady) {
       _initSubtitlesAndAudiotracks();
@@ -628,6 +835,7 @@ class VideoService implements VideoPlaybackCommands {
       _isBuffering = false;
     }
     if (newStatus.test(mdk.MediaStatus.invalid)) {
+      if (!_hasMediaStartedLoading) return false;
       if (!_isDisposed) {
         _onErrorCallback("Failed to load media. Please try again later.");
       }
