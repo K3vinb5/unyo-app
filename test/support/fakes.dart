@@ -1,4 +1,30 @@
 // External dependencies
+import 'dart:io';
+
+import 'package:unyo_lib/aniyomi_bridge.dart';
+import 'package:unyo/core/services/account/account_unlink_service.dart';
+import 'package:unyo/core/services/api/graphql/graphql_service.dart';
+import 'package:unyo/core/services/api/mal/mal_auth_service.dart';
+import 'package:unyo/core/services/api/mal/mal_rate_limiter.dart';
+import 'package:unyo/core/services/api/mal/mal_user_rate_service.dart';
+import 'package:unyo/core/services/api/shikimori/shikimori_auth_service.dart';
+import 'package:unyo/core/services/api/shikimori/shikimori_rate_limiter.dart';
+import 'package:unyo/core/services/api/shikimori/shikimori_user_rate_service.dart';
+import 'package:unyo/core/services/effects/app_effect_handler.dart';
+import 'package:unyo/core/services/settings/settings_service.dart';
+import 'package:unyo/core/services/torrent/torrent_service.dart';
+import 'package:unyo/data/oauth/oauth_login_coordinator.dart';
+import 'package:unyo/data/repositories/anime_repository_anilist.dart';
+import 'package:unyo/data/repositories/anime_repository_mal.dart';
+import 'package:unyo/data/repositories/anime_repository_shikimori.dart';
+import 'package:unyo/data/repositories/episode_repository_anizip.dart';
+import 'package:unyo/data/repositories/manga_repository_anilist.dart';
+import 'package:unyo/data/repositories/manga_repository_mal.dart';
+import 'package:unyo/data/repositories/manga_repository_shikimori.dart';
+import 'package:unyo/data/repositories/media_mapping_repository_anizip.dart';
+import 'package:unyo/data/repositories/media_mapping_repository_mal.dart';
+import 'package:unyo/data/repositories/media_mapping_repository_shikimori.dart';
+import 'package:unyo/domain/repositories/media_id_cache.dart';
 import 'package:cast/cast.dart';
 import 'package:logger/logger.dart';
 import 'package:mocktail/mocktail.dart';
@@ -95,3 +121,56 @@ class MockExtensionRepositoryAniyomi extends Mock
     implements ExtensionRepositoryAniyomi {}
 
 class MockCastDiscoveryService extends Mock implements CastDiscoveryService {}
+
+class MockDirectory extends Mock implements Directory {}
+
+class MockGraphQLService extends Mock implements GraphQLService {}
+
+class MockShikimoriRateLimiter extends Mock implements ShikimoriRateLimiter {}
+
+class MockShikimoriAuthService extends Mock implements ShikimoriAuthService {}
+
+class MockShikimoriUserRateService extends Mock implements ShikimoriUserRateService {}
+
+class MockMalRateLimiter extends Mock implements MalRateLimiter {}
+
+class MockMalAuthService extends Mock implements MalAuthService {}
+
+class MockMalUserRateService extends Mock implements MalUserRateService {}
+
+class MockAppEffectHandler extends Mock implements AppEffectHandler {}
+
+class MockAniyomiBridge extends Mock implements AniyomiBridge {}
+
+class MockTorrentService extends Mock implements TorrentService {}
+
+class MockSettingsService extends Mock implements SettingsService {}
+
+class MockOAuthLoginCoordinator extends Mock implements OAuthLoginCoordinator {}
+
+class MockAccountUnlinkService extends Mock implements AccountUnlinkService {}
+
+class MockAnimeRepositoryAnilist extends Mock implements AnimeRepositoryAnilist {}
+
+class MockMangaRepositoryAnilist extends Mock implements MangaRepositoryAnilist {}
+
+class MockAnimeRepositoryShikimori extends Mock implements AnimeRepositoryShikimori {}
+
+class MockMangaRepositoryShikimori extends Mock implements MangaRepositoryShikimori {}
+
+class MockAnimeRepositoryMal extends Mock implements AnimeRepositoryMal {}
+
+class MockMangaRepositoryMal extends Mock implements MangaRepositoryMal {}
+
+class MockEpisodeRepositoryAnizip extends Mock implements EpisodeRepositoryAnizip {}
+
+class MockMediaIdCache extends Mock implements MediaIdCache {}
+
+class MockMediaMappingRepositoryAnizip extends Mock
+    implements MediaMappingRepositoryAnizip {}
+
+class MockMediaMappingRepositoryShikimori extends Mock
+    implements MediaMappingRepositoryShikimori {}
+
+class MockMediaMappingRepositoryMal extends Mock
+    implements MediaMappingRepositoryMal {}

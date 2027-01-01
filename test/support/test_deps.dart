@@ -1,4 +1,29 @@
 // External dependencies
+import 'dart:io';
+
+import 'package:unyo_lib/aniyomi_bridge.dart';
+import 'package:unyo/core/services/account/account_unlink_service.dart';
+import 'package:unyo/core/services/api/graphql/graphql_service.dart';
+import 'package:unyo/core/services/api/mal/mal_auth_service.dart';
+import 'package:unyo/core/services/api/mal/mal_rate_limiter.dart';
+import 'package:unyo/core/services/api/mal/mal_user_rate_service.dart';
+import 'package:unyo/core/services/api/shikimori/shikimori_auth_service.dart';
+import 'package:unyo/core/services/api/shikimori/shikimori_rate_limiter.dart';
+import 'package:unyo/core/services/api/shikimori/shikimori_user_rate_service.dart';
+import 'package:unyo/core/services/effects/app_effect_handler.dart';
+import 'package:unyo/core/services/settings/settings_service.dart';
+import 'package:unyo/core/services/torrent/torrent_service.dart';
+import 'package:unyo/data/oauth/oauth_login_coordinator.dart';
+import 'package:unyo/data/repositories/anime_repository_anilist.dart';
+import 'package:unyo/data/repositories/anime_repository_mal.dart';
+import 'package:unyo/data/repositories/anime_repository_shikimori.dart';
+import 'package:unyo/data/repositories/episode_repository_anizip.dart';
+import 'package:unyo/data/repositories/manga_repository_anilist.dart';
+import 'package:unyo/data/repositories/manga_repository_mal.dart';
+import 'package:unyo/data/repositories/manga_repository_shikimori.dart';
+import 'package:unyo/data/repositories/media_mapping_repository_anizip.dart';
+import 'package:unyo/data/repositories/media_mapping_repository_mal.dart';
+import 'package:unyo/data/repositories/media_mapping_repository_shikimori.dart';
 import 'package:bloc/bloc.dart';
 import 'package:cast/cast.dart';
 import 'package:get_it/get_it.dart';
@@ -355,6 +380,62 @@ class TestDeps {
     );
     _registry.registerSingleton<MediaIdService>(
       MediaIdService(cache: InMemoryMediaIdCache()),
+    );
+
+    // Services notifier/cubit code can reach through the container.
+    _registry.registerSingleton<Directory>(
+      MockDirectory(),
+      instanceName: config.applicationSupportDirectory,
+    );
+    _registry.registerSingleton<GraphQLService>(
+      MockGraphQLService(),
+      instanceName: config.anilistGraphQlService,
+    );
+    _registry.registerSingleton<GraphQLService>(
+      MockGraphQLService(),
+      instanceName: config.shikimoriGraphQlService,
+    );
+    _registry.registerSingleton<ShikimoriRateLimiter>(MockShikimoriRateLimiter());
+    _registry.registerSingleton<ShikimoriAuthService>(MockShikimoriAuthService());
+    _registry.registerSingleton<ShikimoriUserRateService>(
+      MockShikimoriUserRateService(),
+    );
+    _registry.registerSingleton<MalRateLimiter>(MockMalRateLimiter());
+    _registry.registerSingleton<MalAuthService>(MockMalAuthService());
+    _registry.registerSingleton<MalUserRateService>(MockMalUserRateService());
+    _registry.registerSingleton<AppEffectHandler>(MockAppEffectHandler());
+    _registry.registerSingleton<AniyomiBridge>(MockAniyomiBridge());
+    _registry.registerSingleton<TorrentService>(MockTorrentService());
+    _registry.registerSingleton<SettingsService>(MockSettingsService());
+    _registry.registerSingleton<OAuthLoginCoordinator>(MockOAuthLoginCoordinator());
+    _registry.registerSingleton<AccountUnlinkService>(MockAccountUnlinkService());
+
+    _registry.registerSingleton<AnimeRepositoryAnilist>(
+      MockAnimeRepositoryAnilist(),
+    );
+    _registry.registerSingleton<MangaRepositoryAnilist>(
+      MockMangaRepositoryAnilist(),
+    );
+    _registry.registerSingleton<AnimeRepositoryShikimori>(
+      MockAnimeRepositoryShikimori(),
+    );
+    _registry.registerSingleton<MangaRepositoryShikimori>(
+      MockMangaRepositoryShikimori(),
+    );
+    _registry.registerSingleton<AnimeRepositoryMal>(MockAnimeRepositoryMal());
+    _registry.registerSingleton<MangaRepositoryMal>(MockMangaRepositoryMal());
+    _registry.registerSingleton<EpisodeRepositoryAnizip>(
+      MockEpisodeRepositoryAnizip(),
+    );
+    _registry.registerSingleton<MediaIdCache>(InMemoryMediaIdCache());
+    _registry.registerSingleton<MediaMappingRepositoryAnizip>(
+      MockMediaMappingRepositoryAnizip(),
+    );
+    _registry.registerSingleton<MediaMappingRepositoryShikimori>(
+      MockMediaMappingRepositoryShikimori(),
+    );
+    _registry.registerSingleton<MediaMappingRepositoryMal>(
+      MockMediaMappingRepositoryMal(),
     );
   }
 

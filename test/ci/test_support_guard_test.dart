@@ -20,6 +20,51 @@ void main() {
     );
   });
 
+  test('TestDeps registers a mock for every type the production locator registers', () {
+    final String locator = File('lib/core/di/locator.dart').readAsStringSync();
+    final String testDeps = File('test/support/test_deps.dart').readAsStringSync();
+
+    final Set<String> locatorTypes = registrationTypesOf(locator);
+    final Set<String> testTypes = registrationTypesOf(testDeps);
+    // The cubit factories come from registerApplicationCubits, which TestDeps
+    // calls at runtime instead of re-listing them.
+    expect(
+      testDeps,
+      contains('registerApplicationCubits('),
+      reason: 'TestDeps must build cubits through the production registration list',
+    );
+    testTypes.addAll(
+      RegExp(r'registerFactory<\s*(\w+)\s*>')
+          .allMatches(locator)
+          .map((RegExpMatch match) => match.group(1)!),
+    );
+
+    final List<String> missing = locatorTypes.difference(testTypes).toList()..sort();
+    expect(
+      missing,
+      isEmpty,
+      reason:
+          'TestDeps is missing mocks for types the locator registers: '
+          '${missing.join(', ')}. Register one in _registerDefaults().',
+    );
+  });
+
+  test('TestDeps registers every named instance the locator registers', () {
+    final Set<String> locatorNames = namedInstancesOf(
+      File('lib/core/di/locator.dart').readAsStringSync(),
+    );
+    final Set<String> testNames = namedInstancesOf(
+      File('test/support/test_deps.dart').readAsStringSync(),
+    );
+
+    final List<String> missing = locatorNames.difference(testNames).toList()..sort();
+    expect(
+      missing,
+      isEmpty,
+      reason: 'TestDeps is missing named registrations: ${missing.join(', ')}',
+    );
+  });
+
   test('every cubit is registered by the production registration function', () {
     final String locator = File('lib/core/di/locator.dart').readAsStringSync();
     final List<File> cubitFiles = Directory('lib/application/cubits')
@@ -54,4 +99,19 @@ class CubitFileName {
         .join();
     return '${pascal}Cubit';
   }
+}
+/// Every concrete type name passed to a `register*<T>` call in [source].
+Set<String> registrationTypesOf(String source) {
+  return RegExp(r'register\w*<\s*([A-Za-z0-9_]+)\s*>')
+      .allMatches(source)
+      .map((RegExpMatch match) => match.group(1)!)
+      .toSet();
+}
+
+/// Every `instanceName: config.<name>` expression in [source].
+Set<String> namedInstancesOf(String source) {
+  return RegExp(r'instanceName:\s*config\.(\w+)')
+      .allMatches(source)
+      .map((RegExpMatch match) => match.group(1)!)
+      .toSet();
 }

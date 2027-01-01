@@ -226,7 +226,7 @@ void registerApplicationCubits(GetIt registry) {
   );
   // Owns the removal checklist for WP #151: provider row, notifiers, theme
   // fallback and the response-cache revision in one place.
-  sl.registerLazySingleton<AccountUnlinkService>(
+  registry.registerLazySingleton<AccountUnlinkService>(
     () => AccountUnlinkService(
       registry<UserRepositoryAnilist>(),
       registry<UserRepositoryShikimori>(),
