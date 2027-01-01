@@ -41,8 +41,24 @@ class UserProviderReconciliation {
         continue;
       }
       final T corrected = withSettings(user, migrated);
+      // Another operation (an unlink) may have deleted the row while an earlier
+      // put in this loop was awaited; never write the snapshot row back.
+      if (!box.containsKey(entry.key)) {
+        logger.i("Skipping reconciliation of ${user.name}: the row was removed");
+        continue;
+      }
       logger.i("Corrected userService of ${user.name} to ${provider.name}");
-      await box.put(entry.key, corrected);
+      try {
+        await box.put(entry.key, corrected);
+      } catch (error, stackTrace) {
+        // A failed write must not hide the account from this session: return
+        // the corrected copy in memory and retry the write on the next read.
+        logger.e(
+          'Failed to persist corrected userService of ${user.name}',
+          error: error,
+          stackTrace: stackTrace,
+        );
+      }
       reconciled.add(corrected);
     }
     return reconciled;

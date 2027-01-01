@@ -643,10 +643,10 @@ packages:
     dependency: "direct main"
     description:
       name: hive_ce
-      sha256: "8b6eea82b06a7e2bb298a6a279139c45838b82491a66f3972bf609d48681392a"
+      sha256: "603673b46af7fb669838b3a0640c4e9d1c45fefdd55e10082ddf8dd1efdded3d"
       url: "https://pub.dev"
     source: hosted
-    version: "2.22.0"
+    version: "2.28.2"
   hive_ce_generator:
     dependency: "direct dev"
     description:
@@ -739,10 +739,10 @@ packages:
     dependency: transitive
     description:
       name: isolate_channel
-      sha256: a9d3d620695bc984244dafae00b95e4319d6974b2d77f4b9e1eb4f2efe099094
+      sha256: cf46d0932f1f6a3a04f25f7e740441f4200996a40137d939c8fc6051a49558fe
       url: "https://pub.dev"
     source: hosted
-    version: "0.6.1"
+    version: "0.6.5"
   jni:
     dependency: "direct main"
     description:

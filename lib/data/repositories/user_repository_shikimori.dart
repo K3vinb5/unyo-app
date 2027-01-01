@@ -1,4 +1,5 @@
 // External dependencies
+import 'dart:async';
 import 'dart:io';
 
 import 'package:hive_ce/hive.dart';
@@ -8,6 +9,7 @@ import 'package:shelf/shelf_io.dart' as shelfio;
 import 'package:url_launcher/url_launcher.dart';
 
 // Internal dependencies
+import 'package:meta/meta.dart';
 import 'package:unyo/config/config.dart' as config;
 import 'package:unyo/core/di/locator.dart';
 import 'package:unyo/core/enums/service.dart';
@@ -26,7 +28,9 @@ import 'package:unyo/data/models/shikimori/media/shikimori_manga_model.dart';
 import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
 import 'package:unyo/data/oauth/oauth_callback_handler.dart';
 import 'package:unyo/data/oauth/oauth_callback_page.dart';
+import 'package:unyo/data/oauth/oauth_state.dart';
 import 'package:unyo/data/repositories/repository_mixin.dart';
+import 'package:unyo/data/repositories/user_box_removal.dart';
 import 'package:unyo/data/repositories/user_provider_reconciliation.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
 import 'package:unyo/domain/entities/media/manga.dart';
@@ -63,14 +67,51 @@ class UserRepositoryShikimori with RepositoryMixin implements UserRepository {
   final UserNotifier _newUserNotifier;
   final UserNotifier _loggedUserNotifier;
   late Box<ShikimoriUserModel> _shikimoriUsersBox;
-  late HttpServer _server;
+  /// The callback listener while a login is in flight, `null` once it is closed
+  /// (or before the first login).
+  HttpServer? _server;
+
+  /// The last listener's close, kept so a later [closeLoginServer] or
+  /// [attemptCreateUser] can await it: the success path closes fire-and-forget.
+  Future<void>? _serverClose;
+
+  /// How long the shared `:9999` callback may sit without a successful login
+  /// before it closes itself (WP #163). An abandoned login must not keep the
+  /// port bound for the AniList twin.
+  final Duration _loginServerTimeout;
+
+  /// Reaps the login that owns the current [_server]. Cancelled by
+  /// [_closeLoginServer], and replaced by the next [attemptCreateUser].
+  Timer? _loginServerTimer;
+
+  /// The CSRF `state` of the login attempt currently in flight. Empty before
+  /// the first attempt and after a success/cancel; compared against every
+  /// callback request.
+  String _state = '';
+
+  /// Creates a fresh random `state` for each attempt (injectable for tests).
+  final String Function() _generateState;
+
+  /// Reports a cancelled OAuth consent (`?error=...`) to the app.
+  final StreamController<String> _loginCancellations = StreamController<String>.broadcast();
+
+  Stream<String>? get loginCancellations => _loginCancellations.stream;
+
   late final OAuthCallbackHandler _loginCallbackHandler = OAuthCallbackHandler(
     providerName: OAuthCallbackPage.shikimoriProviderName,
     logger: _logger,
-    onFinished: () => _server.close(),
+    currentState: () => _state,
+    onLoginSucceeded: _handleLoginSucceeded,
+    onLoginCancelled: _handleLoginCancelled,
   );
 
-  UserRepositoryShikimori(this._newUserNotifier, this._loggedUserNotifier);
+  UserRepositoryShikimori(
+    this._newUserNotifier,
+    this._loggedUserNotifier, {
+    Duration loginServerTimeout = const Duration(minutes: 10),
+    String Function()? generateState,
+  })  : _loginServerTimeout = loginServerTimeout,
+        _generateState = generateState ?? OAuthState.generate;
 
   @override
   Future<List<User>> fetchAllLoggedInUsers() async {
@@ -88,9 +129,18 @@ class UserRepositoryShikimori with RepositoryMixin implements UserRepository {
   @override
   Future<void> attemptCreateUser() async {
     _logger.i("Creating Shikimori user");
+    // LoginCubit re-invokes this on every dialog confirm: close the previous
+    // shared listener first, or it stays bound forever and its timer would
+    // later close the new one.
+    await _closeLoginServer();
+    _state = _generateState();
     try {
       _logger.d("Opening Shikimori login server at ${config.shikimoriRedirectUri}");
       _server = await shelfio.serve(_handleLoginRequest, 'localhost', 9999, shared: true);
+      _loginServerTimer = Timer(_loginServerTimeout, () {
+        _logger.i("Shikimori login server timed out, closing it");
+        unawaited(_closeLoginServer());
+      });
     } catch (e, stackTrace) {
       _logger.e("Error attempting to open server: $e", stackTrace: stackTrace);
       await _launchAuthorizationPage();
@@ -105,11 +155,11 @@ class UserRepositoryShikimori with RepositoryMixin implements UserRepository {
       throw StateError("UserRepositoryShikimori only stores ShikimoriUserModel, got ${user.runtimeType}");
     }
     _shikimoriUsersBox = await Hive.openBox<ShikimoriUserModel>(usersBoxName);
-    if (_shikimoriUsersBox.containsKey(user.name)) {
-      _logger.w("User ${user.name} already exists in the registered shikimori users, updating info");
-    } else {
-      _logger.i("Adding new user ${user.name} to the registered shikimori users");
+    if (!_shikimoriUsersBox.containsKey(user.name)) {
+      _logger.w("User ${user.name} is no longer stored in the registered shikimori users, skipping update");
+      return;
     }
+    _logger.w("User ${user.name} already exists in the registered shikimori users, updating info");
     await _shikimoriUsersBox.put(user.name, user);
     _loggedUserNotifier.updateUser(user);
   }
@@ -118,12 +168,12 @@ class UserRepositoryShikimori with RepositoryMixin implements UserRepository {
   @override
   Future<void> removeUser(User user) async {
     _shikimoriUsersBox = await Hive.openBox<ShikimoriUserModel>(usersBoxName);
-    if (!_shikimoriUsersBox.containsKey(user.name)) {
-      _logger.w("User ${user.name} is not stored in the registered shikimori users, nothing to remove");
-      return;
-    }
-    await _shikimoriUsersBox.delete(user.name);
-    _logger.i("Removed user ${user.name} from the registered shikimori users");
+    await UserBoxRemoval.remove<ShikimoriUserModel>(
+      box: _shikimoriUsersBox,
+      name: user.name,
+      boxLabel: 'registered shikimori users',
+      logger: _logger,
+    );
   }
 
   @override
@@ -298,26 +348,71 @@ class UserRepositoryShikimori with RepositoryMixin implements UserRepository {
   }
 
   Future<void> _launchAuthorizationPage() async {
-    _logger.i("Launching Shikimori authorization URL: ${config.shikimoriOAuthUrl}");
-    if (await canLaunchUrl(Uri.parse(config.shikimoriOAuthUrl))) {
-      await launchUrl(Uri.parse(config.shikimoriOAuthUrl));
+    final Uri authUri = config.shikimoriAuthorizationUri(_state);
+    // Never log the authorization URL query: it carries the CSRF `state`.
+    _logger.i("Launching the Shikimori authorization page");
+    if (await canLaunchUrl(authUri)) {
+      await launchUrl(authUri);
     } else {
-      _logger.e("Could not launch ${config.shikimoriOAuthUrl}");
+      _logger.e("Could not launch the Shikimori authorization page");
     }
   }
 
-  Future<shelf.Response> _handleLoginRequest(shelf.Request request) {
-    return _loginCallbackHandler.handle(request, _createUser);
+  /// Closes the OAuth callback server and cancels the abandonment timer.
+  ///
+  /// Safe before a server was ever started and safe to call any number of
+  /// times. The socket close is returned rather than awaited by the callers
+  /// inside [_handleLoginRequest]/the timer: `HttpServer.close()` (force: false)
+  /// waits for the in-flight response, so awaiting it from the handler would
+  /// deadlock until the client gave up.
+  Future<void> _closeLoginServer() {
+    _loginServerTimer?.cancel();
+    _loginServerTimer = null;
+    final HttpServer? server = _server;
+    if (server != null) {
+      _server = null;
+      _serverClose = server.close();
+    }
+    return _serverClose ?? Future<void>.value();
   }
 
-  Future<void> _createUser(String accessCode) async {
+  /// Closes the OAuth callback server early. Safe before the login server was
+  /// started and idempotent; used by tests/teardown.
+  Future<void> closeLoginServer() => _closeLoginServer();
+
+  void _handleLoginSucceeded() {
+    // A completed login consumes the attempt: a replayed callback with the old
+    // state must not add a second account.
+    _state = '';
+    unawaited(_closeLoginServer());
+  }
+
+  void _handleLoginCancelled(String error) {
+    _state = '';
+    _loginCancellations.add(error);
+    unawaited(_closeLoginServer());
+  }
+
+  Future<shelf.Response> _handleLoginRequest(shelf.Request request) {
+    return _loginCallbackHandler.handle(request, createUserFromAccessCode);
+  }
+
+  /// Completes OAuth account creation from the redirect [accessCode]: exchanges
+  /// it for tokens, reads the viewer and saves the new row.
+  @visibleForTesting
+  Future<void> createUserFromAccessCode(String accessCode) async {
     _logger.i("Exchanging the Shikimori authorization code");
     final ShikimoriTokenEntity token = await _authService.exchangeAuthorizationCode(accessCode);
     final ShikimoriUserModel viewer = await _viewer(
       token: token,
       expiresAt: _authService.expiresAtFor(token),
     );
-    await updateUserInfo(viewer);
+    // Account creation is the only path allowed to insert a row: a stale
+    // in-flight update must never resurrect an unlinked account.
+    _shikimoriUsersBox = await Hive.openBox<ShikimoriUserModel>(usersBoxName);
+    await _shikimoriUsersBox.put(viewer.name, viewer);
+    _logger.i("Adding new user ${viewer.name} to the registered shikimori users");
+    _loggedUserNotifier.updateUser(viewer);
     _newUserNotifier.updateUser(viewer);
   }
 
@@ -338,7 +433,12 @@ class UserRepositoryShikimori with RepositoryMixin implements UserRepository {
       name: currentUser.nickname,
       // The account provider setting is what every factory routes on; a
       // Shikimori account must carry it from the moment it is created.
-      settings: SettingsModel.empty().copyWith(userService: Service.shikimori),
+      // WP #164: Shikimori is in ProviderCapabilities.metadataProviders, so a
+      // new account browses Shikimori details too.
+      settings: SettingsModel.empty().copyWith(
+        userService: Service.shikimori,
+        metadataService: Service.shikimori,
+      ),
       avatarImage: currentUser.avatarUrl,
       bannerImage: '',
       accessToken: token.accessToken,

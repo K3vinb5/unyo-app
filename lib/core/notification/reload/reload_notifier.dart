@@ -13,10 +13,13 @@ class ReloadNotifier {
   Stream<ReloadType> get reloadStream => _reloadSubject.stream;
 
   void emitReload(ReloadType newReloadType) {
+    if (_reloadSubject.isClosed) return;
     _logger.d("Reload notifier updated with: $newReloadType");
     _reloadSubject.add(newReloadType);
     Future.delayed(Duration.zero, () {
-      _reloadSubject.add(ReloadType.empty);
+      if (!_reloadSubject.isClosed) {
+        _reloadSubject.add(ReloadType.empty);
+      }
     });
   }
 

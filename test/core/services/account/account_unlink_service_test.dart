@@ -13,9 +13,11 @@ import 'package:unyo/core/services/api/http/response_cache_scope.dart';
 import 'package:unyo/core/theme/theme_service.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/data/models/local/user/local_user_model.dart';
+import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
 import 'package:unyo/data/repositories/user_repository_anilist.dart';
 import 'package:unyo/data/repositories/user_repository_local.dart';
+import 'package:unyo/data/repositories/user_repository_mal.dart';
 import 'package:unyo/data/repositories/user_repository_shikimori.dart';
 import 'package:unyo/domain/entities/user/settings.dart';
 import 'package:unyo/domain/entities/user/user.dart';
@@ -23,6 +25,8 @@ import 'package:unyo/domain/entities/user/user.dart';
 class MockUserRepositoryAnilist extends Mock implements UserRepositoryAnilist {}
 
 class MockUserRepositoryShikimori extends Mock implements UserRepositoryShikimori {}
+
+class MockUserRepositoryMal extends Mock implements UserRepositoryMal {}
 
 class MockUserRepositoryLocal extends Mock implements UserRepositoryLocal {}
 
@@ -55,6 +59,18 @@ ShikimoriUserModel shikimoriUser(String name) => ShikimoriUserModel(
   profileUrl: '',
 );
 
+MalUserModel malUser(String name) => MalUserModel(
+  id: '4',
+  name: name,
+  settings: SettingsModel.empty().copyWith(userService: Service.mal),
+  avatarImage: '',
+  bannerImage: '',
+  accessToken: 'token',
+  refreshToken: 'refresh',
+  accessTokenExpiresAt: '',
+  profileUrl: '',
+);
+
 LocalUserModel localUser(String name) => LocalUserModel(
   id: '3',
   name: name,
@@ -69,6 +85,7 @@ LocalUserModel localUser(String name) => LocalUserModel(
 void main() {
   late MockUserRepositoryAnilist anilist;
   late MockUserRepositoryShikimori shikimori;
+  late MockUserRepositoryMal mal;
   late MockUserRepositoryLocal local;
   late MockUserNotifier loggedUserNotifier;
   late MockUserNotifier newUserNotifier;
@@ -86,6 +103,7 @@ void main() {
     }
     anilist = MockUserRepositoryAnilist();
     shikimori = MockUserRepositoryShikimori();
+    mal = MockUserRepositoryMal();
     local = MockUserRepositoryLocal();
     loggedUserNotifier = MockUserNotifier();
     newUserNotifier = MockUserNotifier();
@@ -94,9 +112,11 @@ void main() {
 
     when(() => anilist.fetchAllLoggedInUsers()).thenAnswer((_) async => <User>[]);
     when(() => shikimori.fetchAllLoggedInUsers()).thenAnswer((_) async => <User>[]);
+    when(() => mal.fetchAllLoggedInUsers()).thenAnswer((_) async => <User>[]);
     when(() => local.fetchAllLoggedInUsers()).thenAnswer((_) async => <User>[]);
     when(() => anilist.removeUser(any())).thenAnswer((_) async {});
     when(() => shikimori.removeUser(any())).thenAnswer((_) async {});
+    when(() => mal.removeUser(any())).thenAnswer((_) async {});
     when(() => local.removeUser(any())).thenAnswer((_) async {});
     when(() => themeService.defaultPrimaryColor).thenReturn(Colors.purple);
     when(() => themeService.defaultSecondaryColor).thenReturn(Colors.deepPurple);
@@ -106,6 +126,7 @@ void main() {
   AccountUnlinkService service() => AccountUnlinkService(
     anilist,
     shikimori,
+    mal,
     local,
     loggedUserNotifier,
     newUserNotifier,
@@ -132,6 +153,7 @@ void main() {
 
     verify(() => anilist.removeUser(any())).called(1);
     verifyNever(() => shikimori.removeUser(any()));
+    verifyNever(() => mal.removeUser(any()));
     verifyNever(() => local.removeUser(any()));
     verifyCleanup();
     expect(cacheScope.revision, 1, reason: 'cached payloads of the account must not survive');
@@ -147,12 +169,32 @@ void main() {
     verifyCleanup();
   });
 
+  test('removes a MyAnimeList account through its own provider box', () async {
+    await service().unlink(malUser('alice'));
+
+    verify(() => mal.removeUser(any())).called(1);
+    verifyNever(() => anilist.removeUser(any()));
+    verifyNever(() => shikimori.removeUser(any()));
+    verifyNever(() => local.removeUser(any()));
+    verifyCleanup();
+  });
+
   test('a local account is dispatched to the local repository', () async {
     await service().unlink(localUser('offline'));
 
     verify(() => local.removeUser(any())).called(1);
     verifyNever(() => anilist.removeUser(any()));
     verifyNever(() => shikimori.removeUser(any()));
+    verifyNever(() => mal.removeUser(any()));
+  });
+
+  test('remaining MyAnimeList accounts keep the picker open', () async {
+    when(() => mal.fetchAllLoggedInUsers()).thenAnswer((_) async => <User>[malUser('bob')]);
+
+    final AccountUnlinkResult result = await service().unlink(anilistUser('alice'));
+
+    expect(result.remainingUsers.map((User user) => user.name), <String>['bob']);
+    expect(result.destination, UnlinkDestination.picker);
   });
 
   test('lands on the picker while other accounts remain', () async {

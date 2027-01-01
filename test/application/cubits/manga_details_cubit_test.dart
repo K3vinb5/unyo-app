@@ -8,11 +8,16 @@ import 'package:unyo_lib/jmodels/jsmanga.dart';
 import 'package:unyo/application/cubits/manga_details_cubit.dart';
 import 'package:unyo/application/effects/app_effects.dart';
 import 'package:unyo/application/states/manga_details_state.dart';
+import 'package:unyo/core/enums/service.dart';
+import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/core/notification/manga_genres_notifier.dart';
 import 'package:unyo/core/notification/manga_notifier.dart';
 import 'package:unyo/core/notification/media_list_notifier.dart';
+import 'package:unyo/core/notification/reload/reload_notifier.dart';
+import 'package:unyo/core/notification/reload/reload_type.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
+import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/data/repositories/extension_repository_aniyomi.dart';
 import 'package:unyo/data/repositories/user_repository_anilist.dart';
 import 'package:unyo/domain/entities/extension/extension.dart';
@@ -73,6 +78,21 @@ void main() {
     accessCode: '',
     accessToken: '',
     refreshToken: '',
+  );
+
+  /// A real MAL account shape: `userService` is MAL and the token fields are
+  /// present, so the cubit's user-type switch sees the same object the app hands
+  /// it after a `/login` tap.
+  final MalUserModel malUser = const MalUserModel(
+    id: '56789',
+    name: 'tester',
+    settings: SettingsModel(userService: Service.mal),
+    avatarImage: '',
+    bannerImage: '',
+    accessToken: 'access-token',
+    refreshToken: 'stored-refresh',
+    accessTokenExpiresAt: '2099-01-01T00:00:00.000',
+    profileUrl: '',
   );
 
   setUpAll(() {
@@ -158,6 +178,19 @@ void main() {
       verify(() => userRepository.updateUserInfo(any())).called(1);
       verify(() => extensionRepository.getMangaSearchResults(any(), any())).called(1);
       expect(cubit.state.selectedExtension, same(testExtension));
+    });
+
+    test('persists the selection for a MyAnimeList user through the user repository', () async {
+      when(() => userRepository.updateUserInfo(any())).thenAnswer((_) async {});
+      when(() => extensionRepository.getMangaSearchResults(any(), any())).thenAnswer((_) async => []);
+
+      userStreamController.add(malUser);
+      await Future<void>.delayed(Duration.zero);
+
+      await cubit.selectMangaExtension(testExtension.name);
+
+      final MalUserModel saved = verify(() => userRepository.updateUserInfo(captureAny())).captured.single as MalUserModel;
+      expect(saved.settings.mediaExtensionConfigs[cubit.state.selectedManga.id.toString()], same(testExtension));
     });
   });
 
@@ -255,12 +288,29 @@ void main() {
       );
     }
 
+    MalUserModel malUserWith(Map<String, Extension> mediaExtensionConfigs) {
+      return MalUserModel(
+        id: '56789',
+        name: 'tester',
+        settings: SettingsModel(userService: Service.mal, mediaExtensionConfigs: mediaExtensionConfigs),
+        avatarImage: '',
+        bannerImage: '',
+        accessToken: 'access-token',
+        refreshToken: 'stored-refresh',
+        accessTokenExpiresAt: '2099-01-01T00:00:00.000',
+        profileUrl: '',
+      );
+    }
+
     /// Wires the streams/repository stubs and pushes [savedMappings] as the
     /// logged user, leaving the page without a selected title. Pass
     /// [pendingExtensions] to hold the installed-extension load open.
     Future<void> startDetailsPage(
       Map<String, Extension> savedMappings, {
       Completer<Set<Extension>>? pendingExtensions,
+      User? loggedUser,
+      Set<Extension>? installedExtensions,
+      ReloadNotifier? reloadNotifier,
     }) async {
       await cubit.close();
       mangaStreamController = StreamController<Manga>.broadcast();
@@ -277,7 +327,7 @@ void main() {
       when(() => mangaRepository.getMediaCoverImages(any())).thenAnswer((_) async => <String>[]);
       when(() => userRepository.updateUserInfo(any())).thenAnswer((_) async {});
       when(() => extensionRepository.getInstalledMangaExtensions(any())).thenAnswer(
-        (_) => pendingExtensions?.future ?? Future.value(<Extension>{testExtension}),
+        (_) => pendingExtensions?.future ?? Future.value(installedExtensions ?? <Extension>{testExtension}),
       );
       when(() => extensionRepository.getMangaSearchResults(any(), any())).thenAnswer((invocation) async {
         final String query = invocation.positionalArguments.first as String;
@@ -293,9 +343,10 @@ void main() {
         mediaListNotifier,
         extensionRepository,
         userRepository,
+        reloadNotifier: reloadNotifier,
       );
       await pumpEventQueue();
-      userStreamController.add(anilistUserWith(savedMappings));
+      userStreamController.add(loggedUser ?? anilistUserWith(savedMappings));
       await pumpEventQueue();
     }
 
@@ -317,6 +368,18 @@ void main() {
         .whereType<ShowSnackbarEffect>()
         .where((effect) => effect.titleKey == 'error_no_extension_selected')
         .length;
+
+    test('restores a saved mapping for a MyAnimeList user instead of prompting', () async {
+      final Map<String, Extension> mapping = <String, Extension>{secondManga.id.toString(): testExtension};
+      await startDetailsPage(mapping, loggedUser: malUserWith(mapping));
+
+      mangaStreamController.add(secondManga);
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedExtension, same(testExtension));
+      expect(searchQueries, contains(secondTitle.userPreferred));
+      expect(noExtensionPrompts(), 0);
+    });
 
     test('a saved mapping for the new title re-resolves the extension on the cleared state', () async {
       await openDetailsPageWithFirstManga(<String, Extension>{secondManga.id.toString(): testExtension});
@@ -462,6 +525,117 @@ void main() {
         cubit.state.extensionMangaResults,
         <JSManga>[secondTitleResult],
         reason: 'results fetched for the previous title must be discarded, not emitted onto the new one',
+      );
+    });
+
+    test('a saved choice picks the matching package among same-name language editions', () async {
+      const ExtensionModel arEdition = ExtensionModel(
+        name: 'MangaCloud',
+        pkg: 'eu.kanade.tachiyomi.extension.ar.mangacloud',
+        apk: 'ar.jar',
+        icon: 'ar.png',
+        lang: 'ar',
+        version: '1.6.4',
+        nsfw: 0,
+        type: 'tachiyomi',
+        repositoryUrl: 'https://dead.test/index.min.json',
+      );
+      const ExtensionModel enEdition = ExtensionModel(
+        name: 'MangaCloud',
+        pkg: 'eu.kanade.tachiyomi.extension.en.mangacloud',
+        apk: 'en.jar',
+        icon: 'en.png',
+        lang: 'en',
+        version: '1.6.4',
+        nsfw: 0,
+        type: 'tachiyomi',
+        repositoryUrl: 'https://live.test/index.json',
+      );
+      const ExtensionModel savedOldEn = ExtensionModel(
+        name: 'MangaCloud',
+        pkg: 'eu.kanade.tachiyomi.extension.en.mangacloud',
+        apk: 'old-en.jar',
+        icon: 'en.png',
+        lang: 'en',
+        version: '1.6.3',
+        nsfw: 0,
+        type: 'tachiyomi',
+        repositoryUrl: 'https://dead.test/index.min.json',
+      );
+      await startDetailsPage(
+        <String, Extension>{firstManga.id.toString(): savedOldEn},
+        installedExtensions: <Extension>{arEdition, enEdition},
+      );
+      mangaStreamController.add(firstManga);
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedExtension, same(enEdition));
+      expect(searchQueries.last, firstTitle.userPreferred);
+    });
+
+    test('an installed-extensions reload event refreshes the list and selected row', () async {
+      final ReloadNotifier reloadNotifier = ReloadNotifier();
+      addTearDown(reloadNotifier.dispose);
+      await startDetailsPage(<String, Extension>{}, reloadNotifier: reloadNotifier);
+      mangaStreamController.add(firstManga);
+      await pumpEventQueue();
+      await cubit.selectMangaExtension(testExtension.name);
+      await pumpEventQueue();
+
+      const ExtensionModel updated = ExtensionModel(
+        name: 'TestExtension',
+        pkg: 'com.test.extension',
+        apk: 'https://live.test/test-2.apk',
+        icon: 'icon.png',
+        lang: 'en',
+        version: '2.0.0',
+        nsfw: 0,
+        type: 'tachiyomi',
+        repositoryUrl: 'https://live.test/index.json',
+      );
+      when(() => extensionRepository.getInstalledMangaExtensions(any())).thenAnswer(
+        (_) async => <Extension>{updated},
+      );
+      reloadNotifier.emitReload(ReloadType.installedExtensionsChanged);
+      await pumpEventQueue();
+
+      expect(cubit.state.installedExtensions, contains(updated));
+      expect(cubit.state.selectedExtension, same(updated));
+    });
+
+    test('an unresolvable saved choice is treated as unsaved and never overwritten', () async {
+      const ExtensionModel savedWrongLanguage = ExtensionModel(
+        name: 'TestExtension',
+        pkg: 'other.pkg',
+        apk: 'old.apk',
+        icon: 'icon.png',
+        lang: 'ja',
+        version: '0.1.0',
+        nsfw: 0,
+        type: 'tachiyomi',
+        repositoryUrl: 'https://dead.test/index.min.json',
+      );
+      await startDetailsPage(<String, Extension>{firstManga.id.toString(): savedWrongLanguage});
+      mangaStreamController.add(firstManga);
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedExtension, isNull);
+      expect(searchQueries, isEmpty);
+      verifyNever(() => userRepository.updateUserInfo(any()));
+    });
+
+    test('shows an error when no verified AniList record matches the MAL id', () async {
+      await startDetailsPage(<String, Extension>{}, loggedUser: malUser);
+      when(() => mangaRepository.getMangaDetails(any(), any(), service: any(named: 'service')))
+          .thenThrow(const MediaLinkUnresolvedException('no verified AniList entry'));
+
+      mangaStreamController.add(secondManga);
+      await pumpEventQueue();
+
+      expect(
+        cubit.state.effects.whereType<ShowSnackbarEffect>(),
+        isNotEmpty,
+        reason: 'an unresolved MAL list entry must surface an error instead of querying a foreign id',
       );
     });
   });

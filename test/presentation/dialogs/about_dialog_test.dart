@@ -122,7 +122,7 @@ void main() {
 
     expect(opened, <String>[
       config.unyoSourceUrl,
-      config.unyoDocumentationUrl,
+      'https://unyo.k3vinb5.dev/docs/intro',
       config.unyoIssuesUrl,
       config.unyoReleasesUrl,
     ]);

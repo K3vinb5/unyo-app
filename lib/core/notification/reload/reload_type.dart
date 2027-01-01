@@ -5,4 +5,5 @@ enum ReloadType {
   homeMediaListEntryUpdated, // HomeScreen
   animeMediaListEntryUpdated, // AnimeDetailsScreen
   videoMediaListEntryUpdated, // AnimeDetailsScreen
+  installedExtensionsChanged, // ExtensionsScreen, Anime/Manga Details
 }

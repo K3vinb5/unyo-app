@@ -17,6 +17,37 @@ class _SilentLogger implements Logger {
   }
 }
 
+/// Records every log line so a test can prove request material never reaches
+/// the log.
+class _RecordingLogger implements Logger {
+  final List<String> lines = <String>[];
+
+  void _record(dynamic message, Object? error) {
+    lines.add('${message ?? ''} ${error ?? ''}');
+  }
+
+  @override
+  void d(dynamic message, {DateTime? time, Object? error, StackTrace? stackTrace}) =>
+      _record(message, error);
+
+  @override
+  void i(dynamic message, {DateTime? time, Object? error, StackTrace? stackTrace}) =>
+      _record(message, error);
+
+  @override
+  void w(dynamic message, {DateTime? time, Object? error, StackTrace? stackTrace}) =>
+      _record(message, error);
+
+  @override
+  void e(dynamic message, {DateTime? time, Object? error, StackTrace? stackTrace}) =>
+      _record(message, error);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    return null;
+  }
+}
+
 void main() {
   group('OAuthCallbackPage markup', () {
     test('success names the provider in the title and heading', () async {
@@ -33,14 +64,14 @@ void main() {
       expect(body, startsWith('<!DOCTYPE html>'));
     });
 
-    test('cancelled error has its own title and a non-technical reason', () async {
+    test('cancelled error has its own title, a non-500 status and no technical wording', () async {
       final shelf.Response response = OAuthCallbackPage.error(
         provider: OAuthCallbackPage.shikimoriProviderName,
         failure: OAuthCallbackFailure.cancelled,
       );
       final String body = await response.readAsString();
 
-      expect(response.statusCode, 500);
+      expect(response.statusCode, 200);
       expect(body, contains('<title>Sign-in cancelled · Unyo</title>'));
       expect(body, contains('<h1>Sign-in was cancelled</h1>'));
       expect(body, contains('Nothing changed'));
@@ -53,8 +84,22 @@ void main() {
       );
       final String body = await response.readAsString();
 
+      expect(response.statusCode, 500);
       expect(body, contains('<title>Sign-in failed · Unyo</title>'));
       expect(body, contains("<h1>Sign-in to AniList didn't finish</h1>"));
+    });
+
+    test('state mismatch is a neutral 400 page that does not echo the state', () async {
+      final shelf.Response response = OAuthCallbackPage.error(
+        provider: OAuthCallbackPage.myAnimeListProviderName,
+        failure: OAuthCallbackFailure.stateMismatch,
+      );
+      final String body = await response.readAsString();
+
+      expect(response.statusCode, 400);
+      expect(body, contains('<title>Sign-in can\'t continue · Unyo</title>'));
+      expect(body, contains("<h1>This sign-in link didn't match</h1>"));
+      expect(body, contains('Nothing changed'));
     });
 
     test('fallback says nothing happened without claiming a failure', () async {
@@ -98,6 +143,8 @@ void main() {
       final List<shelf.Response> responses = <shelf.Response>[
         OAuthCallbackPage.success(provider: 'AniList'),
         OAuthCallbackPage.error(provider: 'AniList', failure: OAuthCallbackFailure.exchangeFailed),
+        OAuthCallbackPage.error(provider: 'AniList', failure: OAuthCallbackFailure.cancelled),
+        OAuthCallbackPage.error(provider: 'AniList', failure: OAuthCallbackFailure.stateMismatch),
         OAuthCallbackPage.fallback(provider: 'AniList'),
       ];
       for (final shelf.Response response in responses) {
@@ -126,15 +173,24 @@ void main() {
   });
 
   group('OAuthCallbackHandler', () {
-    late int finishedCalls;
+    late int succeededCalls;
+    late List<String> cancelledErrors;
+    late String expectedState;
+    late Logger logger;
 
     OAuthCallbackHandler handler({String provider = OAuthCallbackPage.anilistProviderName}) {
-      finishedCalls = 0;
+      succeededCalls = 0;
+      cancelledErrors = <String>[];
+      expectedState = 'expected-state';
       return OAuthCallbackHandler(
         providerName: provider,
-        logger: _SilentLogger(),
-        onFinished: () {
-          finishedCalls++;
+        logger: logger,
+        currentState: () => expectedState,
+        onLoginSucceeded: () {
+          succeededCalls++;
+        },
+        onLoginCancelled: (String error) {
+          cancelledErrors.add(error);
         },
       );
     }
@@ -143,12 +199,16 @@ void main() {
       return shelf.Request('GET', Uri.parse('http://localhost:9999/auth$query'));
     }
 
-    test('a code exchange lands on the success page', () async {
+    setUp(() {
+      logger = _SilentLogger();
+    });
+
+    test('a code exchange lands on the success page and ends the login', () async {
       final OAuthCallbackHandler callback = handler();
       final List<String> exchangedCodes = <String>[];
 
       final shelf.Response response = await callback.handle(
-        request('?code=fake-code'),
+        request('?code=fake-code&state=expected-state'),
         (String code) async {
           exchangedCodes.add(code);
         },
@@ -157,86 +217,159 @@ void main() {
       expect(response.statusCode, 200);
       expect(await response.readAsString(), contains('<h1>Signed in to AniList</h1>'));
       expect(exchangedCodes, <String>['fake-code']);
-      expect(finishedCalls, 1, reason: 'the callback server is closed once');
+      expect(succeededCalls, 1, reason: 'the login only ends after exchange and save succeed');
+      expect(cancelledErrors, isEmpty);
     });
 
-    test('a provider error lands on the cancelled page without echoing it', () async {
+    test('a matching provider error lands on the cancelled page without echoing it', () async {
       final OAuthCallbackHandler callback = handler(provider: OAuthCallbackPage.shikimoriProviderName);
 
       final shelf.Response response = await callback.handle(
-        request('?error=access_denied&error_description=secret-detail'),
+        request('?error=access_denied&error_description=secret-detail&state=expected-state'),
         (String code) async {
           fail('the exchange must not run without a code');
         },
       );
       final String body = await response.readAsString();
 
-      expect(response.statusCode, 500);
+      expect(response.statusCode, 200);
       expect(body, contains('<h1>Sign-in was cancelled</h1>'));
       expect(body, isNot(contains('access_denied')));
       expect(body, isNot(contains('secret-detail')));
-      expect(finishedCalls, 1);
+      expect(succeededCalls, 0);
+      expect(cancelledErrors, <String>['access_denied']);
     });
 
-    test('a bare hit lands on the fallback page', () async {
+    test('a bare hit with no state lands on the neutral state page and keeps listening', () async {
       final OAuthCallbackHandler callback = handler();
 
       final shelf.Response response = await callback.handle(request(''), (String code) async {});
 
       expect(response.statusCode, 400);
-      expect(await response.readAsString(), contains("<h1>This page isn't a sign-in</h1>"));
-      expect(finishedCalls, 1);
+      expect(await response.readAsString(), contains("<h1>This sign-in link didn't match</h1>"));
+      expect(succeededCalls, 0);
+      expect(cancelledErrors, isEmpty, reason: 'a stray request must not end the login');
     });
 
-    test('a failed exchange lands on the error page, never on old plain text', () async {
+    test('a wrong state lands on the neutral state page and keeps listening', () async {
       final OAuthCallbackHandler callback = handler();
 
       final shelf.Response response = await callback.handle(
-        request('?code=fake-code'),
+        request('?code=fake-code&state=wrong-state'),
         (String code) async {
+          fail('a wrong state must not exchange the code');
+        },
+      );
+
+      expect(response.statusCode, 400);
+      expect(await response.readAsString(), contains("<h1>This sign-in link didn't match</h1>"));
+      expect(succeededCalls, 0);
+      expect(cancelledErrors, isEmpty);
+    });
+
+    test('a valid state without a code lands on the fallback page and keeps listening', () async {
+      final OAuthCallbackHandler callback = handler();
+
+      final shelf.Response response = await callback.handle(
+        request('?state=expected-state'),
+        (String code) async {
+          fail('there is no code to exchange');
+        },
+      );
+
+      expect(response.statusCode, 400);
+      expect(await response.readAsString(), contains("<h1>This page isn't a sign-in</h1>"));
+      expect(succeededCalls, 0);
+      expect(cancelledErrors, isEmpty);
+    });
+
+    test('a failed exchange lands on the error page and allows a retry', () async {
+      final OAuthCallbackHandler callback = handler();
+      int attempts = 0;
+
+      final shelf.Response first = await callback.handle(
+        request('?code=fake-code&state=expected-state'),
+        (String code) async {
+          attempts++;
           throw StateError('AniList said no');
+        },
+      );
+      final String firstBody = await first.readAsString();
+
+      expect(first.statusCode, 500);
+      expect(firstBody, contains('<h1>Sign-in to AniList didn\'t finish</h1>'));
+      expect(firstBody, isNot(contains('AniList said no')));
+      expect(firstBody, isNot(contains('Authorization successful')));
+      expect(succeededCalls, 0);
+
+      final shelf.Response retry = await callback.handle(
+        request('?code=fake-code&state=expected-state'),
+        (String code) async {
+          attempts++;
+        },
+      );
+      expect(retry.statusCode, 200);
+      expect(attempts, 2);
+      expect(succeededCalls, 1);
+    });
+
+    test('an injected script in error_description is escaped and never rendered', () async {
+      final OAuthCallbackHandler callback = handler();
+
+      final shelf.Response response = await callback.handle(
+        request(
+          '?state=expected-state&error=access_denied'
+          '&error_description=%3Cscript%3Ealert(1)%3C%2Fscript%3E',
+        ),
+        (String code) async {
+          fail('a denied login must not exchange a code');
         },
       );
       final String body = await response.readAsString();
 
-      expect(response.statusCode, 500);
-      expect(body, contains('<h1>Sign-in to AniList didn\'t finish</h1>'));
-      expect(body, isNot(contains('AniList said no')));
-      expect(body, isNot(contains('Authorization successful')));
-      expect(finishedCalls, 1);
+      expect(response.statusCode, 200);
+      expect(body, isNot(contains('<script>')));
+      expect(body, isNot(contains('alert(1)')));
+      expect(cancelledErrors, <String>['access_denied']);
     });
 
-    test('never reflects the code, state, tokens or exception text', () async {
+    test('never reflects or logs the code, state, tokens or exception text', () async {
       const String accessToken = 'access-token-do-not-leak';
       const String refreshToken = 'refresh-token-do-not-leak';
       const String state = 'state-do-not-reflect';
+      const String code = 'code-do-not-reflect';
+      final _RecordingLogger recorder = _RecordingLogger();
+      logger = recorder;
       final OAuthCallbackHandler callback = handler();
+      expectedState = state;
 
       final shelf.Response response = await callback.handle(
-        request('?code=code-do-not-reflect&state=$state'),
+        request('?code=$code&state=$state'),
         (String code) async {
-          throw StateError('exchange failed: $accessToken $refreshToken');
+          throw StateError('exchange failed: $accessToken $refreshToken $code $state');
         },
       );
       final String body = await response.readAsString();
 
       for (final String secret in <String>[
-        'code-do-not-reflect',
+        code,
         state,
         accessToken,
         refreshToken,
         'exchange failed',
       ]) {
         expect(body, isNot(contains(secret)));
+        expect(recorder.lines.join('\n'), isNot(contains(secret)));
       }
     });
   });
 
   group('shared implementation', () {
-    test('both repositories serve their callback through OAuthCallbackHandler', () {
+    test('all three repositories serve their callback through OAuthCallbackHandler', () {
       final List<String> sources = <String>[
         File('lib/data/repositories/user_repository_anilist.dart').readAsStringSync(),
         File('lib/data/repositories/user_repository_shikimori.dart').readAsStringSync(),
+        File('lib/data/repositories/user_repository_mal.dart').readAsStringSync(),
       ];
 
       for (final String source in sources) {
@@ -247,6 +380,7 @@ void main() {
       }
       expect(sources[0], contains('OAuthCallbackPage.anilistProviderName'));
       expect(sources[1], contains('OAuthCallbackPage.shikimoriProviderName'));
+      expect(sources[2], contains('OAuthCallbackPage.myAnimeListProviderName'));
     });
   });
 }

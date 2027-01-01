@@ -14,20 +14,24 @@ enum OAuthCallbackFailure {
 
   /// The authorization-code exchange or the follow-up profile call failed.
   exchangeFailed,
+
+  /// The callback's `state` was missing or did not match the login attempt.
+  stateMismatch,
 }
 
 /// The single HTML page served on the localhost OAuth callback.
 ///
-/// Both provider repositories (AniList and Shikimori) answer their callback
-/// through this class, so the success, error and fallback states cannot drift
-/// apart. The markup is fully self-contained — inline CSS and an inline SVG
-/// wordmark, no fonts, scripts, images or URLs — so it still renders with the
-/// network blocked right after the loopback request.
+/// All three provider repositories (AniList, Shikimori and MyAnimeList) answer
+/// their callback through this class, so the success, error and fallback
+/// states cannot drift apart. The markup is fully self-contained — inline CSS
+/// and an inline SVG wordmark, no fonts, scripts, images or URLs — so it still
+/// renders with the network blocked right after the loopback request.
 class OAuthCallbackPage {
   const OAuthCallbackPage._();
 
   static const String anilistProviderName = 'AniList';
   static const String shikimoriProviderName = 'Shikimori';
+  static const String myAnimeListProviderName = 'MyAnimeList';
 
   static const String contentType = 'text/html; charset=utf-8';
 
@@ -62,6 +66,7 @@ class OAuthCallbackPage {
     final String title;
     final String badgeClass;
     final String badgeIcon;
+    final int statusCode;
     final String heading;
     final String message;
     final String guidance;
@@ -70,6 +75,7 @@ class OAuthCallbackPage {
         title = 'Sign-in cancelled · Unyo';
         badgeClass = 'warn';
         badgeIcon = _warnIcon;
+        statusCode = 200;
         heading = 'Sign-in was cancelled';
         message = 'Nothing changed — you can try again whenever you like.';
         guidance = 'Close this tab and return to Unyo to pick an account.';
@@ -77,12 +83,21 @@ class OAuthCallbackPage {
         title = 'Sign-in failed · Unyo';
         badgeClass = 'error';
         badgeIcon = _warnIcon;
+        statusCode = 500;
         heading = "Sign-in to $escapedProvider didn't finish";
         message = "We couldn't complete the connection. Check your internet connection and try again.";
         guidance = 'Close this tab and return to Unyo.';
+      case OAuthCallbackFailure.stateMismatch:
+        title = "Sign-in can't continue · Unyo";
+        badgeClass = 'info';
+        badgeIcon = _infoIcon;
+        statusCode = 400;
+        heading = "This sign-in link didn't match";
+        message = "It doesn't match the sign-in $escapedProvider is waiting for. Nothing changed.";
+        guidance = 'Close this tab and start the sign-in again from Unyo.';
     }
     return _respond(
-      statusCode: 500,
+      statusCode: statusCode,
       html: _document(
         title: title,
         badgeClass: badgeClass,
