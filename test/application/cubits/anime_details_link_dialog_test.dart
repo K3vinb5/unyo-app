@@ -183,7 +183,7 @@ void main() {
     when(() => episodeRepository.getAlternativeImage(malId: any(named: 'malId'), anilistId: any(named: 'anilistId'), ignoreCache: any(named: 'ignoreCache')))
         .thenAnswer((_) async => '');
     when(() => episodesInfoNotifier.updateSelectedEpisodeInfo(any())).thenReturn(null);
-    when(() => mediaListEntryNotifier.updateSelectedMediaListEntry(any())).thenReturn(null);
+    when(() => mediaListEntryNotifier.updateSelectedMediaListEntry(any(), entryRead: any(named: 'entryRead'))).thenReturn(null);
     when(() => extensionNotifier.updateSelectedExtension(any())).thenReturn(null);
     when(() => episodesNotifier.updateSelectedEpisodes(any())).thenReturn(null);
 

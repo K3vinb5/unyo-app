@@ -12,8 +12,9 @@ import 'package:unyo/domain/entities/user/settings.dart';
 import 'package:unyo/hive_registrar.g.dart';
 
 /// Writes a settings frame with one field more than this build knows — field 24
-/// whose value carries adapter typeId 12, stored as 44. A newer build persists
-/// a field this one does not ship, so its frame cannot be decoded here.
+/// whose value carries adapter typeId 13, stored as 45 (12/44 is now the
+/// registered MyAnimeList user adapter). A newer build persists a field this
+/// one does not ship, so its frame cannot be decoded here.
 /// Write-only: the payload is never meant to be read here.
 class _NewerSchemaSettingsAdapter extends TypeAdapter<SettingsModel> {
   @override
@@ -31,7 +32,7 @@ class _NewerSchemaSettingsAdapter extends TypeAdapter<SettingsModel> {
       ..writeByte(1)
       ..write(obj.service)
       ..writeByte(24)
-      ..writeByte(44)
+      ..writeByte(45)
       ..writeByte(1)
       ..writeByte(0)
       ..write(5);

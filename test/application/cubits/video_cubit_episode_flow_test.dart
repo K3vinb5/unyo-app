@@ -301,7 +301,7 @@ void main() {
     animeNotifier.updateSelectedAnime(anime);
     episodesNotifier.updateSelectedEpisodes(list);
     extensionNotifier.updateSelectedExtension(testExtension);
-    mediaListEntryNotifier.updateSelectedMediaListEntry(MediaListEntryModel.empty());
+    mediaListEntryNotifier.updateSelectedMediaListEntry(MediaListEntryModel.empty(), entryRead: true);
     videoInfoNotifier.updateVideoInfo(
       VideoInfoModel(
         currentVideo: _videoWithUrl(url),
@@ -311,7 +311,7 @@ void main() {
       ),
     );
 
-    when(() => animeRepository.updateMediaListEntry(any(), any(), any())).thenAnswer((Invocation invocation) async {
+    when(() => animeRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus'))).thenAnswer((Invocation invocation) async {
       final MediaListEntry entry = invocation.positionalArguments.first as MediaListEntry;
       savedProgress.add(entry.progress);
       return entry;

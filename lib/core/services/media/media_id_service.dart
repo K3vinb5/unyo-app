@@ -8,6 +8,7 @@ import 'package:unyo/core/services/media/media_link_candidate.dart';
 import 'package:unyo/core/services/media/media_link_proposal.dart';
 import 'package:unyo/core/services/media/media_provenance.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
+import 'package:unyo/domain/entities/media/manga.dart';
 import 'package:unyo/domain/entities/user/user.dart';
 import 'package:unyo/domain/repositories/media_id_cache.dart';
 
@@ -53,6 +54,39 @@ abstract class MediaMappingLookup {
 
   /// Title search on [target], ranked best-first.
   Future<List<MediaLinkCandidate>> searchCandidates(Service target, String title);
+}
+
+/// Fan-out over the provider legs of the mapping chain (WP #61 "provider
+/// legs", WP #156 added the MAL leg next to Shikimori's).
+///
+/// Every leg implements [MediaMappingLookup] and answers only its own `target`
+/// (returning null / no candidates for the others), which is why the chain's
+/// single lookup slot can dispatch to whichever leg owns the target: the first
+/// non-null probe wins, and search candidates are gathered leg by leg in
+/// registration order. No policy lives here — each leg keeps its own
+/// verification rules.
+class CompositeMediaMappingLookup implements MediaMappingLookup {
+  final List<MediaMappingLookup> legs;
+
+  const CompositeMediaMappingLookup(this.legs);
+
+  @override
+  Future<MediaLinkCandidate?> lookupByMalId(Service target, int malId) async {
+    for (final MediaMappingLookup leg in legs) {
+      final MediaLinkCandidate? candidate = await leg.lookupByMalId(target, malId);
+      if (candidate != null) return candidate;
+    }
+    return null;
+  }
+
+  @override
+  Future<List<MediaLinkCandidate>> searchCandidates(Service target, String title) async {
+    final List<MediaLinkCandidate> candidates = <MediaLinkCandidate>[];
+    for (final MediaMappingLookup leg in legs) {
+      candidates.addAll(await leg.searchCandidates(target, title));
+    }
+    return candidates;
+  }
 }
 
 /// One run of the chain: either a mapping, or the title-search candidates the
@@ -191,6 +225,27 @@ class MediaIdService {
     return _usableNativeId(mapping.nativeId);
   }
 
+  /// [manga]'s native id on [target], or null when no id carried by the
+  /// record itself identifies it there.
+  ///
+  /// Manga never uses the anime pivot chain or the shared [MediaIdCache]:
+  /// MAL anime and manga ids overlap, and the cache keys carry no media type,
+  /// so an AniZip or Shikimori `animes` lookup would resolve a manga to an
+  /// anime (and writing it would poison later anime lookups). Only the
+  /// record's own id (same provider) or a positive `idMal` when the target is
+  /// MAL is trusted.
+  Future<int?> mangaNativeIdFor(Manga manga, Service target) async =>
+      mangaNativeIdFromRecord(manga, target);
+
+  /// Synchronous rule behind [mangaNativeIdFor], shared with callers that
+  /// already hold the record and must not guess an identity.
+  static int? mangaNativeIdFromRecord(Manga manga, Service target) {
+    final Service provenance = MediaProvenance.ofManga(manga);
+    if (provenance == target) return _usableNativeId('${manga.id}');
+    if (target == Service.mal && manga.idMal > 0) return manga.idMal;
+    return null;
+  }
+
   /// Caches the link the user confirmed in the dialog.
   ///
   /// A candidate whose native id is empty, non-numeric, `0` or negative
@@ -299,17 +354,25 @@ class MediaIdService {
     IdMapping? sourceMapping,
     int? knownMalId,
   ) async {
-    if (sourceMapping != null && sourceMapping.hasPivot) return sourceMapping.malId;
+    // The record's own positive `idMal`/`malId` field is authoritative and
+    // must always win over a cached row: an earlier cache write could have
+    // stored a foreign id (e.g. a MAL id under AniList provenance) and every
+    // later write would follow that poisoned pivot. Rewriting the row heals it.
     if (knownMalId != null && knownMalId > 0) {
-      await _cache.put(IdMapping(
-        service: source,
-        nativeId: nativeId,
-        malId: knownMalId,
-        state: IdMappingState.authoritative,
-        source: IdMappingSource.providerField,
-      ));
+      if (sourceMapping == null || sourceMapping.malId != knownMalId) {
+        await _cache.put(IdMapping(
+          service: source,
+          nativeId: nativeId,
+          malId: knownMalId,
+          state: IdMappingState.authoritative,
+          source: IdMappingSource.providerField,
+          linkedService: sourceMapping?.linkedService,
+          linkedNativeId: sourceMapping?.linkedNativeId,
+        ));
+      }
       return knownMalId;
     }
+    if (sourceMapping != null && sourceMapping.hasPivot) return sourceMapping.malId;
     return _pivotFromAniZip(source, nativeId);
   }
 
@@ -356,11 +419,12 @@ class MediaIdService {
 
   /// AniZip's own MAL→AniList direction.
   ///
-  /// The probe above cannot name an AniList id: the only [MediaMappingLookup]
-  /// implementation speaks Shikimori. Without this leg a Shikimori record with a
-  /// known MAL id could only reach AniList through an already-cached or a
-  /// user-confirmed link, and the miss would be cached as unresolved — poisoning
-  /// every later list read and write for that record.
+  /// The probe above cannot name an AniList id: no [MediaMappingLookup] leg
+  /// speaks AniList (Shikimori's and MAL's both answer only their own target).
+  /// Without this leg a Shikimori record with a known MAL id could only reach
+  /// AniList through an already-cached or a user-confirmed link, and the miss
+  /// would be cached as unresolved — poisoning every later list read and write
+  /// for that record.
   Future<IdMapping?> _aniZipTarget(Service target, int pivot) async {
     if (target != Service.anilist) return null;
     final int? anilistId = await _aniZipLookup?.anilistIdForMalId(pivot);

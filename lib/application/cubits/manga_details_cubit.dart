@@ -21,8 +21,10 @@ import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/services/api/http/http_exception.dart';
 import 'package:unyo/core/services/extensions/extension_check_error.dart';
 import 'package:unyo/core/services/extensions/extension_identity.dart';
+import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/data/models/local/user/local_user_model.dart';
+import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
 import 'package:unyo/data/repositories/extension_repository_aniyomi.dart';
 import 'package:unyo/domain/repositories/manga_repository.dart';
@@ -171,6 +173,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
       extensionMangaResults: [],
       extensionEpisodeResults: [],
       extensionVideoResults: [],
+      mediaLinkUnresolved: false,
     ));
     _resolveExtensionForSwitchedManga(manga, previousExtension);
   }
@@ -266,6 +269,19 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
         } catch (e, stackTrace) {
           _logger.w("Failed to persist the selected extension: $e", stackTrace: stackTrace);
         }
+      case MalUserModel malUserModel:
+        try {
+          SettingsModel userSettings = malUserModel.settings as SettingsModel;
+          Map<String, Extension> mediaExtensionsConfigUpdated = Map.from(userSettings.mediaExtensionConfigs);
+          mediaExtensionsConfigUpdated.addAll({state.selectedManga.id.toString(): selectedExtension});
+          await _userRepository.updateUserInfo(
+            malUserModel.copyWith(
+              settings: userSettings.copyWith(mediaExtensionConfigs: mediaExtensionsConfigUpdated),
+            ),
+          );
+        } catch (e, stackTrace) {
+          _logger.w("Failed to persist the selected extension: $e", stackTrace: stackTrace);
+        }
       case LocalUserModel _:
     }
     if (isClosed) return;
@@ -287,12 +303,16 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
             mangaDetails.$2.recommendedMangas.isNotEmpty,
             mangaDetails.$2.recommendedMangas,
           ),
+          mediaLinkUnresolved: !mangaDetails.$1,
         ),
       );
       if (mangaDetails.$2.recommendedMangas.isEmpty) {
         (bool, List<Manga>) trendingMangas = await _mangaRepository.getTrendingMangas(1, loggedUser);
         emit(state.copyWith(recommendations: (trendingMangas.$1, trendingMangas.$2.shuffled(Random()))));
       }
+    } on MediaLinkUnresolvedException catch (e, stackTrace) {
+      _logger.w("Manga has no verified metadata mapping ($e), showing the unlinked state", stackTrace: stackTrace);
+      emit(state.copyWith(mediaLinkUnresolved: true));
     } on HttpServerException catch (e, stackTrace) {
       handleError("Error fetching Manga details:", responseBody: e.message, stackTrace: stackTrace);
     } catch (e, stackTrace) {
@@ -466,11 +486,10 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
     try {
       Extension? savedExtension;
       switch (loggedUser) {
-        case AnilistUserModel anilistUserModel:
-          SettingsModel userSettings = anilistUserModel.settings as SettingsModel;
-          savedExtension = userSettings.mediaExtensionConfigs[selectedManga.id.toString()];
-        case ShikimoriUserModel shikimoriUserModel:
-          SettingsModel userSettings = shikimoriUserModel.settings as SettingsModel;
+        case AnilistUserModel _:
+        case ShikimoriUserModel _:
+        case MalUserModel _:
+          SettingsModel userSettings = loggedUser.settings as SettingsModel;
           savedExtension = userSettings.mediaExtensionConfigs[selectedManga.id.toString()];
         case LocalUserModel _:
       }

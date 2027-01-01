@@ -11,6 +11,7 @@ import 'package:unyo/data/adapters/type_adapters/color_adapter.dart';
 import 'package:unyo/data/adapters/type_adapters/settings_model_migration_adapter.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/data/models/local/user/local_user_model.dart';
+import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
 import 'package:unyo/domain/entities/user/settings.dart';
 import 'package:unyo/hive_registrar.g.dart';
@@ -199,6 +200,39 @@ void main() {
     Hive.registerAdapter<SettingsModel>(SettingsModelMigrationAdapter(), override: true);
     final Box<LocalUserModel> reopened = await Hive.openBox<LocalUserModel>('localUsers');
     final SettingsModel settings = reopened.get('local')!.settings as SettingsModel;
+
+    expect(settings.aniyomiExtensionsRepositories, <String>[config.aniyomiExtensionsDefaultRepositoryUrl]);
+    expect(settings.tachiyomiExtensionsRepositories, <String>[config.tachiyomiExtensionsDefaultRepositoryUrl]);
+    await reopened.close();
+  });
+
+  test('a stored MyAnimeList user migrates dead extension mirrors on read', () async {
+    Hive.registerAdapter<SettingsModel>(SettingsModelMigrationAdapter(), override: true);
+    final Box<MalUserModel> box = await Hive.openBox<MalUserModel>('malUsers');
+    await box.put(
+      'mal',
+      const MalUserModel(
+        id: '9',
+        name: 'mal',
+        settings: SettingsModel(
+          aniyomiExtensionsRepositories: <String>[config.aniyomiExtensionsLegacyRepositoryUrl],
+          tachiyomiExtensionsRepositories: <String>[config.tachiyomiExtensionsLegacyRepositoryUrl],
+        ),
+        avatarImage: '',
+        bannerImage: '',
+        accessToken: '',
+        refreshToken: '',
+        accessTokenExpiresAt: '',
+        profileUrl: '',
+      ),
+    );
+    await box.close();
+    await Hive.close();
+
+    Hive.init(tempDir.path);
+    Hive.registerAdapter<SettingsModel>(SettingsModelMigrationAdapter(), override: true);
+    final Box<MalUserModel> reopened = await Hive.openBox<MalUserModel>('malUsers');
+    final SettingsModel settings = reopened.get('mal')!.settings as SettingsModel;
 
     expect(settings.aniyomiExtensionsRepositories, <String>[config.aniyomiExtensionsDefaultRepositoryUrl]);
     expect(settings.tachiyomiExtensionsRepositories, <String>[config.tachiyomiExtensionsDefaultRepositoryUrl]);

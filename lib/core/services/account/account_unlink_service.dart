@@ -8,9 +8,11 @@ import 'package:unyo/core/services/api/http/response_cache_scope.dart';
 import 'package:unyo/core/theme/theme_service.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/data/models/local/user/local_user_model.dart';
+import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
 import 'package:unyo/data/repositories/user_repository_anilist.dart';
 import 'package:unyo/data/repositories/user_repository_local.dart';
+import 'package:unyo/data/repositories/user_repository_mal.dart';
 import 'package:unyo/data/repositories/user_repository_shikimori.dart';
 import 'package:unyo/domain/entities/user/user.dart';
 
@@ -68,6 +70,7 @@ class AccountUnlinkService {
   final Logger _logger = sl<Logger>();
   final UserRepositoryAnilist _userRepositoryAnilist;
   final UserRepositoryShikimori _userRepositoryShikimori;
+  final UserRepositoryMal _userRepositoryMal;
   final UserRepositoryLocal _userRepositoryLocal;
   final UserNotifier _loggedUserNotifier;
   final UserNotifier _newUserNotifier;
@@ -77,6 +80,7 @@ class AccountUnlinkService {
   AccountUnlinkService(
     this._userRepositoryAnilist,
     this._userRepositoryShikimori,
+    this._userRepositoryMal,
     this._userRepositoryLocal,
     this._loggedUserNotifier,
     this._newUserNotifier,
@@ -144,6 +148,8 @@ class AccountUnlinkService {
         return _userRepositoryAnilist.removeUser(user);
       case ShikimoriUserModel _:
         return _userRepositoryShikimori.removeUser(user);
+      case MalUserModel _:
+        return _userRepositoryMal.removeUser(user);
       case LocalUserModel _:
         return _userRepositoryLocal.removeUser(user);
       default:
@@ -181,8 +187,9 @@ class AccountUnlinkService {
     try {
       final List<User> anilistUsers = await _userRepositoryAnilist.fetchAllLoggedInUsers();
       final List<User> shikimoriUsers = await _userRepositoryShikimori.fetchAllLoggedInUsers();
+      final List<User> malUsers = await _userRepositoryMal.fetchAllLoggedInUsers();
       final List<User> localUsers = await _userRepositoryLocal.fetchAllLoggedInUsers();
-      final List<User> remaining = <User>[...anilistUsers, ...shikimoriUsers, ...localUsers];
+      final List<User> remaining = <User>[...anilistUsers, ...shikimoriUsers, ...malUsers, ...localUsers];
       _logger.i("Unlink: ${remaining.length} account(s) remain on this device");
       return remaining;
     } catch (e, stackTrace) {

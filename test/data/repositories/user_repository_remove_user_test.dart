@@ -14,14 +14,17 @@ import 'package:unyo/core/enums/service.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/services/api/graphql/graphql_service.dart';
 import 'package:unyo/core/services/api/http/http_service.dart';
+import 'package:unyo/core/services/api/mal/mal_auth_service.dart';
 import 'package:unyo/core/services/api/shikimori/shikimori_auth_service.dart';
 import 'package:unyo/data/adapters/type_adapters/color_adapter.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/data/models/local/user/local_user_model.dart';
+import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
 import 'package:unyo/data/repositories/user_box_removal.dart';
 import 'package:unyo/data/repositories/user_repository_anilist.dart';
 import 'package:unyo/data/repositories/user_repository_local.dart';
+import 'package:unyo/data/repositories/user_repository_mal.dart';
 import 'package:unyo/data/repositories/user_repository_shikimori.dart';
 import 'package:unyo/domain/entities/user/settings.dart';
 import 'package:unyo/domain/entities/user/user.dart';
@@ -125,6 +128,23 @@ void main() {
     profileUrl: '',
   );
 
+  MalUserModel malUser({
+    required String name,
+    required String id,
+    String accessToken = 'token',
+    String refreshToken = 'refresh',
+  }) => MalUserModel(
+    id: id,
+    name: name,
+    settings: SettingsModel.empty().copyWith(userService: Service.mal),
+    avatarImage: '',
+    bannerImage: '',
+    accessToken: accessToken,
+    refreshToken: refreshToken,
+    accessTokenExpiresAt: '',
+    profileUrl: '',
+  );
+
   bool boxFileContains(Box<dynamic> box, String needle) {
     final List<int> bytes = File(box.path!).readAsBytesSync();
     return latin1.decode(bytes).contains(needle);
@@ -153,6 +173,7 @@ void main() {
       instanceName: config.shikimoriGraphQlService,
     );
     sl.registerSingleton<ShikimoriAuthService>(MockShikimoriAuthService());
+    sl.registerSingleton<MalAuthService>(MalAuthService());
     loggedUserNotifier = MockUserNotifier();
   });
 
@@ -370,6 +391,98 @@ void main() {
       await repository.removeUser(shikimoriUser(name: 'alice', id: '1'));
       await repository.updateUserInfo(
         shikimoriUser(name: 'alice', id: '1', accessToken: 'stale-token'),
+      );
+
+      expect(box.containsKey('alice'), isFalse);
+      expect(box, isEmpty);
+      verifyNever(() => loggedUserNotifier.updateUser(any()));
+    });
+  });
+
+  group('MyAnimeList accounts', () {
+    test('removes only the named account from the malUsers box', () async {
+      final Box<MalUserModel> box = await Hive.openBox<MalUserModel>(
+        UserRepositoryMal.usersBoxName,
+      );
+      await box.put('alice', malUser(name: 'alice', id: '1'));
+      await box.put('bob', malUser(name: 'bob', id: '2'));
+      final UserRepositoryMal repository = UserRepositoryMal(
+        MockUserNotifier(),
+        loggedUserNotifier,
+      );
+
+      await repository.removeUser(malUser(name: 'alice', id: '1'));
+
+      expect(box.containsKey('alice'), isFalse);
+      expect(box.containsKey('bob'), isTrue);
+      verifyNever(() => loggedUserNotifier.updateUser(any()));
+    });
+
+    test('a retry with the row already missing still compacts leftover tokens', () async {
+      final Box<MalUserModel> box = await Hive.openBox<MalUserModel>(
+        UserRepositoryMal.usersBoxName,
+      );
+      await box.put(
+        'alice',
+        malUser(
+          name: 'alice',
+          id: '1',
+          accessToken: 'alice-access-secret',
+          refreshToken: 'alice-refresh-secret',
+        ),
+      );
+      await box.delete('alice');
+      expect(box.containsKey('alice'), isFalse);
+      expect(boxFileContains(box, 'alice-access-secret'), isTrue);
+      final UserRepositoryMal repository = UserRepositoryMal(
+        MockUserNotifier(),
+        loggedUserNotifier,
+      );
+
+      await repository.removeUser(malUser(name: 'alice', id: '1'));
+
+      expect(boxFileContains(box, 'alice-access-secret'), isFalse);
+      expect(boxFileContains(box, 'alice-refresh-secret'), isFalse);
+    });
+
+    test('compaction drops the removed account tokens from the box file', () async {
+      final Box<MalUserModel> box = await Hive.openBox<MalUserModel>(
+        UserRepositoryMal.usersBoxName,
+      );
+      await box.put(
+        'alice',
+        malUser(
+          name: 'alice',
+          id: '1',
+          accessToken: 'alice-access-secret',
+          refreshToken: 'alice-refresh-secret',
+        ),
+      );
+      await box.put('bob', malUser(name: 'bob', id: '2'));
+      final UserRepositoryMal repository = UserRepositoryMal(
+        MockUserNotifier(),
+        loggedUserNotifier,
+      );
+
+      await repository.removeUser(malUser(name: 'alice', id: '1'));
+
+      expect(boxFileContains(box, 'alice-access-secret'), isFalse);
+      expect(boxFileContains(box, 'alice-refresh-secret'), isFalse);
+    });
+
+    test('an update finishing after the unlink does not restore the row or session', () async {
+      final Box<MalUserModel> box = await Hive.openBox<MalUserModel>(
+        UserRepositoryMal.usersBoxName,
+      );
+      await box.put('alice', malUser(name: 'alice', id: '1'));
+      final UserRepositoryMal repository = UserRepositoryMal(
+        MockUserNotifier(),
+        loggedUserNotifier,
+      );
+
+      await repository.removeUser(malUser(name: 'alice', id: '1'));
+      await repository.updateUserInfo(
+        malUser(name: 'alice', id: '1', accessToken: 'stale-token'),
       );
 
       expect(box.containsKey('alice'), isFalse);
