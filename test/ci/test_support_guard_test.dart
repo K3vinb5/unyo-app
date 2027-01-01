@@ -3,6 +3,24 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+// Internal dependencies
+import 'package:unyo/application/cubits/anime_advanced_search_cubit.dart';
+import 'package:unyo/application/cubits/anime_cubit.dart';
+import 'package:unyo/application/cubits/anime_details_cubit.dart';
+import 'package:unyo/application/cubits/calendar_cubit.dart';
+import 'package:unyo/application/cubits/extensions_cubit.dart';
+import 'package:unyo/application/cubits/home_cubit.dart';
+import 'package:unyo/application/cubits/login_cubit.dart';
+import 'package:unyo/application/cubits/manga_advanced_search_cubit.dart';
+import 'package:unyo/application/cubits/manga_cubit.dart';
+import 'package:unyo/application/cubits/manga_details_cubit.dart';
+import 'package:unyo/application/cubits/media_list_cubit.dart';
+import 'package:unyo/application/cubits/settings_cubit.dart';
+import 'package:unyo/application/cubits/tabs_cubit.dart';
+import 'package:unyo/application/cubits/video_cubit.dart';
+
+import '../support/test_deps.dart';
+
 /// Guards the test-injection helper contract: adding a cubit must never mean
 /// editing `test/support/test_deps.dart`, and every cubit must be reachable
 /// through the production registration list.
@@ -63,6 +81,64 @@ void main() {
       isEmpty,
       reason: 'TestDeps is missing named registrations: ${missing.join(', ')}',
     );
+  });
+
+  test('TestDeps resolves every cubit registerApplicationCubits registers', () async {
+    final String locator = File('lib/core/di/locator.dart').readAsStringSync();
+    final Set<String> registered = RegExp(r'registerFactory<\s*(\w+)\s*>')
+        .allMatches(locator)
+        .map((RegExpMatch match) => match.group(1)!)
+        .toSet();
+    expect(registered, isNotEmpty);
+
+    final Map<String, void Function(TestDeps)> resolvers =
+        <String, void Function(TestDeps)>{
+      'LoginCubit': (TestDeps deps) => addTearDown(deps.cubit<LoginCubit>().close),
+      'HomeCubit': (TestDeps deps) => addTearDown(deps.cubit<HomeCubit>().close),
+      'TabsCubit': (TestDeps deps) => addTearDown(deps.cubit<TabsCubit>().close),
+      'AnimeCubit': (TestDeps deps) => addTearDown(deps.cubit<AnimeCubit>().close),
+      'MangaCubit': (TestDeps deps) => addTearDown(deps.cubit<MangaCubit>().close),
+      'ExtensionsCubit': (TestDeps deps) =>
+          addTearDown(deps.cubit<ExtensionsCubit>().close),
+      'MediaListCubit': (TestDeps deps) =>
+          addTearDown(deps.cubit<MediaListCubit>().close),
+      'CalendarCubit': (TestDeps deps) =>
+          addTearDown(deps.cubit<CalendarCubit>().close),
+      'AnimeDetailsCubit': (TestDeps deps) =>
+          addTearDown(deps.cubit<AnimeDetailsCubit>().close),
+      'MangaDetailsCubit': (TestDeps deps) =>
+          addTearDown(deps.cubit<MangaDetailsCubit>().close),
+      'SettingsCubit': (TestDeps deps) =>
+          addTearDown(deps.cubit<SettingsCubit>().close),
+      'AnimeAdvancedSearchCubit': (TestDeps deps) =>
+          addTearDown(deps.cubit<AnimeAdvancedSearchCubit>().close),
+      'MangaAdvancedSearchCubit': (TestDeps deps) =>
+          addTearDown(deps.cubit<MangaAdvancedSearchCubit>().close),
+      'VideoCubit': (TestDeps deps) => addTearDown(deps.cubit<VideoCubit>().close),
+    };
+
+    expect(
+      resolvers.keys.toSet(),
+      registered,
+      reason:
+          'Every cubit registered by registerApplicationCubits must be resolved '
+          'here; update this map and supply any new arguments in '
+          'registerApplicationCubits/TestDeps.',
+    );
+
+    final TestDeps deps = await TestDeps.setUp();
+    addTearDown(TestDeps.tearDown);
+    for (final MapEntry<String, void Function(TestDeps)> entry in resolvers.entries) {
+      try {
+        entry.value(deps);
+      } catch (error, stackTrace) {
+        fail(
+          '${entry.key} could not be constructed from TestDeps overrides; add '
+          'the missing mock to _registerDefaults() or supply the new cubit '
+          'argument in registerApplicationCubits. Error: $error\n$stackTrace',
+        );
+      }
+    }
   });
 
   test('every cubit is registered by the production registration function', () {

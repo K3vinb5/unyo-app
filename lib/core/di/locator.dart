@@ -194,6 +194,20 @@ void setupLocator() async{
     ),
   );
   sl.registerLazySingleton<EpisodeRepository>(() => EpisodeRepositoryFactory());
+  // Owns the removal checklist for WP #151: provider row, notifiers, theme
+  // fallback and the response-cache revision in one place.
+  sl.registerLazySingleton<AccountUnlinkService>(
+    () => AccountUnlinkService(
+      sl<UserRepositoryAnilist>(),
+      sl<UserRepositoryShikimori>(),
+      sl<UserRepositoryMal>(),
+      sl<UserRepositoryLocal>(),
+      sl<UserNotifier>(instanceName: config.loggedUserNotifier),
+      sl<UserNotifier>(instanceName: config.newUserNotifier),
+      sl<ThemeService>(),
+      sl<ResponseCacheScope>(),
+    ),
+  );
   registerApplicationCubits(sl);
 }
 
@@ -222,20 +236,6 @@ void registerApplicationCubits(GetIt registry) {
       registry<AnimeRepository>(),
       registry<MenuBarNotifier>(),
       registry<ReloadNotifier>(),
-    ),
-  );
-  // Owns the removal checklist for WP #151: provider row, notifiers, theme
-  // fallback and the response-cache revision in one place.
-  registry.registerLazySingleton<AccountUnlinkService>(
-    () => AccountUnlinkService(
-      registry<UserRepositoryAnilist>(),
-      registry<UserRepositoryShikimori>(),
-      registry<UserRepositoryMal>(),
-      registry<UserRepositoryLocal>(),
-      registry<UserNotifier>(instanceName: config.loggedUserNotifier),
-      registry<UserNotifier>(instanceName: config.newUserNotifier),
-      registry<ThemeService>(),
-      registry<ResponseCacheScope>(),
     ),
   );
   registry.registerFactory<TabsCubit>(
