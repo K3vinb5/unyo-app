@@ -50,6 +50,15 @@ void main() {
       expect(EpisodeIndex.episodeNumberAt(numbers, 1, knownEpisodeCount: 12), 2);
     });
 
+    test('does not truncate fractional episode numbers', () {
+      // Newest-first list; 12 must open 12 and 12.5 must open 12.5.
+      expect(EpisodeIndex.resolveEpisodeIndexFromNumbers([12.5, 12], 12), 1);
+      expect(EpisodeIndex.resolveEpisodeIndexFromNumbers([12.5, 12], 12.5), 0);
+      expect(EpisodeIndex.resolveEpisodeIndexFromNumbers([12, 12.5], 12), 0);
+      expect(EpisodeIndex.episodeNumberAt([12, 12.5], 0), 12);
+      expect(EpisodeIndex.episodeNumberAt([12, 12.5], 1), 12.5);
+    });
+
     test('returns -1 when the episode is out of range', () {
       expect(EpisodeIndex.resolveEpisodeIndexFromNumbers([1, 2, 3], 9), -1);
       expect(EpisodeIndex.resolveEpisodeIndexFromNumbers([], 1), -1);
