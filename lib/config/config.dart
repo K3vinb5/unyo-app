@@ -7,8 +7,8 @@ const String unyoReleasesFallbackUrl = 'https://github.com/K3vinb5/Unyo/releases
 const String unyoSourceUrl = 'https://github.com/K3vinb5/Unyo';
 const String unyoIssuesUrl = 'https://github.com/K3vinb5/Unyo/issues';
 const String unyoReleasesUrl = 'https://github.com/K3vinb5/Unyo/releases';
-/// Public documentation site (unyo-web Docusaurus `url`).
-const String unyoDocumentationUrl = 'https://unyo.dev';
+/// Public documentation site (unyo-web Docusaurus site).
+const String unyoDocumentationUrl = 'https://unyo.k3vinb5.dev/docs/intro';
 // Identity shown by the in-app licence browser. The product name and the
 // licence are proper nouns, so they are not translatable copy (i18n §3).
 const String unyoAppName = 'Unyo';
