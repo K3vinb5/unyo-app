@@ -1,5 +1,8 @@
 // External dependencies
 import 'dart:async';
+import 'dart:io';
+
+import 'package:logger/logger.dart';
 
 // Internal dependencies
 import 'package:unyo/core/di/locator.dart';
@@ -49,12 +52,55 @@ class OAuthLoginAttempt {
   final String codeVerifier;
 
   bool _active = true;
+  Completer<void>? _exchange;
+  bool failedNotified = false;
 
   bool get isActive => _active;
 
+  bool get isExchanging => _exchange != null;
+
+  /// Completes when the exchange currently in flight settles, or `null` when
+  /// no exchange is running.
+  Future<void>? get exchangeDone => _exchange?.future;
+
+  void beginExchange() {
+    _exchange = Completer<void>();
+  }
+
+  void endExchange() {
+    final Completer<void>? exchange = _exchange;
+    _exchange = null;
+    if (exchange != null && !exchange.isCompleted) {
+      exchange.complete();
+    }
+  }
+
   void _deactivate() {
     _active = false;
+    endExchange();
   }
+}
+
+/// Binds a loopback callback server, retrying [SocketException] briefly.
+///
+/// Windows can keep the port unavailable for a moment while an accepted
+/// connection from the old listener is still being torn down. Five attempts
+/// spaced by 250 ms cover about one second before the original failure is
+/// rethrown.
+Future<HttpServer> bindCallbackServerWithRetry(
+  Future<HttpServer> Function() bind, {
+  int attempts = 5,
+  Duration retryDelay = const Duration(milliseconds: 250),
+}) async {
+  for (int attempt = 0; attempt < attempts; attempt++) {
+    try {
+      return await bind();
+    } on SocketException {
+      if (attempt == attempts - 1) rethrow;
+      await Future<void>.delayed(retryDelay);
+    }
+  }
+  throw StateError('unreachable');
 }
 
 /// One in-flight OAuth attempt across all three account providers.
@@ -64,9 +110,24 @@ class OAuthLoginAttempt {
 /// previous provider's listener and clears its state before the new listener
 /// binds, so a callback can never reach a stale handler.
 class OAuthLoginCoordinator {
-  OAuthLoginCoordinator();
+  OAuthLoginCoordinator({Logger? logger}) : _logger = logger;
+
+  final Logger? _logger;
 
   static final OAuthLoginCoordinator _fallback = OAuthLoginCoordinator();
+
+  Logger? get _resolvedLogger {
+    if (_logger != null) return _logger;
+    if (sl.isRegistered<Logger>()) return sl<Logger>();
+    return null;
+  }
+
+  void _logCloseError(Object error, StackTrace stackTrace) {
+    _resolvedLogger?.e(
+      'Error closing the previous OAuth login listener: $error',
+      stackTrace: stackTrace,
+    );
+  }
 
   /// The locator singleton in the app, or a per-isolate fallback for tests
   /// that construct repositories directly without registering the locator.
@@ -87,14 +148,16 @@ class OAuthLoginCoordinator {
 
   /// Starts [provider]'s attempt, superseding the previous owner first.
   ///
-  /// [cancel] closes the previous attempt's listener and clears its state; it
-  /// runs to completion before the new attempt is returned so the new bind can
-  /// reuse the same port.
+  /// [cancel] closes the previous attempt's listener and clears its state;
+  /// [bind] runs inside the same queue so a later start waits for this listen
+  /// to be ready before it cancels or binds. Errors while closing are caught
+  /// and logged so a broken old listener never blocks the new login.
   Future<OAuthLoginAttempt> start({
     required String provider,
     required String state,
     String codeVerifier = '',
     required Future<void> Function() cancel,
+    required Future<void> Function(OAuthLoginAttempt attempt) bind,
   }) async {
     final Future<void> previous = _tail;
     final Completer<void> gate = Completer<void>();
@@ -107,8 +170,8 @@ class OAuthLoginCoordinator {
         _active = null;
         try {
           await old.cancel();
-        } catch (_) {
-          // A listener that is already gone must not block the new login.
+        } catch (error, stackTrace) {
+          _logCloseError(error, stackTrace);
         }
       }
       final OAuthLoginAttempt attempt = OAuthLoginAttempt(
@@ -118,6 +181,15 @@ class OAuthLoginCoordinator {
         codeVerifier: codeVerifier,
       );
       _active = _ActiveLogin(attempt, cancel);
+      try {
+        await bind(attempt);
+      } catch (_) {
+        attempt._deactivate();
+        if (identical(_active?.attempt, attempt)) {
+          _active = null;
+        }
+        rethrow;
+      }
       return attempt;
     } finally {
       gate.complete();

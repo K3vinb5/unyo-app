@@ -166,29 +166,26 @@ class UserRepositoryShikimori with RepositoryMixin implements UserRepository {
       provider: OAuthCallbackPage.shikimoriProviderName,
       state: state,
       cancel: _cancelActiveLogin,
+      bind: (OAuthLoginAttempt attempt) async {
+        _attempt = attempt;
+        _logger.d("Opening Shikimori login server at ${config.shikimoriRedirectUri}");
+        try {
+          // Only one provider owns a login at a time (dropped `shared: true`),
+          // so the callback can never be load-balanced to a stale listener.
+          _server = await bindCallbackServerWithRetry(
+            () => shelfio.serve(_handleLoginRequest, 'localhost', 9999),
+          );
+        } catch (e, stackTrace) {
+          _logger.e("Error attempting to open server: $e", stackTrace: stackTrace);
+          // Binding failed: the browser has nowhere to redirect to, so it is
+          // not opened. The rethrow lets LoginCubit report the failure.
+          _attempt = null;
+          await _closeLoginServer();
+          rethrow;
+        }
+        _loginServerTimer = Timer(_loginServerTimeout, () => _onLoginTimeout(attempt));
+      },
     );
-    _attempt = attempt;
-    try {
-      _logger.d("Opening Shikimori login server at ${config.shikimoriRedirectUri}");
-      // Only one provider owns a login at a time (dropped `shared: true`), so
-      // the callback can never be load-balanced to a stale listener.
-      _server = await shelfio.serve(_handleLoginRequest, 'localhost', 9999);
-      if (!_isCurrent(attempt)) {
-        await _closeLoginServer();
-        return;
-      }
-      _loginServerTimer = Timer(_loginServerTimeout, () => _onLoginTimeout(attempt));
-    } catch (e, stackTrace) {
-      _logger.e("Error attempting to open server: $e", stackTrace: stackTrace);
-      if (_isCurrent(attempt)) {
-        _coordinator.finish(attempt);
-        _attempt = null;
-        await _closeLoginServer();
-      }
-      // Binding failed: the browser has nowhere to redirect to, so it is not
-      // opened. The rethrow lets LoginCubit report the failure in the app.
-      rethrow;
-    }
     await _launchAuthorizationPage(attempt);
   }
 
@@ -405,10 +402,9 @@ class UserRepositoryShikimori with RepositoryMixin implements UserRepository {
   /// Closes the OAuth callback server and cancels the abandonment timer.
   ///
   /// Safe before a server was ever started and safe to call any number of
-  /// times. The socket close is returned rather than awaited by the callers
-  /// inside [_handleLoginRequest]/the timer: `HttpServer.close()` (force: false)
-  /// waits for the in-flight response, so awaiting it from the handler would
-  /// deadlock until the client gave up.
+  /// times. In this Dart version `HttpServer.close()` stops accepting new
+  /// connections without waiting for active responses, so awaiting it does not
+  /// deadlock on an in-flight callback.
   Future<void> _closeLoginServer() {
     _loginServerTimer?.cancel();
     _loginServerTimer = null;
@@ -433,19 +429,28 @@ class UserRepositoryShikimori with RepositoryMixin implements UserRepository {
 
   Future<void> _cancelActiveLogin() async {
     _attempt = null;
-    // Do not await the socket close: it waits for an in-flight callback
-    // response, and this cancel runs before the next attempt binds the port.
-    unawaited(_closeLoginServer());
-    await Future<void>.delayed(Duration.zero);
+    await _closeLoginServer();
   }
 
   void _onLoginTimeout(OAuthLoginAttempt attempt) {
+    unawaited(_handleLoginTimeout(attempt));
+  }
+
+  Future<void> _handleLoginTimeout(OAuthLoginAttempt attempt) async {
     if (!_isCurrent(attempt)) return;
+    final Future<void>? exchangeDone = attempt.exchangeDone;
+    if (exchangeDone != null) {
+      // Let the exchange that was already running settle before timing out.
+      await exchangeDone;
+      if (!_isCurrent(attempt)) return;
+    }
     _logger.i("Shikimori login server timed out, closing it");
     _coordinator.finish(attempt);
     _attempt = null;
-    _notify(OAuthLoginNoticeType.timedOut);
-    unawaited(_closeLoginServer());
+    if (!attempt.failedNotified) {
+      _notify(OAuthLoginNoticeType.timedOut);
+    }
+    await _closeLoginServer();
   }
 
   void _handleLoginSucceeded(OAuthLoginAttempt attempt) {

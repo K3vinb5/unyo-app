@@ -704,6 +704,89 @@ void main() {
       expect(channelCalls, isEmpty, reason: 'no browser when the callback port is unavailable');
     });
 
+    test('overlapping starts are serialized instead of racing for the port', () async {
+      final UserRepositoryAnilist repo = newRepository();
+      addTearDown(repo.closeLoginServer);
+
+      await Future.wait(
+        List<Future<void>>.generate(50, (int _) => repo.attemptCreateUser()),
+      );
+
+      final http.Response probe = await http.get(callbackUri(''));
+      expect(probe.statusCode, 400, reason: 'exactly one listener owns the port afterwards');
+    });
+
+    test('a bind retries briefly when the old listener is still releasing the port', () async {
+      final HttpServer blocker = await HttpServer.bind('localhost', 9999);
+      final UserRepositoryAnilist repo = newRepository();
+      addTearDown(repo.closeLoginServer);
+      final Future<void> release = Future<void>.delayed(
+        const Duration(milliseconds: 120),
+        () => blocker.close(force: true),
+      );
+
+      await repo.attemptCreateUser();
+      await release;
+      final http.Response probe = await http.get(callbackUri(''));
+      expect(probe.statusCode, 400, reason: 'the retried bind is serving the callback');
+    });
+
+    test('a timeout lets a running exchange finish without a timed-out notice', () async {
+      final LoginHttpService transport = LoginHttpService()
+        ..delayedCode = 'the-code'
+        ..exchangeGate = Completer<void>()
+        ..exchangeStarted = Completer<void>();
+      replaceHttp(transport);
+      final UserRepositoryAnilist repo = UserRepositoryAnilist(
+        UserNotifier(),
+        UserNotifier(),
+        loginServerTimeout: const Duration(milliseconds: 100),
+        generateState: () => loginState,
+      );
+      addTearDown(repo.closeLoginServer);
+      final List<OAuthLoginNotice> notices = <OAuthLoginNotice>[];
+      repo.loginNotices!.listen(notices.add);
+      await bindLoginServer(repo.attemptCreateUser);
+
+      final Future<http.Response> request = http.get(
+        callbackUri('?code=the-code&state=$loginState'),
+      );
+      await transport.exchangeStarted!.future;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      transport.exchangeGate!.complete();
+
+      final http.Response response = await request;
+      expect(response.statusCode, 200, reason: response.body);
+      final Box<AnilistUserModel> box = await Hive.openBox<AnilistUserModel>('anilistUsers');
+      expect(box.get('tester')?.name, 'tester');
+      expect(notices.where((OAuthLoginNotice n) => n.type == OAuthLoginNoticeType.timedOut), isEmpty);
+    });
+
+    test('no timed-out notice follows a failed exchange', () async {
+      final LoginHttpService transport = LoginHttpService()..tokenFailuresRemaining = 1;
+      replaceHttp(transport);
+      final UserRepositoryAnilist repo = UserRepositoryAnilist(
+        UserNotifier(),
+        UserNotifier(),
+        loginServerTimeout: const Duration(milliseconds: 150),
+        generateState: () => loginState,
+      );
+      addTearDown(repo.closeLoginServer);
+      final List<OAuthLoginNotice> notices = <OAuthLoginNotice>[];
+      repo.loginNotices!.listen(notices.add);
+      await bindLoginServer(repo.attemptCreateUser);
+
+      final http.Response failure = await http.get(
+        callbackUri('?code=bad-code&state=$loginState'),
+      );
+      expect(failure.statusCode, 500, reason: failure.body);
+      expect(notices.where((OAuthLoginNotice n) => n.type == OAuthLoginNoticeType.failed), hasLength(1));
+
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      expect(notices.where((OAuthLoginNotice n) => n.type == OAuthLoginNoticeType.timedOut), isEmpty,
+          reason: 'the timeout closes silently after a failure was already reported');
+    });
+
     /// WP #164: a brand-new account must browse through its own provider. The
     /// AniList site is the `metadataService == userService` half of the rule.
     test('a login persists an account that browses AniList metadata', () async {

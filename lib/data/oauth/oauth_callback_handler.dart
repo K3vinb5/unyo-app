@@ -124,10 +124,12 @@ class OAuthCallbackHandler {
     if (existing != null && identical(existing.attempt, attempt)) {
       return existing.future;
     }
+    attempt.beginExchange();
     final Future<_ExchangeResult> future = _performExchange(attempt, code, completeLogin);
     final _ExchangeEntry entry = _ExchangeEntry(attempt, future);
     _inFlight = entry;
     future.whenComplete(() {
+      attempt.endExchange();
       if (identical(_inFlight, entry)) {
         _inFlight = null;
       }
@@ -156,6 +158,7 @@ class OAuthCallbackHandler {
         'Error handling $providerName login request (${error.runtimeType})',
         stackTrace: stackTrace,
       );
+      attempt.failedNotified = true;
       onLoginFailed(attempt);
       return _ExchangeResult.failed;
     }
