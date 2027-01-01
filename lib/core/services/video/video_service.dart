@@ -255,6 +255,14 @@ class VideoService implements VideoPlaybackCommands {
     _isVideoReady = false;
     _isBuffering = true;
     _player.media = media.url;
+    // Setting a media cancels a texture request that is still waiting for the
+    // size of the one before, so each media needs its own.
+    unawaited(
+      _player.updateTexture().then<void>(
+        (_) {},
+        onError: (Object e) => _logger.w("Could not create the video texture: $e"),
+      ),
+    );
     _restoreHeldMedia = _captureRequest();
     for (final String hash in _torrentHashes.toList()) {
       if (hash == media.torrentHash) continue;
@@ -582,11 +590,6 @@ class VideoService implements VideoPlaybackCommands {
 
   bool setPreventSleep(bool preventSleep) {
     unawaited(WakelockPlus.toggle(enable: preventSleep).catchError((Object _) {}));
-    return true;
-  }
-
-  bool updateTexture() {
-    _player.updateTexture();
     return true;
   }
 
