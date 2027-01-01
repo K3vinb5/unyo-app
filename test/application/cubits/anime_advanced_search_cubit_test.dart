@@ -113,7 +113,7 @@ void main() {
   );
 
   blocTest<AnimeAdvancedSearchCubit, AnimeAdvancedSearchState>(
-    'a failing search surfaces an error and clears the loading flag',
+    'a failing search sets searchFailed and clears the loading flag',
     build: () => deps.cubit<AnimeAdvancedSearchCubit>(),
     setUp: () {
       when(
@@ -132,7 +132,8 @@ void main() {
     },
     act: signIn,
     verify: (AnimeAdvancedSearchCubit cubit) {
-      expect(cubit.state.effects.whereType<ShowSnackbarEffect>(), isNotEmpty);
+      expect(cubit.state.searchFailed, isTrue);
+      expect(cubit.state.effects.whereType<ShowSnackbarEffect>(), isEmpty);
       expect(cubit.state.isSearching, isFalse);
     },
   );

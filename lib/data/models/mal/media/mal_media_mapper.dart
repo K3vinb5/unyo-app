@@ -230,12 +230,13 @@ abstract final class MalMediaMapper {
   }
 
   /// Adult marker. MAL exposes two: `rating` (`g|pg|pg_13|r|r+|rx`) and the
-  /// `nsfw` flag (`white|gray|black`). `rx` is hentai and `r+` is
-  /// "mild nudity"; `black` is MAL's own adult flag. `gray` (ecchi-adjacent) is
-  /// deliberately not adult, mirroring Shikimori's `is_censored` threshold.
+  /// `nsfw` flag (`white|gray|black`). Only `rx` is adult (hentai); `r+`
+  /// ("mild nudity") is **not** adult. `black` is MAL's own adult flag. `gray`
+  /// (ecchi-adjacent) is deliberately not adult, mirroring Shikimori's
+  /// `is_censored` threshold.
   static bool isAdult({required String rating, required String nsfw}) {
     final String normalizedRating = rating.trim().toLowerCase();
-    if (normalizedRating == 'rx' || normalizedRating == 'r+') return true;
+    if (normalizedRating == 'rx') return true;
     return nsfw.trim().toLowerCase() == 'black';
   }
 

@@ -43,3 +43,15 @@ abstract class AnimeRepository {
   Future<MediaListEntry> deleteMediaListEntry(Anime selectedAnime, User loggedUser);
   Future<MediaListEntry> getMediaListEntry(Anime selectedAnime, User loggedUser, {bool ignoreCache = false});
 }
+
+/// Calendar read failed part-way: [partial] holds the days already fetched so
+/// the screen can keep them and offer a retry for the rest.
+class CalendarFetchException implements Exception {
+  final Map<String, List<Anime>> partial;
+  final String message;
+
+  const CalendarFetchException(this.partial, [this.message = 'Calendar fetch failed']);
+
+  @override
+  String toString() => 'CalendarFetchException: $message';
+}

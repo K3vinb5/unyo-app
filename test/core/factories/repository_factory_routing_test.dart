@@ -46,9 +46,9 @@ class MockAnimeRepositoryShikimori extends Mock implements AnimeRepositoryShikim
 
 class MockMangaRepositoryAnilist extends Mock implements MangaRepositoryAnilist {}
 
-class MockMangaRepositoryShikimori extends Mock implements MangaRepositoryShikimori {}
-
 class MockMangaRepositoryMal extends Mock implements MangaRepositoryMal {}
+
+class MockMangaRepositoryShikimori extends Mock implements MangaRepositoryShikimori {}
 
 class MockUserRepositoryShikimori extends Mock implements UserRepositoryShikimori {}
 
@@ -128,6 +128,23 @@ void main() {
         isFavourite: false,
       );
 
+  MalUserModel malAccount({Service metadataService = Service.anilist}) {
+    return MalUserModel(
+      id: '34567890',
+      name: 'mal-tester',
+      settings: SettingsModel.empty().copyWith(
+        userService: Service.mal,
+        metadataService: metadataService,
+      ),
+      avatarImage: '',
+      bannerImage: '',
+      accessToken: 'stored-access',
+      refreshToken: 'stored-refresh',
+      accessTokenExpiresAt: '2099-01-01T00:00:00.000',
+      profileUrl: 'https://myanimelist.net/profile/mal-tester',
+    );
+  }
+
   setUpAll(() {
     registerFallbackValue(AnimeModel.empty());
     registerFallbackValue(MangaModel.empty());
@@ -204,8 +221,9 @@ void main() {
 
       // Shikimori supplies the details, AniList still owns the list.
       final AnilistUserModel user = userWith(metadataService: Service.shikimori);
-      await animeFactory.getMediaListEntry(AnimeModel.empty(), user);
-      await animeFactory.updateMediaListEntry(MediaListEntryModel.empty(), AnimeModel.empty(), user);
+      final Anime record = AnimeModel.empty().copyWith(id: 1);
+      await animeFactory.getMediaListEntry(record, user);
+      await animeFactory.updateMediaListEntry(MediaListEntryModel.empty(), record, user);
 
       verify(() => anilistAnime.getMediaListEntry(any(), any(), ignoreCache: false)).called(1);
       verify(() => anilistAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus'))).called(1);
@@ -265,7 +283,7 @@ void main() {
       when(() => anilistManga.deleteMediaListEntry(any(), any()))
           .thenAnswer((_) async => MediaListEntryModel.empty());
 
-      await mangaFactory.deleteMediaListEntry(MangaModel.empty(), userWith());
+      await mangaFactory.deleteMediaListEntry(MangaModel.empty().copyWith(id: 30001), userWith());
 
       verify(() => anilistManga.deleteMediaListEntry(any(), any())).called(1);
       verifyNever(() => anilistManga.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
@@ -279,7 +297,7 @@ void main() {
 
       final MediaListEntry written = await mangaFactory.updateMediaListEntry(
         MediaListEntryModel.empty().copyWith(status: 'Current'),
-        MangaModel.empty(),
+        MangaModel.empty().copyWith(id: 30001),
         user,
       );
 
@@ -414,9 +432,8 @@ void main() {
       verify(() => anilistManga.getPopularMangas(1, any(), ignoreCache: false)).called(1);
     });
 
-    test('mal, kitsu and simkl are explicitly unsupported metadata providers', () async {
+    test('kitsu and simkl are explicitly unsupported metadata providers', () async {
       const List<Service> unsupported = <Service>[
-        Service.mal,
         Service.kitsu,
         Service.simkl,
       ];
@@ -502,7 +519,7 @@ void main() {
       when(() => anilistAnime.deleteMediaListEntry(any(), any()))
           .thenAnswer((_) async => MediaListEntryModel.empty());
 
-      await animeFactory.deleteMediaListEntry(AnimeModel.empty(), userWith());
+      await animeFactory.deleteMediaListEntry(AnimeModel.empty().copyWith(id: 1), userWith());
 
       verify(() => anilistAnime.deleteMediaListEntry(any(), any())).called(1);
       verifyNever(() => anilistAnime.updateMediaListEntry(any(), any(), any()));
@@ -804,23 +821,6 @@ void main() {
   });
 
   group('MyAnimeList as the user provider (WP #156)', () {
-    MalUserModel malAccount({Service metadataService = Service.anilist}) {
-      return MalUserModel(
-        id: '34567890',
-        name: 'mal-tester',
-        settings: SettingsModel.empty().copyWith(
-          userService: Service.mal,
-          metadataService: metadataService,
-        ),
-        avatarImage: '',
-        bannerImage: '',
-        accessToken: 'stored-access',
-        refreshToken: 'stored-refresh',
-        accessTokenExpiresAt: '2099-01-01T00:00:00.000',
-        profileUrl: 'https://myanimelist.net/profile/mal-tester',
-      );
-    }
-
     Anime anilistRecord({int id = 170942, int idMal = 58514}) =>
         AnimeModel.empty().copyWith(id: id, idMal: idMal);
 
@@ -922,22 +922,15 @@ void main() {
       verifyNever(() => anilistAnime.getTrendingAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache')));
     });
 
-    test('metadataService=mal stays a metadata miss and never reaches the MAL tracker', () async {
+    test('metadataService=mal counts as a metadata provider (WP #166)', () async {
       expect(ProviderCapabilities.isUser(Service.mal), isTrue);
-      expect(ProviderCapabilities.isMetadata(Service.mal), isFalse);
+      expect(ProviderCapabilities.isMetadata(Service.mal), isTrue);
       expect(ProviderCapabilities.userProviders, <Service>[Service.anilist, Service.shikimori, Service.mal]);
-      expect(ProviderCapabilities.metadataProviders, <Service>[Service.anilist, Service.shikimori]);
-
-      final (bool ok, AnimeDetails details) = await animeFactory.getAnimeDetails(
-        anilistRecord(),
-        userWith(metadataService: Service.mal),
-      );
-
-      expect(ok, isFalse);
-      expect(details.mediaListEntry.status, AnimeDetailsModel.empty().mediaListEntry.status);
-      verifyNever(() => malAnime.getAnimeDetails(any(), any()));
-      verifyNever(() => anilistAnime.getAnimeDetails(any(), any()));
-      verifyNever(() => shikimoriAnime.getAnimeDetails(any(), any()));
+      expect(ProviderCapabilities.metadataProviders, <Service>[Service.anilist, Service.shikimori, Service.mal]);
+      expect(MangaRepositoryFactory.supportsMetadataService(Service.mal), isTrue,
+          reason: 'MAL serves manga metadata since WP #166');
+      expect(MangaRepositoryFactory.supportsMetadataService(Service.kitsu), isFalse);
+      expect(MangaRepositoryFactory.supportsMetadataService(Service.simkl), isFalse);
     });
 
 
@@ -1017,6 +1010,276 @@ void main() {
       verify(() => malUser.removeUser(user)).called(1);
       verifyNever(() => anilistUser.removeUser(any()));
       verifyNever(() => shikimoriUser.removeUser(any()));
+    });
+  });
+
+  group('MyAnimeList as the metadata provider (WP #166)', () {
+    Anime malRecord({int id = 58514}) => AnimeModel.empty().copyWith(id: id, idMal: id);
+
+    test('every anime browse read, the calendar and the covers reach the MyAnimeList repository', () async {
+      when(() => malAnime.getRecentlyReleasedAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => (true, <Anime>[AnimeModel.empty()]));
+      when(() => malAnime.getTrendingAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => (true, <Anime>[AnimeModel.empty()]));
+      when(() => malAnime.getPopularAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => (true, <Anime>[AnimeModel.empty()]));
+      when(() => malAnime.getRecentlyCompletedAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => (true, <Anime>[AnimeModel.empty()]));
+      when(() => malAnime.getUpcomingAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => (true, <Anime>[AnimeModel.empty()]));
+      when(() => malAnime.getCalendarReleases(any(), any()))
+          .thenAnswer((_) async => <String, List<Anime>>{'monday': <Anime>[AnimeModel.empty()]});
+      when(() => malAnime.getMediaCoverImages(any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => <String>['mal-cover']);
+
+      final MalUserModel user = malAccount(metadataService: Service.mal);
+      final (bool trendingOk, List<Anime> trending) = await animeFactory.getTrendingAnimes(1, user);
+      final (bool releasedOk, List<Anime> released) = await animeFactory.getRecentlyReleasedAnimes(1, user);
+      final (bool popularOk, List<Anime> popular) = await animeFactory.getPopularAnimes(1, user);
+      final (bool completedOk, List<Anime> completed) = await animeFactory.getRecentlyCompletedAnimes(1, user);
+      final (bool upcomingOk, List<Anime> upcoming) = await animeFactory.getUpcomingAnimes(1, user);
+      final Map<String, List<Anime>> calendar = await animeFactory.getCalendarReleases(1, user);
+      final List<String> covers = await animeFactory.getMediaCoverImages(user);
+
+      // The whole point of the routing: MAL answers, it is never an empty default.
+      expect(<bool>[trendingOk, releasedOk, popularOk, completedOk, upcomingOk], everyElement(isTrue));
+      expect(<List<Anime>>[trending, released, popular, completed, upcoming], everyElement(hasLength(1)));
+      expect(calendar.keys, <String>['monday']);
+      expect(covers, <String>['mal-cover']);
+
+      verify(() => malAnime.getTrendingAnimes(1, any(), ignoreCache: false)).called(1);
+      verify(() => malAnime.getRecentlyReleasedAnimes(1, any(), ignoreCache: false)).called(1);
+      verify(() => malAnime.getPopularAnimes(1, any(), ignoreCache: false)).called(1);
+      verify(() => malAnime.getRecentlyCompletedAnimes(1, any(), ignoreCache: false)).called(1);
+      verify(() => malAnime.getUpcomingAnimes(1, any(), ignoreCache: false)).called(1);
+      verify(() => malAnime.getCalendarReleases(1, any())).called(1);
+      verify(() => malAnime.getMediaCoverImages(any(), ignoreCache: false)).called(1);
+      verifyNever(() => shikimoriAnime.getTrendingAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache')));
+      verifyNever(() => shikimoriAnime.getCalendarReleases(any(), any()));
+      verifyNever(() => anilistAnime.getMediaCoverImages(any(), ignoreCache: any(named: 'ignoreCache')));
+      verifyNever(() => shikimoriAnime.getMediaCoverImages(any(), ignoreCache: any(named: 'ignoreCache')));
+    });
+
+    test('anime details, filters and advanced search reach the MyAnimeList repository', () async {
+      when(() => malAnime.getAnimeDetails(any(), any()))
+          .thenAnswer((_) async => (true, AnimeDetailsModel.empty()));
+      when(() => malAnime.getUserAnimeAdvancedSearchFilters(any()))
+          .thenAnswer((_) async => <String, (bool, List<String>)>{
+                'genres': (true, <String>['Action']),
+              });
+      when(() => malAnime.performAnimeAdvancedSearch(
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+          )).thenAnswer((_) async => <Anime>[AnimeModel.empty()]);
+
+      final MalUserModel user = malAccount(metadataService: Service.mal);
+      final (bool ok, AnimeDetails details) = await animeFactory.getAnimeDetails(malRecord(), user);
+      final Map<String, (bool, List<String>)> filters = await animeFactory.getUserAnimeAdvancedSearchFilters(user);
+      final List<Anime> results = await animeFactory.performAnimeAdvancedSearch(
+        'Frieren',
+        <String>['Action'],
+        null,
+        null,
+        null,
+        null,
+        'Score_Desc',
+        1,
+        user,
+      );
+
+      expect(ok, isTrue);
+      expect(details, isNotNull);
+      expect(filters['genres']!.$2, <String>['Action']);
+      expect(results, hasLength(1));
+      verify(() => malAnime.getAnimeDetails(any(), any())).called(1);
+      verify(() => malAnime.getUserAnimeAdvancedSearchFilters(any())).called(1);
+      verify(() => malAnime.performAnimeAdvancedSearch(
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+          )).called(1);
+      verifyNever(() => anilistAnime.getAnimeDetails(any(), any()));
+      verifyNever(() => shikimoriAnime.getAnimeDetails(any(), any()));
+      verifyNever(() => anilistAnime.getUserAnimeAdvancedSearchFilters(any()));
+      verifyNever(() => shikimoriAnime.getUserAnimeAdvancedSearchFilters(any()));
+    });
+
+    test('the details service parameter routes to MyAnimeList even when AniList is the metadata provider', () async {
+      // The details cubit forwards MediaIdService.detailsSource's `service`, so the
+      // branch has to honour Service.mal and not only settings.metadataService.
+      when(() => malAnime.getAnimeDetails(any(), any()))
+          .thenAnswer((_) async => (true, AnimeDetailsModel.empty()));
+
+      final (bool ok, AnimeDetails details) = await animeFactory.getAnimeDetails(
+        malRecord(),
+        userWith(metadataService: Service.anilist),
+        service: Service.mal,
+      );
+
+      expect(ok, isTrue);
+      expect(details, isNotNull);
+      verify(() => malAnime.getAnimeDetails(any(), any())).called(1);
+      verifyNever(() => anilistAnime.getAnimeDetails(any(), any()));
+      verifyNever(() => shikimoriAnime.getAnimeDetails(any(), any()));
+    });
+
+    test('every manga metadata read reaches the MyAnimeList repository', () async {
+      when(() => malManga.getTrendingMangas(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => (true, <Manga>[MangaModel.empty()]));
+      when(() => malManga.getPopularMangas(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => (true, <Manga>[MangaModel.empty()]));
+      when(() => malManga.getRecentlyCompletedMangas(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => (true, <Manga>[MangaModel.empty()]));
+      when(() => malManga.getUpcomingMangas(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => (true, <Manga>[MangaModel.empty()]));
+      when(() => malManga.getMangaDetails(any(), any()))
+          .thenAnswer((_) async => (true, MangaDetailsModel.empty()));
+      when(() => malManga.getUserMangaAdvancedSearchFilters(any()))
+          .thenAnswer((_) async => <String, (bool, List<String>)>{
+                'genres': (true, <String>['Shounen']),
+              });
+      when(() => malManga.performMangaAdvancedSearch(
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+          )).thenAnswer((_) async => <Manga>[MangaModel.empty()]);
+      when(() => malManga.getMediaCoverImages(any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => <String>['mal-manga-cover']);
+
+      final MalUserModel user = malAccount(metadataService: Service.mal);
+      final (bool trendingOk, List<Manga> trending) = await mangaFactory.getTrendingMangas(1, user);
+      final (bool popularOk, List<Manga> popular) = await mangaFactory.getPopularMangas(1, user);
+      final (bool completedOk, List<Manga> completed) = await mangaFactory.getRecentlyCompletedMangas(1, user);
+      final (bool upcomingOk, List<Manga> upcoming) = await mangaFactory.getUpcomingMangas(1, user);
+      final (bool detailsOk, MangaDetails details) = await mangaFactory.getMangaDetails(malMangaRecord(), user);
+      final Map<String, (bool, List<String>)> filters = await mangaFactory.getUserMangaAdvancedSearchFilters(user);
+      final List<Manga> results = await mangaFactory.performMangaAdvancedSearch(
+        'Berserk',
+        <String>['Shounen'],
+        null,
+        null,
+        null,
+        'Score_Desc',
+        1,
+        user,
+      );
+      final List<String> covers = await mangaFactory.getMediaCoverImages(user);
+
+      expect(<bool>[trendingOk, popularOk, completedOk, upcomingOk, detailsOk], everyElement(isTrue));
+      expect(<List<Manga>>[trending, popular, completed, upcoming], everyElement(hasLength(1)));
+      expect(details, isNotNull);
+      expect(filters['genres']!.$2, <String>['Shounen']);
+      expect(results, hasLength(1));
+      expect(covers, <String>['mal-manga-cover']);
+
+      verify(() => malManga.getTrendingMangas(1, any(), ignoreCache: false)).called(1);
+      verify(() => malManga.getPopularMangas(1, any(), ignoreCache: false)).called(1);
+      verify(() => malManga.getRecentlyCompletedMangas(1, any(), ignoreCache: false)).called(1);
+      verify(() => malManga.getUpcomingMangas(1, any(), ignoreCache: false)).called(1);
+      verify(() => malManga.getMangaDetails(any(), any())).called(1);
+      verify(() => malManga.getUserMangaAdvancedSearchFilters(any())).called(1);
+      verify(() => malManga.performMangaAdvancedSearch(
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+          )).called(1);
+      verify(() => malManga.getMediaCoverImages(any(), ignoreCache: false)).called(1);
+      verifyNever(() => shikimoriManga.getTrendingMangas(any(), any(), ignoreCache: any(named: 'ignoreCache')));
+      verifyNever(() => anilistManga.getTrendingMangas(any(), any(), ignoreCache: any(named: 'ignoreCache')));
+      verifyNever(() => shikimoriManga.getMangaDetails(any(), any()));
+      verifyNever(() => anilistManga.getMangaDetails(any(), any()));
+      verifyNever(() => shikimoriManga.getMediaCoverImages(any(), ignoreCache: any(named: 'ignoreCache')));
+      verifyNever(() => anilistManga.getMediaCoverImages(any(), ignoreCache: any(named: 'ignoreCache')));
+    });
+
+    test('the details service parameter routes manga details to MyAnimeList too', () async {
+      when(() => malManga.getMangaDetails(any(), any()))
+          .thenAnswer((_) async => (true, MangaDetailsModel.empty()));
+
+      final (bool ok, MangaDetails details) = await mangaFactory.getMangaDetails(
+        malMangaRecord(),
+        userWith(metadataService: Service.anilist),
+        service: Service.mal,
+      );
+
+      expect(ok, isTrue);
+      expect(details, isNotNull);
+      verify(() => malManga.getMangaDetails(any(), any())).called(1);
+      verifyNever(() => anilistManga.getMangaDetails(any(), any()));
+      verifyNever(() => shikimoriManga.getMangaDetails(any(), any()));
+    });
+  });
+
+  group('non-positive list ids are refused', () {
+    test('anime save and delete refuse 0 and -1 without sending anything', () async {
+      for (final int id in <int>[0, -1]) {
+        final Anime record = AnimeModel.empty().copyWith(id: id);
+        await expectLater(
+          animeFactory.updateMediaListEntry(
+            MediaListEntryModel.empty().copyWith(status: 'Current'),
+            record,
+            userWith(),
+          ),
+          throwsA(isA<MediaLinkUnresolvedException>()),
+        );
+        await expectLater(
+          animeFactory.deleteMediaListEntry(record, userWith()),
+          throwsA(isA<MediaLinkUnresolvedException>()),
+        );
+      }
+      verifyNever(() => anilistAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
+      verifyNever(() => anilistAnime.deleteMediaListEntry(any(), any()));
+      verifyNever(() => shikimoriAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
+      verifyNever(() => shikimoriAnime.deleteMediaListEntry(any(), any()));
+      verifyNever(() => malAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
+      verifyNever(() => malAnime.deleteMediaListEntry(any(), any()));
+    });
+
+    test('manga save and delete refuse 0 and -1 without sending anything', () async {
+      for (final int id in <int>[0, -1]) {
+        final Manga record = MangaModel.empty().copyWith(id: id);
+        await expectLater(
+          mangaFactory.updateMediaListEntry(
+            MediaListEntryModel.empty().copyWith(status: 'Current'),
+            record,
+            userWith(),
+          ),
+          throwsA(isA<MediaLinkUnresolvedException>()),
+        );
+        await expectLater(
+          mangaFactory.deleteMediaListEntry(record, userWith()),
+          throwsA(isA<MediaLinkUnresolvedException>()),
+        );
+      }
+      verifyNever(() => anilistManga.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
+      verifyNever(() => anilistManga.deleteMediaListEntry(any(), any()));
+      verifyNever(() => shikimoriManga.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
+      verifyNever(() => shikimoriManga.deleteMediaListEntry(any(), any()));
+      verifyNever(() => malManga.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
+      verifyNever(() => malManga.deleteMediaListEntry(any(), any()));
     });
   });
 }

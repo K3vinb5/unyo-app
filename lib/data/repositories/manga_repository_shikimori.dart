@@ -323,8 +323,8 @@ class MangaRepositoryShikimori with RepositoryMixin implements MangaRepository {
     );
   }
 
-  /// The explicit delete route (WP #167); the rate service deletes an empty
-  /// status, which only this path may pass down.
+  /// The explicit delete route (WP #167): delegates to the rate service's
+  /// deleteEntry; a save with an empty status is refused, never deleted.
   @override
   Future<MediaListEntry> deleteMediaListEntry(Manga selectedManga, User loggedUser) async {
     _logger.i("Removing Media List Entry of ${selectedManga.title.userPreferred} on Shikimori");

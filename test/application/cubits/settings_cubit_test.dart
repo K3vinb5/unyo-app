@@ -394,6 +394,73 @@ void main() {
       await pumpEventQueue();
     }
 
+    MalUserModel malUser() => MalUserModel(
+      id: '56789',
+      name: 'tester',
+      settings: SettingsModel.empty().copyWith(userService: Service.mal),
+      avatarImage: '',
+      bannerImage: '',
+      accessToken: 'access-token',
+      refreshToken: 'stored-refresh',
+      accessTokenExpiresAt: '2099-01-01T00:00:00.000',
+      profileUrl: '',
+    );
+
+    ShikimoriUserModel shikimoriUser() => ShikimoriUserModel(
+      id: '123',
+      name: 'shiki',
+      settings: SettingsModel.empty().copyWith(userService: Service.shikimori),
+      avatarImage: '',
+      bannerImage: '',
+      accessToken: 'access',
+      refreshToken: 'refresh',
+      accessTokenExpiresAt: '',
+      profileUrl: '',
+    );
+
+    group('SettingsCubit metadata service switch (review item 11)', () {
+      Future<void> switchAndBack(User user, String label) async {
+        final SettingsCubit cubit = deps.cubit<SettingsCubit>();
+        addTearDown(cubit.close);
+        await signIn(cubit, user);
+
+        await cubit.updateMediaMetadataService('Mal');
+        final User afterMal =
+            verify(() => userRepository.updateUserInfo(captureAny())).captured.single as User;
+        expect(afterMal.settings.metadataService, Service.mal,
+            reason: '$label account keeps the MAL setting');
+        expect(deps.responseCacheScope.revision, 1,
+            reason: 'switching to MAL scopes out the cached pages');
+        verify(() => reloadNotifier.emitReload(ReloadType.newMetadataService)).called(1);
+
+        await cubit.updateMediaMetadataService('Anilist');
+        final List<User> saved =
+            verify(() => userRepository.updateUserInfo(captureAny())).captured.cast<User>();
+        expect(saved.last.settings.metadataService, Service.anilist,
+            reason: '$label account switches back cleanly');
+        expect(
+          saved.last.settings.userService,
+          user.settings.userService,
+          reason: 'the user provider must not change with the metadata service',
+        );
+        expect(deps.responseCacheScope.revision, 2,
+            reason: 'switching back refreshes the cached pages again');
+        verify(() => reloadNotifier.emitReload(ReloadType.newMetadataService)).called(1);
+      }
+
+      test('AniList account switches metadata to MAL and back', () async {
+        await switchAndBack(Fixtures.anilistUser(), 'AniList');
+      });
+
+      test('Shikimori account switches metadata to MAL and back', () async {
+        await switchAndBack(shikimoriUser(), 'Shikimori');
+      });
+
+      test('MAL account switches metadata to MAL and back', () async {
+        await switchAndBack(malUser(), 'MAL');
+      });
+    });
+
     blocTest<SettingsCubit, SettingsState>(
       'follows the user the notifier publishes',
       build: () => deps.cubit<SettingsCubit>(),

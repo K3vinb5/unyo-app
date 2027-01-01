@@ -5,6 +5,7 @@ import 'package:unyo_lib/aniyomi_bridge.dart';
 import 'package:unyo/core/services/account/account_unlink_service.dart';
 import 'package:unyo/core/services/api/graphql/graphql_service.dart';
 import 'package:unyo/core/services/api/mal/mal_auth_service.dart';
+import 'package:unyo/core/services/api/mal/mal_metadata_service.dart';
 import 'package:unyo/core/services/api/mal/mal_rate_limiter.dart';
 import 'package:unyo/core/services/api/mal/mal_user_rate_service.dart';
 import 'package:unyo/core/services/api/shikimori/shikimori_auth_service.dart';
@@ -137,6 +138,8 @@ class MockMalRateLimiter extends Mock implements MalRateLimiter {}
 class MockMalAuthService extends Mock implements MalAuthService {}
 
 class MockMalUserRateService extends Mock implements MalUserRateService {}
+
+class MockMalMetadataService extends Mock implements MalMetadataService {}
 
 class MockAppEffectHandler extends Mock implements AppEffectHandler {}
 

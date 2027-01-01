@@ -513,6 +513,86 @@ void main() {
       );
       expect(http.requests, isEmpty);
     });
+
+    test('anime: a score edit on a rewatching rate keeps rewatching', () async {
+      http.getQueue = <Object>[
+        <Map<String, dynamic>>[
+          rateJson(id: 16, status: 'rewatching', episodes: 2, score: 0, volumes: 0, rewatches: 1),
+        ],
+      ];
+      http.rate = rateJson(id: 16, status: 'rewatching', episodes: 2, score: 8, volumes: 0, rewatches: 1);
+
+      await service.updateEntry(
+        user: userWith(),
+        targetId: 15,
+        target: ShikimoriUserRateTarget.anime,
+        entry: entry(progress: 2, score: 8, repeat: 1, status: 'Current'),
+      );
+
+      final RecordedRequest update = http.requests.last;
+      expect(update.method, 'PATCH');
+      expect(update.body!['user_rate']['status'], 'rewatching');
+    });
+
+    test('anime: watching an episode during a rewatch keeps rewatching', () async {
+      http.getQueue = <Object>[
+        <Map<String, dynamic>>[
+          rateJson(id: 16, status: 'rewatching', episodes: 2, score: 0, volumes: 0, rewatches: 1),
+        ],
+      ];
+      http.rate = rateJson(id: 16, status: 'rewatching', episodes: 3, score: 0, volumes: 0, rewatches: 1);
+
+      await service.updateEntry(
+        user: userWith(),
+        targetId: 15,
+        target: ShikimoriUserRateTarget.anime,
+        entry: entry(progress: 3, score: 0, repeat: 1, status: 'Current'),
+      );
+
+      final RecordedRequest write = http.requests.last;
+      expect(write.method, 'POST');
+      expect(write.url, '${config.shikimoriUserRatesEndpoint}/16/increment');
+    });
+
+    test('manga: a score edit on a rereading rate keeps rewatching', () async {
+      http.getQueue = <Object>[
+        <Map<String, dynamic>>[
+          rateJson(id: 17, status: 'rewatching', chapters: 4, volumes: 1, score: 0, rewatches: 1),
+        ],
+      ];
+      http.rate = rateJson(id: 17, status: 'rewatching', chapters: 4, volumes: 1, score: 8, rewatches: 1);
+
+      await service.updateEntry(
+        user: userWith(),
+        targetId: 15,
+        target: ShikimoriUserRateTarget.manga,
+        entry: entry(progress: 4, progressVolumes: 1, score: 8, repeat: 1, status: 'Current'),
+      );
+
+      final RecordedRequest update = http.requests.last;
+      expect(update.method, 'PATCH');
+      expect(update.body!['user_rate']['status'], 'rewatching');
+    });
+
+    test('manga: reading a chapter during a reread keeps rewatching', () async {
+      http.getQueue = <Object>[
+        <Map<String, dynamic>>[
+          rateJson(id: 17, status: 'rewatching', chapters: 4, volumes: 1, score: 0, rewatches: 1),
+        ],
+      ];
+      http.rate = rateJson(id: 17, status: 'rewatching', chapters: 5, volumes: 1, score: 0, rewatches: 1);
+
+      await service.updateEntry(
+        user: userWith(),
+        targetId: 15,
+        target: ShikimoriUserRateTarget.manga,
+        entry: entry(progress: 5, progressVolumes: 1, score: 0, repeat: 1, status: 'Current'),
+      );
+
+      final RecordedRequest write = http.requests.last;
+      expect(write.method, 'POST');
+      expect(write.url, '${config.shikimoriUserRatesEndpoint}/17/increment');
+    });
   });
 
   group('deleteEntry', () {

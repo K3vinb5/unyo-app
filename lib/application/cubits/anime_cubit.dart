@@ -14,6 +14,7 @@ import 'package:unyo/core/notification/anime_genres_notifier.dart';
 import 'package:unyo/core/notification/anime_notifier.dart';
 import 'package:unyo/core/notification/media_list_notifier.dart';
 import 'package:unyo/core/notification/reload/reload_type.dart';
+import 'package:unyo/core/enums/service.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/services/api/http/http_exception.dart';
 import 'package:unyo/domain/repositories/anime_repository.dart';
@@ -44,8 +45,7 @@ class AnimeCubit extends Cubit<AnimeState> with EffectMixin<AnimeState> {
     this._selectedAnimeAdvancedSearchGenresFilters,
     this._selectedMediaListNotifier,
     this._reloadNotifier,
-  )
-    : super(
+  ) : super(
         AnimeState(
           recentlyReleased: (false, []),
           popular: (false, []),
@@ -88,7 +88,9 @@ class AnimeCubit extends Cubit<AnimeState> with EffectMixin<AnimeState> {
         emit(state.copyWith(userLoaded: true, isLoading: false));
       }
     });
-    _reloadSubscription = _reloadNotifier.reloadStream.listen((reloadType) async {
+    _reloadSubscription = _reloadNotifier.reloadStream.listen((
+      reloadType,
+    ) async {
       if (reloadType != ReloadType.newMetadataService) {
         return;
       }
@@ -126,6 +128,7 @@ class AnimeCubit extends Cubit<AnimeState> with EffectMixin<AnimeState> {
         await _fetchAll(ignoreCache: providerSwitch);
         providerSwitch = _queuedProviderSwitch;
       } while (_refreshQueued);
+      if (!isClosed) emit(state.copyWith(isLoading: false));
     } finally {
       _refreshInFlight = false;
     }
@@ -149,8 +152,44 @@ class AnimeCubit extends Cubit<AnimeState> with EffectMixin<AnimeState> {
         popular: (false, []),
         upcoming: (false, []),
         banners: [],
+        recentlyReleasedFailed: false,
+        trendingFailed: false,
+        recentlyCompletedFailed: false,
+        popularFailed: false,
+        upcomingFailed: false,
+        isLoading: true,
       ),
     );
+  }
+
+  Future<void> retryRecentlyReleased() async {
+    final User loggedUser = state.loggedUser;
+    emit(state.copyWith(recentlyReleasedFailed: false));
+    await _fetchRecentlyReleased(1, loggedUser, ignoreCache: true);
+  }
+
+  Future<void> retryTrending() async {
+    final User loggedUser = state.loggedUser;
+    emit(state.copyWith(trendingFailed: false));
+    await _fetchTrending(1, loggedUser, ignoreCache: true);
+  }
+
+  Future<void> retryRecentlyCompleted() async {
+    final User loggedUser = state.loggedUser;
+    emit(state.copyWith(recentlyCompletedFailed: false));
+    await _fetchRecentlyCompleted(1, loggedUser, ignoreCache: true);
+  }
+
+  Future<void> retryPopular() async {
+    final User loggedUser = state.loggedUser;
+    emit(state.copyWith(popularFailed: false));
+    await _fetchPopular(1, loggedUser, ignoreCache: true);
+  }
+
+  Future<void> retryUpcoming() async {
+    final User loggedUser = state.loggedUser;
+    emit(state.copyWith(upcomingFailed: false));
+    await _fetchUpcoming(1, loggedUser, ignoreCache: true);
   }
 
   void navigateToCalendar(BuildContext context) {
@@ -171,19 +210,42 @@ class AnimeCubit extends Cubit<AnimeState> with EffectMixin<AnimeState> {
     pushRouteEffect(path: "/animedetails");
   }
 
-  Future<void> _fetchRecentlyReleased(int page, User loggedUser, {bool ignoreCache = false}) async {
+  Future<void> _fetchRecentlyReleased(
+    int page,
+    User loggedUser, {
+    bool ignoreCache = false,
+  }) async {
+    final Service requestedService = loggedUser.settings.metadataService;
     try {
       _logger.i("Fetching recently released anime");
       (bool, List<Anime>) recentlyReleased = await _animeRepository
-          .getRecentlyReleasedAnimes(page, loggedUser, ignoreCache: ignoreCache);
-      emit(state.copyWith(recentlyReleased: recentlyReleased));
+          .getRecentlyReleasedAnimes(
+            page,
+            loggedUser,
+            ignoreCache: ignoreCache,
+          );
+      if (isClosed ||
+          state.loggedUser.settings.metadataService != requestedService)
+        return;
+      emit(
+        state.copyWith(
+          recentlyReleased: recentlyReleased,
+          recentlyReleasedFailed: !recentlyReleased.$1,
+        ),
+      );
     } on HttpServerException catch (e, stackTrace) {
+      if (!isClosed &&
+          state.loggedUser.settings.metadataService == requestedService)
+        emit(state.copyWith(recentlyReleasedFailed: true));
       handleError(
         "Failed to fetch recently released anime:",
         responseBody: e.message,
         stackTrace: stackTrace,
       );
     } catch (e, stackTrace) {
+      if (!isClosed &&
+          state.loggedUser.settings.metadataService == requestedService)
+        emit(state.copyWith(recentlyReleasedFailed: true));
       handleError(
         "Failed to fetch recently released anime $e",
         stackTrace: stackTrace,
@@ -191,64 +253,132 @@ class AnimeCubit extends Cubit<AnimeState> with EffectMixin<AnimeState> {
     }
   }
 
-  Future<void> _fetchTrending(int page, User loggedUser, {bool ignoreCache = false}) async {
+  Future<void> _fetchTrending(
+    int page,
+    User loggedUser, {
+    bool ignoreCache = false,
+  }) async {
+    final Service requestedService = loggedUser.settings.metadataService;
     try {
       _logger.i("Fetching trending anime");
-      (bool, List<Anime>) trending = await _animeRepository
-          .getTrendingAnimes(page, loggedUser, ignoreCache: ignoreCache);
-      emit(state.copyWith(trending: trending));
-      if (page == 1) {
-        List<Anime> banners = trending.$2.where((anime) => anime.bannerImage != "").toList();
-        emit(
-          state.copyWith(
-            banners: banners.sublist(
-              0,
-              banners.length > 20 ? 20 : banners.length,
-            ),
-          ),
-        );
-      }
+      (bool, List<Anime>) trending = await _animeRepository.getTrendingAnimes(
+        page,
+        loggedUser,
+        ignoreCache: ignoreCache,
+      );
+      if (isClosed ||
+          state.loggedUser.settings.metadataService != requestedService)
+        return;
+      // The home carousel prefers titles that ship a real banner: a cover is
+      // only the fallback when the provider has no banners at all (MAL/Jikan
+      // v4 always answers `bannerImage: ''`), and the carousel paints that
+      // fallback as a contained poster, never a stretched banner.
+      final List<Anime> withBanners = trending.$2
+          .where((Anime anime) => anime.bannerImage.isNotEmpty)
+          .toList();
+      final List<Anime> heroCandidates = withBanners.isNotEmpty
+          ? withBanners
+          : trending.$2
+                .where((Anime anime) => anime.coverImage.isNotEmpty)
+                .toList();
+      final List<Anime> banners = heroCandidates.sublist(
+        0,
+        heroCandidates.length > 20 ? 20 : heroCandidates.length,
+      );
+      emit(
+        state.copyWith(
+          trending: trending,
+          trendingFailed: !trending.$1,
+          banners: page == 1 && trending.$1 ? banners : state.banners,
+        ),
+      );
     } on HttpServerException catch (e, stackTrace) {
+      if (!isClosed &&
+          state.loggedUser.settings.metadataService == requestedService)
+        emit(state.copyWith(trendingFailed: true));
       handleError(
         "Failed to fetch trending anime:",
         responseBody: e.message,
         stackTrace: stackTrace,
       );
     } catch (e, stackTrace) {
+      if (!isClosed &&
+          state.loggedUser.settings.metadataService == requestedService)
+        emit(state.copyWith(trendingFailed: true));
       handleError("Failed to fetch trending anime $e", stackTrace: stackTrace);
     }
   }
 
-  Future<void> _fetchPopular(int page, User loggedUser, {bool ignoreCache = false}) async {
+  Future<void> _fetchPopular(
+    int page,
+    User loggedUser, {
+    bool ignoreCache = false,
+  }) async {
+    final Service requestedService = loggedUser.settings.metadataService;
     try {
       _logger.i("Fetching popular anime");
-      (bool, List<Anime>) popular = await _animeRepository
-          .getPopularAnimes(page, loggedUser, ignoreCache: ignoreCache);
-      emit(state.copyWith(popular: popular));
+      (bool, List<Anime>) popular = await _animeRepository.getPopularAnimes(
+        page,
+        loggedUser,
+        ignoreCache: ignoreCache,
+      );
+      if (isClosed ||
+          state.loggedUser.settings.metadataService != requestedService)
+        return;
+      emit(state.copyWith(popular: popular, popularFailed: !popular.$1));
     } on HttpServerException catch (e, stackTrace) {
+      if (!isClosed &&
+          state.loggedUser.settings.metadataService == requestedService)
+        emit(state.copyWith(popularFailed: true));
       handleError(
         "Failed to fetch popular anime:",
         responseBody: e.message,
         stackTrace: stackTrace,
       );
     } catch (e, stackTrace) {
+      if (!isClosed &&
+          state.loggedUser.settings.metadataService == requestedService)
+        emit(state.copyWith(popularFailed: true));
       handleError("Failed to fetch popular anime $e", stackTrace: stackTrace);
     }
   }
 
-  Future<void> _fetchRecentlyCompleted(int page, User loggedUser, {bool ignoreCache = false}) async {
+  Future<void> _fetchRecentlyCompleted(
+    int page,
+    User loggedUser, {
+    bool ignoreCache = false,
+  }) async {
+    final Service requestedService = loggedUser.settings.metadataService;
     try {
       _logger.i("Fetching recently completed anime");
       (bool, List<Anime>) recentlyCompleted = await _animeRepository
-          .getRecentlyCompletedAnimes(page, loggedUser, ignoreCache: ignoreCache);
-      emit(state.copyWith(recentlyCompleted: recentlyCompleted));
+          .getRecentlyCompletedAnimes(
+            page,
+            loggedUser,
+            ignoreCache: ignoreCache,
+          );
+      if (isClosed ||
+          state.loggedUser.settings.metadataService != requestedService)
+        return;
+      emit(
+        state.copyWith(
+          recentlyCompleted: recentlyCompleted,
+          recentlyCompletedFailed: !recentlyCompleted.$1,
+        ),
+      );
     } on HttpServerException catch (e, stackTrace) {
+      if (!isClosed &&
+          state.loggedUser.settings.metadataService == requestedService)
+        emit(state.copyWith(recentlyCompletedFailed: true));
       handleError(
         "Failed to fetch recently completed anime:",
         responseBody: e.message,
         stackTrace: stackTrace,
       );
     } catch (e, stackTrace) {
+      if (!isClosed &&
+          state.loggedUser.settings.metadataService == requestedService)
+        emit(state.copyWith(recentlyCompletedFailed: true));
       handleError(
         "Failed to fetch recently completed anime $e",
         stackTrace: stackTrace,
@@ -256,19 +386,36 @@ class AnimeCubit extends Cubit<AnimeState> with EffectMixin<AnimeState> {
     }
   }
 
-  Future<void> _fetchUpcoming(int page, User loggedUser, {bool ignoreCache = false}) async {
+  Future<void> _fetchUpcoming(
+    int page,
+    User loggedUser, {
+    bool ignoreCache = false,
+  }) async {
+    final Service requestedService = loggedUser.settings.metadataService;
     try {
       _logger.i("Fetching upcoming anime");
-      (bool, List<Anime>) upcoming = await _animeRepository
-          .getUpcomingAnimes(page, loggedUser, ignoreCache: ignoreCache);
-      emit(state.copyWith(upcoming: upcoming));
+      (bool, List<Anime>) upcoming = await _animeRepository.getUpcomingAnimes(
+        page,
+        loggedUser,
+        ignoreCache: ignoreCache,
+      );
+      if (isClosed ||
+          state.loggedUser.settings.metadataService != requestedService)
+        return;
+      emit(state.copyWith(upcoming: upcoming, upcomingFailed: !upcoming.$1));
     } on HttpServerException catch (e, stackTrace) {
+      if (!isClosed &&
+          state.loggedUser.settings.metadataService == requestedService)
+        emit(state.copyWith(upcomingFailed: true));
       handleError(
         "Failed to fetch upcoming anime:",
         responseBody: e.message,
         stackTrace: stackTrace,
       );
     } catch (e, stackTrace) {
+      if (!isClosed &&
+          state.loggedUser.settings.metadataService == requestedService)
+        emit(state.copyWith(upcomingFailed: true));
       handleError("Failed to fetch upcoming anime $e", stackTrace: stackTrace);
     }
   }

@@ -414,8 +414,8 @@ class AnimeRepositoryShikimori with RepositoryMixin implements AnimeRepository {
     );
   }
 
-  /// The explicit delete route (WP #167): the rate service already deletes on
-  /// an empty status, so removal reuses it while the save path refuses one.
+  /// The explicit delete route (WP #167): delegates to the rate service's
+  /// deleteEntry; the save path refuses an empty status instead of deleting.
   @override
   Future<MediaListEntry> deleteMediaListEntry(Anime selectedAnime, User loggedUser) async {
     _logger.i("Removing Media List Entry of ${selectedAnime.title.userPreferred} on Shikimori");

@@ -5,6 +5,7 @@ import 'package:unyo_lib/aniyomi_bridge.dart';
 import 'package:unyo/core/services/account/account_unlink_service.dart';
 import 'package:unyo/core/services/api/graphql/graphql_service.dart';
 import 'package:unyo/core/services/api/mal/mal_auth_service.dart';
+import 'package:unyo/core/services/api/mal/mal_metadata_service.dart';
 import 'package:unyo/core/services/api/mal/mal_rate_limiter.dart';
 import 'package:unyo/core/services/api/mal/mal_user_rate_service.dart';
 import 'package:unyo/core/services/api/shikimori/shikimori_auth_service.dart';
@@ -403,6 +404,7 @@ class TestDeps {
     _registry.registerSingleton<MalRateLimiter>(MockMalRateLimiter());
     _registry.registerSingleton<MalAuthService>(MockMalAuthService());
     _registry.registerSingleton<MalUserRateService>(MockMalUserRateService());
+    _registry.registerSingleton<MalMetadataService>(MockMalMetadataService());
     _registry.registerSingleton<AppEffectHandler>(MockAppEffectHandler());
     _registry.registerSingleton<AniyomiBridge>(MockAniyomiBridge());
     _registry.registerSingleton<TorrentService>(MockTorrentService());

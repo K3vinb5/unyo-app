@@ -138,12 +138,12 @@ void main() {
   });
 
   group('MediaMappingRepositoryAnizip', () {
-    test('a throwing http service is a mapping miss, not an exception', () async {
+    test('a network failure is surfaced, not turned into a mapping miss', () async {
       final ThrowingHttpService http = ThrowingHttpService(HttpNetworkException());
       sl.registerSingleton<HttpService>(http);
       final MediaMappingRepositoryAnizip repository = MediaMappingRepositoryAnizip();
 
-      expect(await repository.malIdForAnilistId(170942), isNull);
+      await expectLater(repository.malIdForAnilistId(170942), throwsA(isA<HttpNetworkException>()));
       expect(http.calls, 1);
     });
 
@@ -156,8 +156,17 @@ void main() {
       expect(http.calls, 1);
     });
 
-    test('a non-2xx response is a mapping miss', () async {
+    test('a 5xx response is surfaced, not turned into a mapping miss', () async {
       final StatusHttpService http = StatusHttpService(503);
+      sl.registerSingleton<HttpService>(http);
+      final MediaMappingRepositoryAnizip repository = MediaMappingRepositoryAnizip();
+
+      await expectLater(repository.malIdForAnilistId(170942), throwsA(isA<HttpServerException>()));
+      expect(http.calls, 1);
+    });
+
+    test('a 404 is a real mapping miss and stays null', () async {
+      final StatusHttpService http = StatusHttpService(404);
       sl.registerSingleton<HttpService>(http);
       final MediaMappingRepositoryAnizip repository = MediaMappingRepositoryAnizip();
 
@@ -218,11 +227,14 @@ void main() {
       expect(await MediaMappingRepositoryAnizip().anilistIdForMalId(58514), isNull);
     });
 
-    test('anizip outage in the MAL to AniList direction is a miss too', () async {
+    test('anizip outage in the MAL to AniList direction is surfaced too', () async {
       final ThrowingHttpService http = ThrowingHttpService(HttpNetworkException());
       sl.registerSingleton<HttpService>(http);
 
-      expect(await MediaMappingRepositoryAnizip().anilistIdForMalId(58514), isNull);
+      await expectLater(
+        MediaMappingRepositoryAnizip().anilistIdForMalId(58514),
+        throwsA(isA<HttpNetworkException>()),
+      );
       expect(http.calls, 1);
     });
 

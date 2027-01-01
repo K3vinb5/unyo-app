@@ -19,7 +19,8 @@ import 'package:unyo/domain/entities/media/anime.dart';
 import 'package:unyo/domain/entities/list/media_list.dart';
 import 'package:unyo/domain/entities/user/user.dart';
 
-class CalendarCubit extends Cubit<CalendarState> with EffectMixin<CalendarState> {
+class CalendarCubit extends Cubit<CalendarState>
+    with EffectMixin<CalendarState> {
   final Logger _logger = sl<Logger>();
   final AnimeRepository _animeRepository;
   final UserNotifier _loggedUserNotifier;
@@ -27,8 +28,18 @@ class CalendarCubit extends Cubit<CalendarState> with EffectMixin<CalendarState>
   final MediaListNotifier _selectedMediaListNotifier;
   late StreamSubscription<User> _loggedUserSubscription;
 
-  CalendarCubit(this._animeRepository, this._loggedUserNotifier, this._selectedAnimeNotifier, this._selectedMediaListNotifier)
-    : super(CalendarState(animeCalendarReleases: {}, loggedUser: UserModel.empty(), isLoading: true)) {
+  CalendarCubit(
+    this._animeRepository,
+    this._loggedUserNotifier,
+    this._selectedAnimeNotifier,
+    this._selectedMediaListNotifier,
+  ) : super(
+        CalendarState(
+          animeCalendarReleases: {},
+          loggedUser: UserModel.empty(),
+          isLoading: true,
+        ),
+      ) {
     _init();
   }
 
@@ -50,7 +61,9 @@ class CalendarCubit extends Cubit<CalendarState> with EffectMixin<CalendarState>
   Logger get logger => _logger;
 
   void _init() async {
-    _loggedUserSubscription = _loggedUserNotifier.userStream.listen((loggedUser) {
+    _loggedUserSubscription = _loggedUserNotifier.userStream.listen((
+      loggedUser,
+    ) {
       emit(state.copyWith(loggedUser: loggedUser));
       _getCalendarEvents(loggedUser);
     });
@@ -68,16 +81,36 @@ class CalendarCubit extends Cubit<CalendarState> with EffectMixin<CalendarState>
     // close();
   }
 
+  Future<void> retry() async {
+    if (isClosed) return;
+    final User loggedUser = state.loggedUser;
+    emit(state.copyWith(failed: false, isLoading: true));
+    await _getCalendarEvents(loggedUser);
+  }
+
   Future<void> _getCalendarEvents(User loggedUser) async {
     try {
       _logger.i("Fetching calendar releases");
-      Map<String, List<Anime>> animeCalendarReleases = await _animeRepository.getCalendarReleases(1, loggedUser);
+      Map<String, List<Anime>> animeCalendarReleases = await _animeRepository
+          .getCalendarReleases(1, loggedUser);
+      if (isClosed) return;
       emit(
         state.copyWith(
           animeCalendarReleases: animeCalendarReleases,
+          failed: false,
         ),
       );
+    } on CalendarFetchException catch (e, stackTrace) {
+      if (isClosed) return;
+      _logger.w(
+        "Calendar read failed part-way: ${e.message}",
+        error: e,
+        stackTrace: stackTrace,
+      );
+      emit(state.copyWith(animeCalendarReleases: e.partial, failed: true));
     } catch (e, stackTrace) {
+      if (isClosed) return;
+      emit(state.copyWith(failed: true));
       handleError("Error fetching user info: $e", stackTrace: stackTrace);
     } finally {
       if (!isClosed) {

@@ -16,6 +16,7 @@ import 'package:unyo/presentation/widgets/skeleton/skeletons.dart';
 import 'package:unyo/presentation/widgets/styled/media_card.dart';
 import 'package:unyo/presentation/widgets/text/texts.dart';
 import 'package:unyo/presentation/widgets/text/media_title_text.dart';
+import 'package:unyo/presentation/widgets/styled/catalogue_error_retry.dart';
 
 @RoutePage()
 class CalendarScreen extends StatelessWidget {
@@ -78,7 +79,7 @@ class _CalendarViewState extends State<_CalendarView>
             const SizedBox(height: 15),
             SizedBox(
               width: double.infinity,
-              height: 50,
+              height: 70,
               child: Row(
                 children: [
                   const SizedBox(width: 5),
@@ -113,6 +114,11 @@ class _CalendarViewState extends State<_CalendarView>
               ),
             ),
             const SizedBox(height: 20),
+            if (state.failed)
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: 15.0.w),
+                child: CatalogueErrorRetry(compact: true, onRetry: () => context.read<CalendarCubit>().retry()),
+              ),
             SizedBox(
               width: double.infinity,
               height: 50,
@@ -152,8 +158,7 @@ class _CalendarViewState extends State<_CalendarView>
                 ),
               ),
             ),
-            SizedBox(
-              height: 1.sh - 135,
+            Expanded(
               child: Padding(
                 padding: EdgeInsets.only(
                   left: 15.0.w,

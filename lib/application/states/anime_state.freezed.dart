@@ -14,7 +14,7 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$AnimeState {
 
- (bool, List<Anime>) get recentlyReleased; (bool, List<Anime>) get trending; (bool, List<Anime>) get recentlyCompleted; (bool, List<Anime>) get popular; (bool, List<Anime>) get upcoming; List<Anime> get banners; User get loggedUser; bool get isLoading; bool get selectionDialogLoading; bool get userLoaded; List<AppEffect> get effects;
+ (bool, List<Anime>) get recentlyReleased; (bool, List<Anime>) get trending; (bool, List<Anime>) get recentlyCompleted; (bool, List<Anime>) get popular; (bool, List<Anime>) get upcoming; List<Anime> get banners; User get loggedUser; bool get isLoading; bool get selectionDialogLoading; bool get userLoaded; bool get recentlyReleasedFailed; bool get trendingFailed; bool get recentlyCompletedFailed; bool get popularFailed; bool get upcomingFailed; List<AppEffect> get effects;
 /// Create a copy of AnimeState
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -25,16 +25,16 @@ $AnimeStateCopyWith<AnimeState> get copyWith => _$AnimeStateCopyWithImpl<AnimeSt
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is AnimeState&&(identical(other.recentlyReleased, recentlyReleased) || other.recentlyReleased == recentlyReleased)&&(identical(other.trending, trending) || other.trending == trending)&&(identical(other.recentlyCompleted, recentlyCompleted) || other.recentlyCompleted == recentlyCompleted)&&(identical(other.popular, popular) || other.popular == popular)&&(identical(other.upcoming, upcoming) || other.upcoming == upcoming)&&const DeepCollectionEquality().equals(other.banners, banners)&&(identical(other.loggedUser, loggedUser) || other.loggedUser == loggedUser)&&(identical(other.isLoading, isLoading) || other.isLoading == isLoading)&&(identical(other.selectionDialogLoading, selectionDialogLoading) || other.selectionDialogLoading == selectionDialogLoading)&&(identical(other.userLoaded, userLoaded) || other.userLoaded == userLoaded)&&const DeepCollectionEquality().equals(other.effects, effects));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is AnimeState&&(identical(other.recentlyReleased, recentlyReleased) || other.recentlyReleased == recentlyReleased)&&(identical(other.trending, trending) || other.trending == trending)&&(identical(other.recentlyCompleted, recentlyCompleted) || other.recentlyCompleted == recentlyCompleted)&&(identical(other.popular, popular) || other.popular == popular)&&(identical(other.upcoming, upcoming) || other.upcoming == upcoming)&&const DeepCollectionEquality().equals(other.banners, banners)&&(identical(other.loggedUser, loggedUser) || other.loggedUser == loggedUser)&&(identical(other.isLoading, isLoading) || other.isLoading == isLoading)&&(identical(other.selectionDialogLoading, selectionDialogLoading) || other.selectionDialogLoading == selectionDialogLoading)&&(identical(other.userLoaded, userLoaded) || other.userLoaded == userLoaded)&&(identical(other.recentlyReleasedFailed, recentlyReleasedFailed) || other.recentlyReleasedFailed == recentlyReleasedFailed)&&(identical(other.trendingFailed, trendingFailed) || other.trendingFailed == trendingFailed)&&(identical(other.recentlyCompletedFailed, recentlyCompletedFailed) || other.recentlyCompletedFailed == recentlyCompletedFailed)&&(identical(other.popularFailed, popularFailed) || other.popularFailed == popularFailed)&&(identical(other.upcomingFailed, upcomingFailed) || other.upcomingFailed == upcomingFailed)&&const DeepCollectionEquality().equals(other.effects, effects));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,recentlyReleased,trending,recentlyCompleted,popular,upcoming,const DeepCollectionEquality().hash(banners),loggedUser,isLoading,selectionDialogLoading,userLoaded,const DeepCollectionEquality().hash(effects));
+int get hashCode => Object.hash(runtimeType,recentlyReleased,trending,recentlyCompleted,popular,upcoming,const DeepCollectionEquality().hash(banners),loggedUser,isLoading,selectionDialogLoading,userLoaded,recentlyReleasedFailed,trendingFailed,recentlyCompletedFailed,popularFailed,upcomingFailed,const DeepCollectionEquality().hash(effects));
 
 @override
 String toString() {
-  return 'AnimeState(recentlyReleased: $recentlyReleased, trending: $trending, recentlyCompleted: $recentlyCompleted, popular: $popular, upcoming: $upcoming, banners: $banners, loggedUser: $loggedUser, isLoading: $isLoading, selectionDialogLoading: $selectionDialogLoading, userLoaded: $userLoaded, effects: $effects)';
+  return 'AnimeState(recentlyReleased: $recentlyReleased, trending: $trending, recentlyCompleted: $recentlyCompleted, popular: $popular, upcoming: $upcoming, banners: $banners, loggedUser: $loggedUser, isLoading: $isLoading, selectionDialogLoading: $selectionDialogLoading, userLoaded: $userLoaded, recentlyReleasedFailed: $recentlyReleasedFailed, trendingFailed: $trendingFailed, recentlyCompletedFailed: $recentlyCompletedFailed, popularFailed: $popularFailed, upcomingFailed: $upcomingFailed, effects: $effects)';
 }
 
 
@@ -45,7 +45,7 @@ abstract mixin class $AnimeStateCopyWith<$Res>  {
   factory $AnimeStateCopyWith(AnimeState value, $Res Function(AnimeState) _then) = _$AnimeStateCopyWithImpl;
 @useResult
 $Res call({
- (bool, List<Anime>) recentlyReleased, (bool, List<Anime>) trending, (bool, List<Anime>) recentlyCompleted, (bool, List<Anime>) popular, (bool, List<Anime>) upcoming, List<Anime> banners, User loggedUser, bool isLoading, bool selectionDialogLoading, bool userLoaded, List<AppEffect> effects
+ (bool, List<Anime>) recentlyReleased, (bool, List<Anime>) trending, (bool, List<Anime>) recentlyCompleted, (bool, List<Anime>) popular, (bool, List<Anime>) upcoming, List<Anime> banners, User loggedUser, bool isLoading, bool selectionDialogLoading, bool userLoaded, bool recentlyReleasedFailed, bool trendingFailed, bool recentlyCompletedFailed, bool popularFailed, bool upcomingFailed, List<AppEffect> effects
 });
 
 
@@ -62,7 +62,7 @@ class _$AnimeStateCopyWithImpl<$Res>
 
 /// Create a copy of AnimeState
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? recentlyReleased = null,Object? trending = null,Object? recentlyCompleted = null,Object? popular = null,Object? upcoming = null,Object? banners = null,Object? loggedUser = null,Object? isLoading = null,Object? selectionDialogLoading = null,Object? userLoaded = null,Object? effects = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? recentlyReleased = null,Object? trending = null,Object? recentlyCompleted = null,Object? popular = null,Object? upcoming = null,Object? banners = null,Object? loggedUser = null,Object? isLoading = null,Object? selectionDialogLoading = null,Object? userLoaded = null,Object? recentlyReleasedFailed = null,Object? trendingFailed = null,Object? recentlyCompletedFailed = null,Object? popularFailed = null,Object? upcomingFailed = null,Object? effects = null,}) {
   return _then(_self.copyWith(
 recentlyReleased: null == recentlyReleased ? _self.recentlyReleased : recentlyReleased // ignore: cast_nullable_to_non_nullable
 as (bool, List<Anime>),trending: null == trending ? _self.trending : trending // ignore: cast_nullable_to_non_nullable
@@ -74,6 +74,11 @@ as List<Anime>,loggedUser: null == loggedUser ? _self.loggedUser : loggedUser //
 as User,isLoading: null == isLoading ? _self.isLoading : isLoading // ignore: cast_nullable_to_non_nullable
 as bool,selectionDialogLoading: null == selectionDialogLoading ? _self.selectionDialogLoading : selectionDialogLoading // ignore: cast_nullable_to_non_nullable
 as bool,userLoaded: null == userLoaded ? _self.userLoaded : userLoaded // ignore: cast_nullable_to_non_nullable
+as bool,recentlyReleasedFailed: null == recentlyReleasedFailed ? _self.recentlyReleasedFailed : recentlyReleasedFailed // ignore: cast_nullable_to_non_nullable
+as bool,trendingFailed: null == trendingFailed ? _self.trendingFailed : trendingFailed // ignore: cast_nullable_to_non_nullable
+as bool,recentlyCompletedFailed: null == recentlyCompletedFailed ? _self.recentlyCompletedFailed : recentlyCompletedFailed // ignore: cast_nullable_to_non_nullable
+as bool,popularFailed: null == popularFailed ? _self.popularFailed : popularFailed // ignore: cast_nullable_to_non_nullable
+as bool,upcomingFailed: null == upcomingFailed ? _self.upcomingFailed : upcomingFailed // ignore: cast_nullable_to_non_nullable
 as bool,effects: null == effects ? _self.effects : effects // ignore: cast_nullable_to_non_nullable
 as List<AppEffect>,
   ));
@@ -160,10 +165,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( (bool, List<Anime>) recentlyReleased,  (bool, List<Anime>) trending,  (bool, List<Anime>) recentlyCompleted,  (bool, List<Anime>) popular,  (bool, List<Anime>) upcoming,  List<Anime> banners,  User loggedUser,  bool isLoading,  bool selectionDialogLoading,  bool userLoaded,  List<AppEffect> effects)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( (bool, List<Anime>) recentlyReleased,  (bool, List<Anime>) trending,  (bool, List<Anime>) recentlyCompleted,  (bool, List<Anime>) popular,  (bool, List<Anime>) upcoming,  List<Anime> banners,  User loggedUser,  bool isLoading,  bool selectionDialogLoading,  bool userLoaded,  bool recentlyReleasedFailed,  bool trendingFailed,  bool recentlyCompletedFailed,  bool popularFailed,  bool upcomingFailed,  List<AppEffect> effects)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _AnimeState() when $default != null:
-return $default(_that.recentlyReleased,_that.trending,_that.recentlyCompleted,_that.popular,_that.upcoming,_that.banners,_that.loggedUser,_that.isLoading,_that.selectionDialogLoading,_that.userLoaded,_that.effects);case _:
+return $default(_that.recentlyReleased,_that.trending,_that.recentlyCompleted,_that.popular,_that.upcoming,_that.banners,_that.loggedUser,_that.isLoading,_that.selectionDialogLoading,_that.userLoaded,_that.recentlyReleasedFailed,_that.trendingFailed,_that.recentlyCompletedFailed,_that.popularFailed,_that.upcomingFailed,_that.effects);case _:
   return orElse();
 
 }
@@ -181,10 +186,10 @@ return $default(_that.recentlyReleased,_that.trending,_that.recentlyCompleted,_t
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( (bool, List<Anime>) recentlyReleased,  (bool, List<Anime>) trending,  (bool, List<Anime>) recentlyCompleted,  (bool, List<Anime>) popular,  (bool, List<Anime>) upcoming,  List<Anime> banners,  User loggedUser,  bool isLoading,  bool selectionDialogLoading,  bool userLoaded,  List<AppEffect> effects)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( (bool, List<Anime>) recentlyReleased,  (bool, List<Anime>) trending,  (bool, List<Anime>) recentlyCompleted,  (bool, List<Anime>) popular,  (bool, List<Anime>) upcoming,  List<Anime> banners,  User loggedUser,  bool isLoading,  bool selectionDialogLoading,  bool userLoaded,  bool recentlyReleasedFailed,  bool trendingFailed,  bool recentlyCompletedFailed,  bool popularFailed,  bool upcomingFailed,  List<AppEffect> effects)  $default,) {final _that = this;
 switch (_that) {
 case _AnimeState():
-return $default(_that.recentlyReleased,_that.trending,_that.recentlyCompleted,_that.popular,_that.upcoming,_that.banners,_that.loggedUser,_that.isLoading,_that.selectionDialogLoading,_that.userLoaded,_that.effects);case _:
+return $default(_that.recentlyReleased,_that.trending,_that.recentlyCompleted,_that.popular,_that.upcoming,_that.banners,_that.loggedUser,_that.isLoading,_that.selectionDialogLoading,_that.userLoaded,_that.recentlyReleasedFailed,_that.trendingFailed,_that.recentlyCompletedFailed,_that.popularFailed,_that.upcomingFailed,_that.effects);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -201,10 +206,10 @@ return $default(_that.recentlyReleased,_that.trending,_that.recentlyCompleted,_t
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( (bool, List<Anime>) recentlyReleased,  (bool, List<Anime>) trending,  (bool, List<Anime>) recentlyCompleted,  (bool, List<Anime>) popular,  (bool, List<Anime>) upcoming,  List<Anime> banners,  User loggedUser,  bool isLoading,  bool selectionDialogLoading,  bool userLoaded,  List<AppEffect> effects)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( (bool, List<Anime>) recentlyReleased,  (bool, List<Anime>) trending,  (bool, List<Anime>) recentlyCompleted,  (bool, List<Anime>) popular,  (bool, List<Anime>) upcoming,  List<Anime> banners,  User loggedUser,  bool isLoading,  bool selectionDialogLoading,  bool userLoaded,  bool recentlyReleasedFailed,  bool trendingFailed,  bool recentlyCompletedFailed,  bool popularFailed,  bool upcomingFailed,  List<AppEffect> effects)?  $default,) {final _that = this;
 switch (_that) {
 case _AnimeState() when $default != null:
-return $default(_that.recentlyReleased,_that.trending,_that.recentlyCompleted,_that.popular,_that.upcoming,_that.banners,_that.loggedUser,_that.isLoading,_that.selectionDialogLoading,_that.userLoaded,_that.effects);case _:
+return $default(_that.recentlyReleased,_that.trending,_that.recentlyCompleted,_that.popular,_that.upcoming,_that.banners,_that.loggedUser,_that.isLoading,_that.selectionDialogLoading,_that.userLoaded,_that.recentlyReleasedFailed,_that.trendingFailed,_that.recentlyCompletedFailed,_that.popularFailed,_that.upcomingFailed,_that.effects);case _:
   return null;
 
 }
@@ -216,7 +221,7 @@ return $default(_that.recentlyReleased,_that.trending,_that.recentlyCompleted,_t
 
 
 class _AnimeState extends AnimeState {
-  const _AnimeState({required this.recentlyReleased, required this.trending, required this.recentlyCompleted, required this.popular, required this.upcoming, required final  List<Anime> banners, required this.loggedUser, required this.isLoading, required this.selectionDialogLoading, required this.userLoaded, final  List<AppEffect> effects = const <AppEffect>[]}): _banners = banners,_effects = effects,super._();
+  const _AnimeState({required this.recentlyReleased, required this.trending, required this.recentlyCompleted, required this.popular, required this.upcoming, required final  List<Anime> banners, required this.loggedUser, required this.isLoading, required this.selectionDialogLoading, required this.userLoaded, this.recentlyReleasedFailed = false, this.trendingFailed = false, this.recentlyCompletedFailed = false, this.popularFailed = false, this.upcomingFailed = false, final  List<AppEffect> effects = const <AppEffect>[]}): _banners = banners,_effects = effects,super._();
   
 
 @override final  (bool, List<Anime>) recentlyReleased;
@@ -235,6 +240,11 @@ class _AnimeState extends AnimeState {
 @override final  bool isLoading;
 @override final  bool selectionDialogLoading;
 @override final  bool userLoaded;
+@override@JsonKey() final  bool recentlyReleasedFailed;
+@override@JsonKey() final  bool trendingFailed;
+@override@JsonKey() final  bool recentlyCompletedFailed;
+@override@JsonKey() final  bool popularFailed;
+@override@JsonKey() final  bool upcomingFailed;
  final  List<AppEffect> _effects;
 @override@JsonKey() List<AppEffect> get effects {
   if (_effects is EqualUnmodifiableListView) return _effects;
@@ -253,16 +263,16 @@ _$AnimeStateCopyWith<_AnimeState> get copyWith => __$AnimeStateCopyWithImpl<_Ani
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _AnimeState&&(identical(other.recentlyReleased, recentlyReleased) || other.recentlyReleased == recentlyReleased)&&(identical(other.trending, trending) || other.trending == trending)&&(identical(other.recentlyCompleted, recentlyCompleted) || other.recentlyCompleted == recentlyCompleted)&&(identical(other.popular, popular) || other.popular == popular)&&(identical(other.upcoming, upcoming) || other.upcoming == upcoming)&&const DeepCollectionEquality().equals(other._banners, _banners)&&(identical(other.loggedUser, loggedUser) || other.loggedUser == loggedUser)&&(identical(other.isLoading, isLoading) || other.isLoading == isLoading)&&(identical(other.selectionDialogLoading, selectionDialogLoading) || other.selectionDialogLoading == selectionDialogLoading)&&(identical(other.userLoaded, userLoaded) || other.userLoaded == userLoaded)&&const DeepCollectionEquality().equals(other._effects, _effects));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _AnimeState&&(identical(other.recentlyReleased, recentlyReleased) || other.recentlyReleased == recentlyReleased)&&(identical(other.trending, trending) || other.trending == trending)&&(identical(other.recentlyCompleted, recentlyCompleted) || other.recentlyCompleted == recentlyCompleted)&&(identical(other.popular, popular) || other.popular == popular)&&(identical(other.upcoming, upcoming) || other.upcoming == upcoming)&&const DeepCollectionEquality().equals(other._banners, _banners)&&(identical(other.loggedUser, loggedUser) || other.loggedUser == loggedUser)&&(identical(other.isLoading, isLoading) || other.isLoading == isLoading)&&(identical(other.selectionDialogLoading, selectionDialogLoading) || other.selectionDialogLoading == selectionDialogLoading)&&(identical(other.userLoaded, userLoaded) || other.userLoaded == userLoaded)&&(identical(other.recentlyReleasedFailed, recentlyReleasedFailed) || other.recentlyReleasedFailed == recentlyReleasedFailed)&&(identical(other.trendingFailed, trendingFailed) || other.trendingFailed == trendingFailed)&&(identical(other.recentlyCompletedFailed, recentlyCompletedFailed) || other.recentlyCompletedFailed == recentlyCompletedFailed)&&(identical(other.popularFailed, popularFailed) || other.popularFailed == popularFailed)&&(identical(other.upcomingFailed, upcomingFailed) || other.upcomingFailed == upcomingFailed)&&const DeepCollectionEquality().equals(other._effects, _effects));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,recentlyReleased,trending,recentlyCompleted,popular,upcoming,const DeepCollectionEquality().hash(_banners),loggedUser,isLoading,selectionDialogLoading,userLoaded,const DeepCollectionEquality().hash(_effects));
+int get hashCode => Object.hash(runtimeType,recentlyReleased,trending,recentlyCompleted,popular,upcoming,const DeepCollectionEquality().hash(_banners),loggedUser,isLoading,selectionDialogLoading,userLoaded,recentlyReleasedFailed,trendingFailed,recentlyCompletedFailed,popularFailed,upcomingFailed,const DeepCollectionEquality().hash(_effects));
 
 @override
 String toString() {
-  return 'AnimeState(recentlyReleased: $recentlyReleased, trending: $trending, recentlyCompleted: $recentlyCompleted, popular: $popular, upcoming: $upcoming, banners: $banners, loggedUser: $loggedUser, isLoading: $isLoading, selectionDialogLoading: $selectionDialogLoading, userLoaded: $userLoaded, effects: $effects)';
+  return 'AnimeState(recentlyReleased: $recentlyReleased, trending: $trending, recentlyCompleted: $recentlyCompleted, popular: $popular, upcoming: $upcoming, banners: $banners, loggedUser: $loggedUser, isLoading: $isLoading, selectionDialogLoading: $selectionDialogLoading, userLoaded: $userLoaded, recentlyReleasedFailed: $recentlyReleasedFailed, trendingFailed: $trendingFailed, recentlyCompletedFailed: $recentlyCompletedFailed, popularFailed: $popularFailed, upcomingFailed: $upcomingFailed, effects: $effects)';
 }
 
 
@@ -273,7 +283,7 @@ abstract mixin class _$AnimeStateCopyWith<$Res> implements $AnimeStateCopyWith<$
   factory _$AnimeStateCopyWith(_AnimeState value, $Res Function(_AnimeState) _then) = __$AnimeStateCopyWithImpl;
 @override @useResult
 $Res call({
- (bool, List<Anime>) recentlyReleased, (bool, List<Anime>) trending, (bool, List<Anime>) recentlyCompleted, (bool, List<Anime>) popular, (bool, List<Anime>) upcoming, List<Anime> banners, User loggedUser, bool isLoading, bool selectionDialogLoading, bool userLoaded, List<AppEffect> effects
+ (bool, List<Anime>) recentlyReleased, (bool, List<Anime>) trending, (bool, List<Anime>) recentlyCompleted, (bool, List<Anime>) popular, (bool, List<Anime>) upcoming, List<Anime> banners, User loggedUser, bool isLoading, bool selectionDialogLoading, bool userLoaded, bool recentlyReleasedFailed, bool trendingFailed, bool recentlyCompletedFailed, bool popularFailed, bool upcomingFailed, List<AppEffect> effects
 });
 
 
@@ -290,7 +300,7 @@ class __$AnimeStateCopyWithImpl<$Res>
 
 /// Create a copy of AnimeState
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? recentlyReleased = null,Object? trending = null,Object? recentlyCompleted = null,Object? popular = null,Object? upcoming = null,Object? banners = null,Object? loggedUser = null,Object? isLoading = null,Object? selectionDialogLoading = null,Object? userLoaded = null,Object? effects = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? recentlyReleased = null,Object? trending = null,Object? recentlyCompleted = null,Object? popular = null,Object? upcoming = null,Object? banners = null,Object? loggedUser = null,Object? isLoading = null,Object? selectionDialogLoading = null,Object? userLoaded = null,Object? recentlyReleasedFailed = null,Object? trendingFailed = null,Object? recentlyCompletedFailed = null,Object? popularFailed = null,Object? upcomingFailed = null,Object? effects = null,}) {
   return _then(_AnimeState(
 recentlyReleased: null == recentlyReleased ? _self.recentlyReleased : recentlyReleased // ignore: cast_nullable_to_non_nullable
 as (bool, List<Anime>),trending: null == trending ? _self.trending : trending // ignore: cast_nullable_to_non_nullable
@@ -302,6 +312,11 @@ as List<Anime>,loggedUser: null == loggedUser ? _self.loggedUser : loggedUser //
 as User,isLoading: null == isLoading ? _self.isLoading : isLoading // ignore: cast_nullable_to_non_nullable
 as bool,selectionDialogLoading: null == selectionDialogLoading ? _self.selectionDialogLoading : selectionDialogLoading // ignore: cast_nullable_to_non_nullable
 as bool,userLoaded: null == userLoaded ? _self.userLoaded : userLoaded // ignore: cast_nullable_to_non_nullable
+as bool,recentlyReleasedFailed: null == recentlyReleasedFailed ? _self.recentlyReleasedFailed : recentlyReleasedFailed // ignore: cast_nullable_to_non_nullable
+as bool,trendingFailed: null == trendingFailed ? _self.trendingFailed : trendingFailed // ignore: cast_nullable_to_non_nullable
+as bool,recentlyCompletedFailed: null == recentlyCompletedFailed ? _self.recentlyCompletedFailed : recentlyCompletedFailed // ignore: cast_nullable_to_non_nullable
+as bool,popularFailed: null == popularFailed ? _self.popularFailed : popularFailed // ignore: cast_nullable_to_non_nullable
+as bool,upcomingFailed: null == upcomingFailed ? _self.upcomingFailed : upcomingFailed // ignore: cast_nullable_to_non_nullable
 as bool,effects: null == effects ? _self._effects : effects // ignore: cast_nullable_to_non_nullable
 as List<AppEffect>,
   ));

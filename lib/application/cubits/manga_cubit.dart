@@ -43,8 +43,7 @@ class MangaCubit extends Cubit<MangaState> with EffectMixin<MangaState> {
     this._selectedMangaAdvancedSearchGenresFilters,
     this._selectedMediaListNotifier,
     this._reloadNotifier,
-  )
-    : super(
+  ) : super(
         MangaState(
           trending: (false, []),
           popular: (false, []),
@@ -85,7 +84,9 @@ class MangaCubit extends Cubit<MangaState> with EffectMixin<MangaState> {
         emit(state.copyWith(userLoaded: true, isLoading: false));
       }
     });
-    _reloadSubscription = _reloadNotifier.reloadStream.listen((reloadType) async {
+    _reloadSubscription = _reloadNotifier.reloadStream.listen((
+      reloadType,
+    ) async {
       if (reloadType != ReloadType.newMetadataService) {
         return;
       }
@@ -123,6 +124,7 @@ class MangaCubit extends Cubit<MangaState> with EffectMixin<MangaState> {
         await _fetchAll(ignoreCache: providerSwitch);
         providerSwitch = _queuedProviderSwitch;
       } while (_refreshQueued);
+      if (!isClosed) emit(state.copyWith(isLoading: false));
     } finally {
       _refreshInFlight = false;
     }
@@ -141,6 +143,10 @@ class MangaCubit extends Cubit<MangaState> with EffectMixin<MangaState> {
           popular: (true, []),
           upcoming: (true, []),
           banners: [],
+          trendingFailed: false,
+          recentlyCompletedFailed: false,
+          popularFailed: false,
+          upcomingFailed: false,
         ),
       );
       return;
@@ -160,8 +166,37 @@ class MangaCubit extends Cubit<MangaState> with EffectMixin<MangaState> {
         popular: (false, []),
         upcoming: (false, []),
         banners: [],
+        trendingFailed: false,
+        recentlyCompletedFailed: false,
+        popularFailed: false,
+        upcomingFailed: false,
+        isLoading: true,
       ),
     );
+  }
+
+  Future<void> retryTrending() async {
+    final User loggedUser = state.loggedUser;
+    emit(state.copyWith(trendingFailed: false));
+    await _fetchTrending(1, loggedUser, ignoreCache: true);
+  }
+
+  Future<void> retryRecentlyCompleted() async {
+    final User loggedUser = state.loggedUser;
+    emit(state.copyWith(recentlyCompletedFailed: false));
+    await _fetchRecentlyCompleted(1, loggedUser, ignoreCache: true);
+  }
+
+  Future<void> retryPopular() async {
+    final User loggedUser = state.loggedUser;
+    emit(state.copyWith(popularFailed: false));
+    await _fetchPopular(1, loggedUser, ignoreCache: true);
+  }
+
+  Future<void> retryUpcoming() async {
+    final User loggedUser = state.loggedUser;
+    emit(state.copyWith(upcomingFailed: false));
+    await _fetchUpcoming(1, loggedUser, ignoreCache: true);
   }
 
   void navigateToAdvancedSearch(BuildContext context) {
@@ -177,45 +212,101 @@ class MangaCubit extends Cubit<MangaState> with EffectMixin<MangaState> {
     pushRouteEffect(path: "/mangadetails");
   }
 
-  Future<void> _fetchTrending(int page, User loggedUser, {bool ignoreCache = false}) async {
+  Future<void> _fetchTrending(
+    int page,
+    User loggedUser, {
+    bool ignoreCache = false,
+  }) async {
+    final Service requestedService = loggedUser.settings.metadataService;
     try {
       _logger.i("Fetching trending manga");
-      (bool, List<Manga>) trending = await _mangaRepository
-          .getTrendingMangas(page, loggedUser, ignoreCache: ignoreCache);
-      emit(state.copyWith(trending: trending));
-      if (page == 1) {
-        emit(
-          state.copyWith(
-            banners:
-                trending.$2
-                    .where((manga) => manga.bannerImage != "")
-                    .toList(),
-          ),
-        );
-      }
+      (bool, List<Manga>) trending = await _mangaRepository.getTrendingMangas(
+        page,
+        loggedUser,
+        ignoreCache: ignoreCache,
+      );
+      if (isClosed ||
+          state.loggedUser.settings.metadataService != requestedService)
+        return;
+      // The home carousel prefers titles that ship a real banner: a cover is
+      // only the fallback when the provider has no banners at all (MAL/Jikan
+      // v4 always answers `bannerImage: ''`), and the carousel paints that
+      // fallback as a contained poster, never a stretched banner.
+      final List<Manga> withBanners = trending.$2
+          .where((Manga manga) => manga.bannerImage.isNotEmpty)
+          .toList();
+      final List<Manga> heroCandidates = withBanners.isNotEmpty
+          ? withBanners
+          : trending.$2
+                .where((Manga manga) => manga.coverImage.isNotEmpty)
+                .toList();
+      emit(
+        state.copyWith(
+          trending: trending,
+          trendingFailed: !trending.$1,
+          banners: page == 1 && trending.$1 ? heroCandidates : state.banners,
+        ),
+      );
     } catch (e, stackTrace) {
+      if (!isClosed &&
+          state.loggedUser.settings.metadataService == requestedService)
+        emit(state.copyWith(trendingFailed: true));
       handleError("Failed to fetch trending manga $e", stackTrace: stackTrace);
     }
   }
 
-  Future<void> _fetchPopular(int page, User loggedUser, {bool ignoreCache = false}) async {
+  Future<void> _fetchPopular(
+    int page,
+    User loggedUser, {
+    bool ignoreCache = false,
+  }) async {
+    final Service requestedService = loggedUser.settings.metadataService;
     try {
       _logger.i("Fetching popular manga");
-      (bool, List<Manga>) popular = await _mangaRepository
-          .getPopularMangas(page, loggedUser, ignoreCache: ignoreCache);
-      emit(state.copyWith(popular: popular));
+      (bool, List<Manga>) popular = await _mangaRepository.getPopularMangas(
+        page,
+        loggedUser,
+        ignoreCache: ignoreCache,
+      );
+      if (isClosed ||
+          state.loggedUser.settings.metadataService != requestedService)
+        return;
+      emit(state.copyWith(popular: popular, popularFailed: !popular.$1));
     } catch (e, stackTrace) {
+      if (!isClosed &&
+          state.loggedUser.settings.metadataService == requestedService)
+        emit(state.copyWith(popularFailed: true));
       handleError("Failed to fetch popular manga $e", stackTrace: stackTrace);
     }
   }
 
-  Future<void> _fetchRecentlyCompleted(int page, User loggedUser, {bool ignoreCache = false}) async {
+  Future<void> _fetchRecentlyCompleted(
+    int page,
+    User loggedUser, {
+    bool ignoreCache = false,
+  }) async {
+    final Service requestedService = loggedUser.settings.metadataService;
     try {
       _logger.i("Fetching recently completed manga");
       (bool, List<Manga>) recentlyCompleted = await _mangaRepository
-          .getRecentlyCompletedMangas(page, loggedUser, ignoreCache: ignoreCache);
-      emit(state.copyWith(recentlyCompleted: recentlyCompleted));
+          .getRecentlyCompletedMangas(
+            page,
+            loggedUser,
+            ignoreCache: ignoreCache,
+          );
+      if (isClosed ||
+          state.loggedUser.settings.metadataService != requestedService)
+        return;
+      emit(
+        state.copyWith(
+          recentlyCompleted: recentlyCompleted,
+          recentlyCompletedFailed: !recentlyCompleted.$1,
+        ),
+      );
     } catch (e, stackTrace) {
+      if (!isClosed &&
+          state.loggedUser.settings.metadataService == requestedService)
+        emit(state.copyWith(recentlyCompletedFailed: true));
       handleError(
         "Failed to fetch recently completed manga $e",
         stackTrace: stackTrace,
@@ -223,13 +314,27 @@ class MangaCubit extends Cubit<MangaState> with EffectMixin<MangaState> {
     }
   }
 
-  Future<void> _fetchUpcoming(int page, User loggedUser, {bool ignoreCache = false}) async {
+  Future<void> _fetchUpcoming(
+    int page,
+    User loggedUser, {
+    bool ignoreCache = false,
+  }) async {
+    final Service requestedService = loggedUser.settings.metadataService;
     try {
       _logger.i("Fetching upcoming manga");
-      (bool, List<Manga>) upcoming = await _mangaRepository
-          .getUpcomingMangas(page, loggedUser, ignoreCache: ignoreCache);
-      emit(state.copyWith(upcoming: upcoming));
+      (bool, List<Manga>) upcoming = await _mangaRepository.getUpcomingMangas(
+        page,
+        loggedUser,
+        ignoreCache: ignoreCache,
+      );
+      if (isClosed ||
+          state.loggedUser.settings.metadataService != requestedService)
+        return;
+      emit(state.copyWith(upcoming: upcoming, upcomingFailed: !upcoming.$1));
     } catch (e, stackTrace) {
+      if (!isClosed &&
+          state.loggedUser.settings.metadataService == requestedService)
+        emit(state.copyWith(upcomingFailed: true));
       handleError("Failed to fetch upcoming manga $e", stackTrace: stackTrace);
     }
   }

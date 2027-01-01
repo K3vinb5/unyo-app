@@ -22,7 +22,8 @@ import 'package:unyo/domain/repositories/manga_repository.dart';
 /// [supportsMetadataService] is the single routing table deciding support:
 /// - [Service.anilist] → delegates to [MangaRepositoryAnilist]
 /// - [Service.shikimori] → delegates to [MangaRepositoryShikimori]
-/// - All other services → returns safe empty defaults
+/// - [Service.mal] → delegates to [MangaRepositoryMal]
+/// - Kitsu/Simkl → returns safe empty defaults
 class MangaRepositoryFactory implements MangaRepository {
   final MangaRepositoryAnilist _mangaRepositoryAnilist = sl<MangaRepositoryAnilist>();
   final MangaRepositoryShikimori _mangaRepositoryShikimori = sl<MangaRepositoryShikimori>();
@@ -39,8 +40,8 @@ class MangaRepositoryFactory implements MangaRepository {
     switch (service) {
       case Service.anilist:
       case Service.shikimori:
-        return true;
       case Service.mal:
+        return true;
       case Service.kitsu:
       case Service.simkl:
         return false;
@@ -72,6 +73,12 @@ class MangaRepositoryFactory implements MangaRepository {
           ignoreCache: ignoreCache,
         );
       case Service.mal:
+        _logger.i("Fetching MyAnimeList trending mangas");
+        return _mangaRepositoryMal.getTrendingMangas(
+          page,
+          loggedUser,
+          ignoreCache: ignoreCache,
+        );
       case Service.kitsu:
       case Service.simkl:
         return (false, <Manga>[]);
@@ -103,6 +110,12 @@ class MangaRepositoryFactory implements MangaRepository {
           ignoreCache: ignoreCache,
         );
       case Service.mal:
+        _logger.i("Fetching MyAnimeList popular mangas");
+        return _mangaRepositoryMal.getPopularMangas(
+          page,
+          loggedUser,
+          ignoreCache: ignoreCache,
+        );
       case Service.kitsu:
       case Service.simkl:
         return (false, <Manga>[]);
@@ -134,6 +147,12 @@ class MangaRepositoryFactory implements MangaRepository {
           ignoreCache: ignoreCache,
         );
       case Service.mal:
+        _logger.i("Fetching MyAnimeList recently completed mangas");
+        return _mangaRepositoryMal.getRecentlyCompletedMangas(
+          page,
+          loggedUser,
+          ignoreCache: ignoreCache,
+        );
       case Service.kitsu:
       case Service.simkl:
         return (false, <Manga>[]);
@@ -165,6 +184,12 @@ class MangaRepositoryFactory implements MangaRepository {
           ignoreCache: ignoreCache,
         );
       case Service.mal:
+        _logger.i("Fetching MyAnimeList upcoming mangas");
+        return _mangaRepositoryMal.getUpcomingMangas(
+          page,
+          loggedUser,
+          ignoreCache: ignoreCache,
+        );
       case Service.kitsu:
       case Service.simkl:
         return (false, <Manga>[]);
@@ -203,6 +228,8 @@ class MangaRepositoryFactory implements MangaRepository {
         _logger.i("Fetching Manga Details from Shikimori for ${selectedManga.title.userPreferred}");
         return _mangaRepositoryShikimori.getMangaDetails(selectedManga, loggedUser);
       case Service.mal:
+        _logger.i("Fetching Manga Details from MyAnimeList for ${selectedManga.title.userPreferred}");
+        return _mangaRepositoryMal.getMangaDetails(selectedManga, loggedUser);
       case Service.kitsu:
       case Service.simkl:
         return (false, MangaDetailsModel.empty());
@@ -215,8 +242,10 @@ class MangaRepositoryFactory implements MangaRepository {
       case Service.shikimori:
         _logger.i("Fetching Shikimori manga advanced search filters");
         return _mangaRepositoryShikimori.getUserMangaAdvancedSearchFilters(loggedUser);
-      case Service.anilist:
       case Service.mal:
+        _logger.i("Fetching MyAnimeList manga advanced search filters");
+        return _mangaRepositoryMal.getUserMangaAdvancedSearchFilters(loggedUser);
+      case Service.anilist:
       case Service.kitsu:
       case Service.simkl:
         _logger.i("Fetching Anilist manga advanced search filters");
@@ -262,6 +291,16 @@ class MangaRepositoryFactory implements MangaRepository {
           loggedUser,
         );
       case Service.mal:
+        return _mangaRepositoryMal.performMangaAdvancedSearch(
+          query,
+          selectedGenres,
+          selectedFormat,
+          selectedCountry,
+          selectedAiringStatus,
+          sort,
+          page,
+          loggedUser,
+        );
       case Service.simkl:
       case Service.kitsu:
         return [];
@@ -288,14 +327,19 @@ class MangaRepositoryFactory implements MangaRepository {
           ignoreCache: ignoreCache,
         );
       case Service.mal:
+        _logger.i("Fetching Media Cover Images from MyAnimeList");
+        return _mangaRepositoryMal.getMediaCoverImages(
+          loggedUser,
+          ignoreCache: ignoreCache,
+        );
       case Service.kitsu:
       case Service.simkl:
         return [];
     }
   }
 
-  /// Writes the viewer's manga entry (WP #167), and removes it when
-  /// [newMediaListEntry] carries no status.
+  /// Writes the viewer's manga entry (WP #167). A draft carrying no status is
+  /// refused — a save never deletes; removal is [deleteMediaListEntry]'s job.
   ///
   /// Writes only ever go to the user provider, and only to a record that
   /// already carries that provider's native id: manga has no MAL-pivot chain
@@ -352,7 +396,7 @@ class MangaRepositoryFactory implements MangaRepository {
   /// Whether [selectedManga] carries enough identity to address [userService]'s
   /// list: its own provider's native id, or (for MAL only) a positive `idMal`.
   bool _isAddressableForUserProvider(Manga selectedManga, Service userService) {
-    if (MediaProvenance.ofManga(selectedManga) == userService) return true;
+    if (MediaProvenance.ofManga(selectedManga) == userService) return selectedManga.id > 0;
     return MediaIdService.mangaNativeIdFromRecord(selectedManga, userService) != null;
   }
 

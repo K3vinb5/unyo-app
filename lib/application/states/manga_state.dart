@@ -19,6 +19,10 @@ abstract class MangaState with _$MangaState implements HasEffects{
     required User loggedUser,
     required bool isLoading,
     @Default(true) bool metadataServiceSupported,
+    @Default(false) bool trendingFailed,
+    @Default(false) bool recentlyCompletedFailed,
+    @Default(false) bool popularFailed,
+    @Default(false) bool upcomingFailed,
     @Default(<AppEffect>[]) List<AppEffect> effects,
     required bool userLoaded,
   }) = _MangaState;
