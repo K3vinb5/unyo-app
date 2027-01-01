@@ -8,8 +8,11 @@ import 'package:unyo/application/states/extensions_state.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:unyo/core/di/locator.dart';
 import 'package:unyo/core/enums/extension_type.dart';
+import 'package:unyo/core/notification/reload/reload_notifier.dart';
+import 'package:unyo/core/notification/reload/reload_type.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/services/api/http/http_exception.dart';
+import 'package:unyo/core/services/extensions/extension_identity.dart';
 import 'package:unyo/domain/entities/extension/extension.dart';
 import 'package:unyo/domain/entities/user/user.dart';
 import 'package:unyo/domain/repositories/extension_repository.dart';
@@ -24,10 +27,17 @@ class ExtensionsCubit extends Cubit<ExtensionsState> with EffectMixin<Extensions
 
   // Notifiers
   final UserNotifier _loggedUserNotifier;
+  final ReloadNotifier? _reloadNotifier;
   late StreamSubscription<User> _loggedUserSubscription;
+  StreamSubscription<ReloadType>? _reloadSubscription;
 
-  ExtensionsCubit(this._extensionRepositoryAniyomi, this._loggedUserNotifier)
-    : super(
+  ExtensionsCubit(
+    this._extensionRepositoryAniyomi,
+    this._loggedUserNotifier, {
+    ReloadNotifier? reloadNotifier,
+  }) : _reloadNotifier =
+           reloadNotifier ?? (sl.isRegistered<ReloadNotifier>() ? sl<ReloadNotifier>() : null),
+       super(
         ExtensionsState(
           loggedUser: UserModel.empty(),
           installedAnimeExtensions: [],
@@ -52,6 +62,7 @@ class ExtensionsCubit extends Cubit<ExtensionsState> with EffectMixin<Extensions
   @override
   Future<void> close() {
     _loggedUserSubscription.cancel();
+    _reloadSubscription?.cancel();
     return super.close();
   }
 
@@ -62,6 +73,25 @@ class ExtensionsCubit extends Cubit<ExtensionsState> with EffectMixin<Extensions
         _loadExtensions(loggedUser);
       }
     });
+    final ReloadNotifier? reloadNotifier = _reloadNotifier;
+    if (reloadNotifier != null) {
+      _reloadSubscription = reloadNotifier.reloadStream.listen((ReloadType reloadType) {
+        if (reloadType == ReloadType.installedExtensionsChanged && state.userLoaded) {
+          _refreshExtensionLists(state.loggedUser);
+        }
+      });
+    }
+  }
+
+  Future<void> _refreshExtensionLists(User loggedUser) async {
+    await Future.wait<void>(<Future<void>>[
+      _fetchAvailableAnimeExtensions(loggedUser),
+      _fetchAvailableMangaExtensions(loggedUser),
+      _fetchInstaledAnimeExtensions(loggedUser),
+      _fetchInstaledMangaExtensions(loggedUser),
+      _fetchAnimeExtensionUpdates(loggedUser),
+      _fetchMangaExtensionUpdates(loggedUser),
+    ]);
   }
 
   /// Fetches every extension list, then flips [ExtensionsState.extensionsLoaded]
@@ -82,8 +112,13 @@ class ExtensionsCubit extends Cubit<ExtensionsState> with EffectMixin<Extensions
   }
 
   Future<void> downloadExtension(Extension extension) async {
-    if (state.installedAnimeExtensions.contains(extension) ||
-        state.installedMangaExtensions.contains(extension)) {
+    if (state.busyExtensionPkgs.contains(extension.pkg)) return;
+    if (state.installedAnimeExtensions.any(
+          (Extension installed) => ExtensionIdentity.samePackage(installed, extension),
+        ) ||
+        state.installedMangaExtensions.any(
+          (Extension installed) => ExtensionIdentity.samePackage(installed, extension),
+        )) {
       handleError(
         "This version of ${extension.name} is already installed.",
         copyKey: 'ext_already_installed',
@@ -91,16 +126,21 @@ class ExtensionsCubit extends Cubit<ExtensionsState> with EffectMixin<Extensions
       );
       return;
     }
+    _markExtensionBusy(extension.pkg);
     try {
       await _extensionRepositoryAniyomi.addExtension(extension);
       if (extension.type == ExtensionType.ANIYOMI) {
-        _fetchInstaledAnimeExtensions(state.loggedUser);
-        _fetchAvailableAnimeExtensions(state.loggedUser);
-        _fetchAnimeExtensionUpdates(state.loggedUser);
+        await Future.wait<void>(<Future<void>>[
+          _fetchInstaledAnimeExtensions(state.loggedUser),
+          _fetchAvailableAnimeExtensions(state.loggedUser),
+          _fetchAnimeExtensionUpdates(state.loggedUser),
+        ]);
       } else {
-        _fetchInstaledMangaExtensions(state.loggedUser);
-        _fetchAvailableMangaExtensions(state.loggedUser);
-        _fetchMangaExtensionUpdates(state.loggedUser);
+        await Future.wait<void>(<Future<void>>[
+          _fetchInstaledMangaExtensions(state.loggedUser),
+          _fetchAvailableMangaExtensions(state.loggedUser),
+          _fetchMangaExtensionUpdates(state.loggedUser),
+        ]);
       }
       showSnackBarEffect(
         'ext_installed_title',
@@ -110,18 +150,21 @@ class ExtensionsCubit extends Cubit<ExtensionsState> with EffectMixin<Extensions
         contentType: ContentType.success,
       );
     } catch (e, stackTrace) {
-      if (extension.type == ExtensionType.ANIYOMI) {
-        _fetchAvailableAnimeExtensions(state.loggedUser);
-      } else {
-        _fetchAvailableMangaExtensions(state.loggedUser);
-      }
-      handleError("Failed to download extension ${extension.pkg}: $e", stackTrace: stackTrace);
+      // The repository only persists after a successful load, so the available
+      // list still owns this entry; surface the failure without dropping it.
+      handleError("Failed to download extension ${extension.name} (${extension.pkg}): $e", stackTrace: stackTrace);
+    } finally {
+      _clearExtensionBusy(extension.pkg);
     }
   }
 
   Future<void> removeExtension(Extension extension) async {
-    if (!state.installedAnimeExtensions.contains(extension) &&
-        !state.installedMangaExtensions.contains(extension)) {
+    if (!state.installedAnimeExtensions.any(
+          (Extension installed) => ExtensionIdentity.samePackage(installed, extension),
+        ) &&
+        !state.installedMangaExtensions.any(
+          (Extension installed) => ExtensionIdentity.samePackage(installed, extension),
+        )) {
       handleError(
         "This version of ${extension.name} is already uninstalled.",
         copyKey: 'ext_already_uninstalled',
@@ -170,17 +213,23 @@ class ExtensionsCubit extends Cubit<ExtensionsState> with EffectMixin<Extensions
       );
       return;
     }
+    if (state.busyExtensionPkgs.contains(installedExtension.pkg)) return;
 
+    _markExtensionBusy(installedExtension.pkg);
     try {
       await _extensionRepositoryAniyomi.updateExtension(installedExtension, newExtension);
       if (installedExtension.type == ExtensionType.ANIYOMI) {
-        _fetchInstaledAnimeExtensions(state.loggedUser);
-        _fetchAvailableAnimeExtensions(state.loggedUser);
-        _fetchAnimeExtensionUpdates(state.loggedUser);
+        await Future.wait<void>(<Future<void>>[
+          _fetchInstaledAnimeExtensions(state.loggedUser),
+          _fetchAvailableAnimeExtensions(state.loggedUser),
+          _fetchAnimeExtensionUpdates(state.loggedUser),
+        ]);
       } else {
-        _fetchInstaledMangaExtensions(state.loggedUser);
-        _fetchAvailableMangaExtensions(state.loggedUser);
-        _fetchMangaExtensionUpdates(state.loggedUser);
+        await Future.wait<void>(<Future<void>>[
+          _fetchInstaledMangaExtensions(state.loggedUser),
+          _fetchAvailableMangaExtensions(state.loggedUser),
+          _fetchMangaExtensionUpdates(state.loggedUser),
+        ]);
       }
       showSnackBarEffect(
         'ext_updated_title',
@@ -190,7 +239,9 @@ class ExtensionsCubit extends Cubit<ExtensionsState> with EffectMixin<Extensions
         contentType: ContentType.success,
       );
     } catch (e, stackTrace) {
-      handleError("Failed to update extension ${installedExtension.pkg}: $e", stackTrace: stackTrace);
+      handleError("Failed to update extension ${installedExtension.name} (${installedExtension.pkg}): $e", stackTrace: stackTrace);
+    } finally {
+      _clearExtensionBusy(installedExtension.pkg);
     }
   }
 
@@ -221,6 +272,17 @@ class ExtensionsCubit extends Cubit<ExtensionsState> with EffectMixin<Extensions
     } catch (e, stackTrace) {
       handleError("Failed to save extension preferences: $e", stackTrace: stackTrace);
     }
+  }
+
+  void _markExtensionBusy(String pkg) {
+    if (isClosed) return;
+    emit(state.copyWith(busyExtensionPkgs: <String>{...state.busyExtensionPkgs, pkg}));
+  }
+
+  void _clearExtensionBusy(String pkg) {
+    if (isClosed) return;
+    final Set<String> remaining = Set<String>.of(state.busyExtensionPkgs)..remove(pkg);
+    emit(state.copyWith(busyExtensionPkgs: remaining));
   }
 
   Set<String> getAvailableRepositories() {

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:awesome_snackbar_content/awesome_snackbar_content.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:logger/logger.dart';
@@ -15,17 +16,21 @@ import 'package:unyo/core/notification/reload/reload_type.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/services/api/http/response_cache_scope.dart';
 import 'package:unyo/core/services/media/episode_service.dart';
+import 'package:unyo/core/services/extensions/extension_repository_urls.dart';
 import 'package:unyo/core/services/media/media_service.dart';
 import 'package:unyo/core/theme/color_image_service.dart';
 import 'package:unyo/core/theme/theme_service.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/data/models/local/user/local_user_model.dart';
+import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
 import 'package:unyo/data/repositories/repositories.dart';
 import 'package:unyo/domain/entities/user/settings.dart';
 import 'package:unyo/domain/entities/user/user.dart';
 import 'package:unyo/core/i18n/app_locales.dart';
 import 'package:unyo/domain/repositories/user_repository.dart';
+import 'package:unyo/presentation/dialogs/about_dialog.dart';
+import 'package:unyo/presentation/dialogs/coming_soon_dialog.dart';
 import 'package:unyo/presentation/dialogs/extensions_dialog.dart';
 import 'package:unyo/presentation/dialogs/theme_color_picker_dialog.dart';
 
@@ -247,8 +252,23 @@ class SettingsCubit extends Cubit<SettingsState> with EffectMixin<SettingsState>
           // `currentUser` carries no banner, so there is no wallpaper to sample;
           // the primary colour stays the account colour (same as a local user).
           _logger.d("Getting shikimori user's theme");
+        case MalUserModel _:
+          // `GET /users/@me` has no banner field either, so MAL behaves like
+          // Shikimori here.
+          _logger.d("Getting myanimelist user's theme");
         case LocalUserModel _:
           _logger.d("Getting local user's theme");
+      }
+      // No usable wallpaper (Shikimori/local has no banner; an Anilist banner can
+      // fail to load), so there is nothing to sample: keep the requested intent
+      // and apply the account's own colour instead of indexing an empty list.
+      if (wallpaperColors.length < 3) {
+        _themeService.updateThemeFromColors(
+          loggedUser: state.loggedUser,
+          useWallpaperAsThemeColor: enable,
+          primary: state.loggedUser.settings.themeColor,
+        );
+        return;
       }
       _themeService.updateThemeFromColors(
         loggedUser: state.loggedUser,
@@ -283,18 +303,7 @@ class SettingsCubit extends Cubit<SettingsState> with EffectMixin<SettingsState>
         title: "Aniyomi extensions repository URL",
         currentRepositoriesUrls: state.loggedUser.settings.aniyomiExtensionsRepositories,
         onSubmitted: (newExtensionsRepositories) {
-          if (newExtensionsRepositories.isEmpty) {
-            return;
-          }
-          try {
-            Settings updatedSettings = (state.loggedUser.settings as SettingsModel).copyWith(
-              aniyomiExtensionsRepositories: newExtensionsRepositories.where((url) => _isValidRepoUrl(url)).toList(),
-            );
-            _updateUserInfo(updatedSettings);
-          } catch (e, stackTrace) {
-            logger.e("Error updating Aniyomi extensions URL $e", stackTrace: stackTrace);
-            handleError("Error updating Aniyomi extensions URL", stackTrace: stackTrace);
-          }
+          _saveRepositoryUrls(newExtensionsRepositories, aniyomi: true);
         },
       ),
     );
@@ -308,20 +317,27 @@ class SettingsCubit extends Cubit<SettingsState> with EffectMixin<SettingsState>
         title: "Tachiyomi extensions repository URL",
         currentRepositoriesUrls: state.loggedUser.settings.tachiyomiExtensionsRepositories,
         onSubmitted: (newExtensionsRepositories) {
-          if (newExtensionsRepositories.isEmpty) {
-            return;
-          }
-          try {
-            Settings updatedSettings = (state.loggedUser.settings as SettingsModel).copyWith(
-              tachiyomiExtensionsRepositories: newExtensionsRepositories.where((url) => _isValidRepoUrl(url)).toList(),
-            );
-            _updateUserInfo(updatedSettings);
-          } catch (e, stackTrace) {
-            logger.e("Error updating Tachiyomi extensions URL $e", stackTrace: stackTrace);
-            handleError("Error updating Tachiyomi extensions URL", stackTrace: stackTrace);
-          }
+          _saveRepositoryUrls(newExtensionsRepositories, aniyomi: false);
         },
       ),
+    );
+  }
+
+  /// Settings → About is a single activating row (WP #150): it opens the About
+  /// card, whose content is read from the build stamp and the update verdict
+  /// already in memory — no request is made here.
+  void openAboutDialog() {
+    _logger.i("Opening the about dialog");
+    showWidgetDialogEffect(dialog: const UnyoAboutDialog());
+  }
+
+  /// The Reader category has no settings until the manga reader ships (WP
+  /// #148). Its single row opens the shared coming-soon notice instead of
+  /// leaving an empty box that reads like a rendering bug.
+  void openReaderSettingsDialog() {
+    _logger.i("Opening the reader settings coming-soon notice");
+    showWidgetDialogEffect(
+      dialog: const ComingSoonDialog(feature: ComingSoonFeature.mangaReaderSettings),
     );
   }
 
@@ -338,6 +354,46 @@ class SettingsCubit extends Cubit<SettingsState> with EffectMixin<SettingsState>
     );
   }
 
+  void _saveRepositoryUrls(List<String> submittedUrls, {required bool aniyomi}) {
+    final List<String> validUrls = <String>[];
+    final Set<String> seen = <String>{};
+    int invalidCount = 0;
+    for (final String rawUrl in submittedUrls) {
+      final String normalized = ExtensionRepositoryUrls.normalize(rawUrl);
+      if (!_isValidRepoUrl(normalized)) {
+        invalidCount++;
+        continue;
+      }
+      if (seen.add(normalized)) validUrls.add(normalized);
+    }
+    if (validUrls.isEmpty) {
+      logger.w("Rejected extension repository URLs, no valid entry in: $submittedUrls");
+      showSnackBarEffect(
+        'ext_repositories_invalid_title',
+        messageKey: 'ext_repositories_invalid_message',
+        contentType: ContentType.failure,
+      );
+      return;
+    }
+    try {
+      final SettingsModel settings = state.loggedUser.settings as SettingsModel;
+      final Settings updatedSettings = aniyomi
+          ? settings.copyWith(aniyomiExtensionsRepositories: validUrls)
+          : settings.copyWith(tachiyomiExtensionsRepositories: validUrls);
+      _updateUserInfo(updatedSettings);
+      if (invalidCount > 0) {
+        showSnackBarEffect(
+          'ext_repositories_partial_title',
+          messageKey: 'ext_repositories_partial_message',
+          contentType: ContentType.warning,
+        );
+      }
+    } catch (e, stackTrace) {
+      logger.e("Error updating extension repository URLs $e", stackTrace: stackTrace);
+      handleError("Error updating extension repository URLs", stackTrace: stackTrace);
+    }
+  }
+
   Future<void> _updateUserInfo(Settings settings) async {
     try {
       switch (state.loggedUser) {
@@ -348,6 +404,10 @@ class SettingsCubit extends Cubit<SettingsState> with EffectMixin<SettingsState>
         case ShikimoriUserModel shikimoriUserModel:
           ShikimoriUserModel updatedShikimoriUserModel = shikimoriUserModel.copyWith(settings: settings);
           await _userRepository.updateUserInfo(updatedShikimoriUserModel);
+          break;
+        case MalUserModel malUserModel:
+          MalUserModel updatedMalUserModel = malUserModel.copyWith(settings: settings);
+          await _userRepository.updateUserInfo(updatedMalUserModel);
           break;
         case LocalUserModel localUserModel:
           LocalUserModel updatedLocalUserModel = localUserModel.copyWith(settings: settings);
@@ -361,15 +421,6 @@ class SettingsCubit extends Cubit<SettingsState> with EffectMixin<SettingsState>
   }
 
   bool _isValidRepoUrl(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri == null) return false;
-
-    // Structural rules
-    if (!uri.isAbsolute) return false;
-    if (uri.scheme != 'https') return false;
-    if (uri.host.isEmpty) return false;
-    if (!url.toLowerCase().endsWith('.json')) return false;
-
-    return true;
+    return ExtensionRepositoryUrls.isValidIndexUrl(url);
   }
 }

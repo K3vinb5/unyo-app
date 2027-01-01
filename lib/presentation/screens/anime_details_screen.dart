@@ -12,6 +12,8 @@ import 'package:unyo/application/states/anime_details_state.dart';
 import 'package:unyo/application/states/episode_count.dart';
 import 'package:unyo/core/di/locator.dart';
 import 'package:unyo/core/services/effects/app_effect_handler.dart';
+import 'package:unyo/core/services/extensions/extension_identity.dart';
+import 'package:unyo/domain/entities/extension/extension.dart';
 import 'package:unyo/presentation/widgets/skeleton/skeletons.dart';
 import 'package:unyo/presentation/widgets/styled/anime_recommendations_card_list.dart';
 import 'package:unyo/presentation/widgets/styled/styled.dart';
@@ -362,9 +364,18 @@ class _AnimeDetailsViewState extends State<_AnimeDetailsView> {
                                     (selectedExtensionName) => context
                                         .read<AnimeDetailsCubit>()
                                         .selectAnimeExtension(selectedExtensionName),
-                                selectedValue: state.selectedExtension?.name,
+                                selectedValue: state.selectedExtension == null
+                                    ? null
+                                    : ExtensionIdentity.choiceKey(state.selectedExtension!),
                                 label: context.tr('details_select_extension'),
-                                children: [...state.installedExtensions.map((extension) => extension.name)],
+                                children: [
+                                  ...state.installedExtensions.map(ExtensionIdentity.choiceKey),
+                                ],
+                                labels: {
+                                  for (final Extension extension in state.installedExtensions)
+                                    ExtensionIdentity.choiceKey(extension):
+                                        ExtensionIdentity.displayLabel(extension, state.installedExtensions),
+                                },
                               ),
                             ),
                           ),

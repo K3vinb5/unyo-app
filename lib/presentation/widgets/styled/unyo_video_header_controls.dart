@@ -1,3 +1,4 @@
+import 'package:easy_localization/easy_localization.dart';
 // External dependencies
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -40,8 +41,12 @@ class UnyoVideoHeaderControls extends StatelessWidget {
                         ),
                         const SizedBox(width: 10),
                         Text(
-                          "${displayMediaTitle(state.selectedAnime.title)}  -  Episode ${state.videoInfo
-                              .playlistIndex + 1}",
+                          "${displayMediaTitle(state.selectedAnime.title)}  -  ${context.tr(
+                            'details_episode_number',
+                            namedArgs: <String, String>{
+                              'number': '${context.read<VideoCubit>().episodeNumberOf(state.videoInfo)}',
+                            },
+                          )}",
                           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                         ),
                       ],

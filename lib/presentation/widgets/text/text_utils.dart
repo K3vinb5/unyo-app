@@ -210,15 +210,39 @@ class TextUtils {
     return year == null ? "" : "$year";
   }
 
+  /// Formats an ISO8601 date/time (MAL also returns partial dates: `2017` and
+  /// `2017-10`). Missing components become the `~` sentinel; unparseable input
+  /// degrades to the all-sentinel list instead of throwing.
   static List<String> formatISO8601DateTime(String isoDateTime) {
-    if (isoDateTime.isEmpty) {
+    final String trimmed = isoDateTime.trim();
+    if (trimmed.isEmpty) {
       return ["~", "~", "~"];
     }
-    final dateTime = DateTime.parse(isoDateTime);
+    final String datePart = trimmed.split(RegExp(r'[T ]')).first;
+    final List<String> parts = datePart.split('-');
+    if (parts.length == 1) {
+      final int? year = int.tryParse(parts[0]);
+      return ["~", "~", year != null && year != 0 ? "$year" : "~"];
+    }
+    if (parts.length == 2) {
+      final int? year = int.tryParse(parts[0]);
+      final int? month = int.tryParse(parts[1]);
+      return [
+        "~",
+        month != null && month != 0 ? "$month" : "~",
+        year != null && year != 0 ? "$year" : "~",
+      ];
+    }
+    final int? year = int.tryParse(parts[0]);
+    final int? month = int.tryParse(parts[1]);
+    final int? day = int.tryParse(parts[2]);
+    if (year == null || month == null || day == null) {
+      return ["~", "~", "~"];
+    }
     return [
-      "${dateTime.day != 0 ? dateTime.day : "~"}",
-      "${dateTime.month != 0 ? dateTime.month : "~"}",
-      "${dateTime.year != 0 ? dateTime.year : "~"}",
+      "${day != 0 ? day : "~"}",
+      "${month != 0 ? month : "~"}",
+      "${year != 0 ? year : "~"}",
     ];
   }
 

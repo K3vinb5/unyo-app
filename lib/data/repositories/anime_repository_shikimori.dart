@@ -393,8 +393,9 @@ class AnimeRepositoryShikimori with RepositoryMixin implements AnimeRepository {
   Future<MediaListEntry> updateMediaListEntry(
     MediaListEntry newMediaListEntry,
     Anime selectedAnime,
-    User loggedUser,
-  ) async {
+    User loggedUser, {
+    String? previousStatus,
+  }) async {
     _logger.i("Updating Media List Entry to $newMediaListEntry on Shikimori");
     final ShikimoriUserModel? account = _shikimoriAccount(loggedUser);
     if (account == null) return MediaListEntryModel.empty();

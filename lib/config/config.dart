@@ -2,21 +2,49 @@
 // Update check configuration
 const String unyoReleasesEndpoint = 'https://api.github.com/repos/K3vinb5/Unyo/releases/latest';
 const String unyoReleasesFallbackUrl = 'https://github.com/K3vinb5/Unyo/releases/latest';
+// Canonical destinations shown in Settings -> About (WP #150). Kept here next
+// to the release URLs so the dialog never hardcodes a link.
+const String unyoSourceUrl = 'https://github.com/K3vinb5/Unyo';
+const String unyoIssuesUrl = 'https://github.com/K3vinb5/Unyo/issues';
+const String unyoReleasesUrl = 'https://github.com/K3vinb5/Unyo/releases';
+/// Public documentation site (unyo-web Docusaurus site).
+const String unyoDocumentationUrl = 'https://unyo.k3vinb5.dev/docs/intro';
+// Identity shown by the in-app licence browser. The product name and the
+// licence are proper nouns, so they are not translatable copy (i18n §3).
+const String unyoAppName = 'Unyo';
+/// The licence `LICENSE` grants at the repository root.
+const String unyoLicenceName = 'BSD 3-Clause License';
 // Locator configuration
 const String applicationSupportDirectory = "applicationSupportDirectory";
 const String loggedUserNotifier = 'loggedUserNotifier';
 const String newUserNotifier = 'newUserNotifier';
 // Anilist API configuration
 const String anilistOAuthEndpoint = 'https://anilist.co/api/v2/oauth/token';
-const String anilistAuthUrl =
-    'https://anilist.co/api/v2/oauth/authorize?client_id=$anilistClientId&redirect_uri=$anilistRedirectUri&response_type=code';
+const String anilistAuthorizeEndpoint = 'https://anilist.co/api/v2/oauth/authorize';
+/// Builds the authorization URL with a fresh per-attempt CSRF `state`.
+Uri anilistAuthorizationUri(String state) =>
+    Uri.parse(anilistAuthorizeEndpoint).replace(queryParameters: <String, String>{
+      'client_id': anilistClientId,
+      'redirect_uri': anilistRedirectUri,
+      'response_type': 'code',
+      'state': state,
+    });
 const String anilistRedirectUri = 'http://localhost:9999/auth';
 const String anilistClientId = '17550';
 const String anilistClientSecret = 'xI8KTZlKm2F3kHXLko1ArQ21bKap4MojgDTk6Ukx';
 const String anilistGraphQlService = 'anilistGraphQlService';
 const String anilistGraphQLEndpoint = 'https://graphql.anilist.co';
 // Shikimori API configuration
-const String shikimoriOAuthUrl ='https://shikimori.io/oauth/authorize?client_id=$shikimoriClientId&redirect_uri=$shikimoriRedirectUri&response_type=code&scope=user_rates';
+const String shikimoriAuthorizeEndpoint = 'https://shikimori.io/oauth/authorize';
+/// Builds the authorization URL with a fresh per-attempt CSRF `state`.
+Uri shikimoriAuthorizationUri(String state) =>
+    Uri.parse(shikimoriAuthorizeEndpoint).replace(queryParameters: <String, String>{
+      'client_id': shikimoriClientId,
+      'redirect_uri': shikimoriRedirectUri,
+      'response_type': 'code',
+      'scope': 'user_rates',
+      'state': state,
+    });
 const String shikimoriRedirectUri = 'http://localhost:9999/auth';
 const String shikimoriClientId = 'sIjHVKp4D3gusN53hob4tDnmvFYgySDiLpWJNTsfVcA';
 const String shikimoriClientSecret = '6y39AFgZ8Ww6cESH_BzyZqYjZRSCrTy9meoY1nm2Cj0';
@@ -48,6 +76,31 @@ const String shikimoriSiteEndpoint = 'https://shikimori.io';
 const Map<String, String> shikimoriRequestHeaders = <String, String>{
   'User-Agent': 'unyo (https://gitea.k3vinb5.dev/Unyo/unyo-app)',
 };
+// MyAnimeList API configuration
+const String malClientId = 'fef5b177b2b139f10da16fdd8455f0a3';
+/// OAuth2 authorization endpoint. Auth-code + **PKCE `plain` only** (S256 is
+/// rejected); the query is built by `MalAuthService` because `code_challenge`
+/// and `state` are per-login values (WP #156).
+const String malAuthorizeEndpoint = 'https://myanimelist.net/v1/oauth2/authorize';
+/// OAuth2 token endpoint (form-urlencoded — JSON answers
+/// `unsupported_grant_type`). Public client (App Type "Other"): **no
+/// client_secret** is ever sent.
+const String malTokenEndpoint = 'https://myanimelist.net/v1/oauth2/token';
+/// REST API base (v2). User calls use `Authorization: Bearer`; public reads
+/// use `X-MAL-CLIENT-ID`.
+const String malApiBase = 'https://api.myanimelist.net/v2';
+const String malRedirectUri = 'http://localhost:9998/mal-auth';
+/// `write:users` covers read + write of list data (the only scope needed).
+const String malOAuthScope = 'write:users';
+/// Access-token lifetime fallback (docs say 1 h; historically drifted, so the
+/// returned `expires_in` is trusted when present).
+const Duration malAccessTokenTtl = Duration(hours: 1);
+const Duration malAccessTokenExpiryMargin = Duration(minutes: 1);
+
+/// Hard ceiling for one MyAnimeList HTTP request, covering both sending the
+/// request and reading its body. Without it a dead host hangs the call for the
+/// OS SYN-retry window.
+const Duration malRequestTimeout = Duration(seconds: 15);
 // Anizip API configuration
 const String anizipBaseEndpoint = 'https://api.ani.zip';
 // Aniski API configuration
@@ -65,6 +118,10 @@ const Set<String> cacheDisabledHosts = <String>{
 const Set<String> cacheIgnoredHeaders = <String>{
   'Authorization'
 };
-// Extensions condiguration
-const String aniyomiExtensionsDefaultRepositoryUrl = 'https://gitea.k3vinb5.dev/Backups/kohi-den-extensions/raw/branch/main/index.min.json';
-const String tachiyomiExtensionsDefaultRepositoryUrl = 'https://gitea.k3vinb5.dev/Backups/keiyoushi-extensions/raw/branch/repo/index.min.json';
+// Extensions configuration
+const String aniyomiExtensionsDefaultRepositoryUrl = 'https://raw.githubusercontent.com/yuzono/anime-repo/repo/index.json';
+const String tachiyomiExtensionsDefaultRepositoryUrl = 'https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json';
+/// Removed Gitea mirrors kept only so stored settings and installed-extension
+/// rows can be migrated away from them on read/startup.
+const String aniyomiExtensionsLegacyRepositoryUrl = 'https://gitea.k3vinb5.dev/Backups/kohi-den-extensions/raw/branch/main/index.min.json';
+const String tachiyomiExtensionsLegacyRepositoryUrl = 'https://gitea.k3vinb5.dev/Backups/keiyoushi-extensions/raw/branch/repo/index.min.json';

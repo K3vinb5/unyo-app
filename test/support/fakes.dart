@@ -26,6 +26,7 @@ import 'package:unyo/core/theme/theme_service.dart';
 import 'package:unyo/data/repositories/extension_repository_aniyomi.dart';
 import 'package:unyo/data/repositories/user_repository_anilist.dart';
 import 'package:unyo/data/repositories/user_repository_local.dart';
+import 'package:unyo/data/repositories/user_repository_mal.dart';
 import 'package:unyo/data/repositories/user_repository_shikimori.dart';
 import 'package:unyo/domain/repositories/anime_repository.dart';
 import 'package:unyo/domain/repositories/episode_repository.dart';
@@ -81,6 +82,8 @@ class MockUserRepositoryLocal extends Mock implements UserRepositoryLocal {}
 class MockUserRepositoryAnilist extends Mock implements UserRepositoryAnilist {}
 
 class MockUserRepositoryShikimori extends Mock implements UserRepositoryShikimori {}
+
+class MockUserRepositoryMal extends Mock implements UserRepositoryMal {}
 
 class MockAnimeRepository extends Mock implements AnimeRepository {}
 

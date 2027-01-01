@@ -35,6 +35,7 @@ import 'package:unyo/data/repositories/extension_repository_aniyomi.dart';
 import 'package:unyo/data/repositories/user_repository_anilist.dart';
 import 'package:unyo/data/repositories/user_repository_local.dart';
 import 'package:unyo/data/repositories/user_repository_shikimori.dart';
+import 'package:unyo/data/repositories/user_repository_mal.dart';
 import 'package:unyo/domain/entities/extension/extension.dart';
 import 'package:unyo/domain/entities/list/media_list.dart';
 import 'package:unyo/domain/entities/list/media_list_entry.dart';
@@ -344,6 +345,7 @@ class TestDeps {
     _registry.registerSingleton<UserRepositoryShikimori>(
       MockUserRepositoryShikimori(),
     );
+    _registry.registerSingleton<UserRepositoryMal>(MockUserRepositoryMal());
     _registry.registerSingleton<UserRepository>(MockUserRepository());
     _registry.registerSingleton<AnimeRepository>(MockAnimeRepository());
     _registry.registerSingleton<MangaRepository>(MockMangaRepository());

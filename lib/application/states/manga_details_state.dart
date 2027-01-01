@@ -32,6 +32,7 @@ abstract class MangaDetailsState with _$MangaDetailsState implements HasEffects{
     required List<JSManga> extensionMangaResults,
     required List<JSChapter> extensionEpisodeResults,
     required List<JPage> extensionVideoResults,
+    @Default(false) bool mediaLinkUnresolved,
     @Default(<AppEffect>[]) List<AppEffect> effects,
   }) = _MangaDetailsState;
 

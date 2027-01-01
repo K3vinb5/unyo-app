@@ -38,11 +38,15 @@ import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/notification/video_info_notifier.dart';
 import 'package:unyo/core/services/api/graphql/graphql_service.dart';
 import 'package:unyo/core/services/api/http/http_service.dart';
+import 'package:unyo/core/services/account/account_unlink_service.dart';
 import 'package:unyo/core/services/api/http/response_cache_scope.dart';
 import 'package:unyo/core/services/effects/app_effect_handler.dart';
 import 'package:unyo/core/services/api/shikimori/shikimori_auth_service.dart';
 import 'package:unyo/core/services/api/shikimori/shikimori_rate_limiter.dart';
 import 'package:unyo/core/services/api/shikimori/shikimori_user_rate_service.dart';
+import 'package:unyo/core/services/api/mal/mal_auth_service.dart';
+import 'package:unyo/core/services/api/mal/mal_rate_limiter.dart';
+import 'package:unyo/core/services/api/mal/mal_user_rate_service.dart';
 import 'package:unyo/core/services/settings/settings_service.dart';
 import 'package:unyo/core/services/torrent/torrent_service.dart';
 import 'package:unyo/core/services/update/app_version_provider.dart';
@@ -53,10 +57,12 @@ import 'package:unyo/core/factories/manga_repository_factory.dart';
 import 'package:unyo/core/factories/user_repository_factory.dart';
 import 'package:unyo/core/theme/color_image_service.dart';
 import 'package:unyo/core/theme/theme_service.dart';
+import 'package:unyo/data/oauth/oauth_login_coordinator.dart';
 import 'package:unyo/data/repositories/anime_repository_anilist.dart';
 import 'package:unyo/data/repositories/media_mapping_repository_anizip.dart';
 import 'package:unyo/data/repositories/media_id_cache_hive.dart';
 import 'package:unyo/data/repositories/media_mapping_repository_shikimori.dart';
+import 'package:unyo/data/repositories/media_mapping_repository_mal.dart';
 import 'package:unyo/data/repositories/episode_repository_anizip.dart';
 import 'package:unyo/data/repositories/extension_repository_aniyomi.dart';
 import 'package:unyo/data/repositories/manga_repository_anilist.dart';
@@ -101,8 +107,12 @@ void setupLocator() async{
     ),
     instanceName: config.shikimoriGraphQlService,
   );
+  sl.registerLazySingleton<OAuthLoginCoordinator>(() => OAuthLoginCoordinator());
   sl.registerLazySingleton<ShikimoriAuthService>(() => ShikimoriAuthService());
   sl.registerLazySingleton<ShikimoriUserRateService>(() => ShikimoriUserRateService());
+  sl.registerLazySingleton<MalRateLimiter>(() => MalRateLimiter());
+  sl.registerLazySingleton<MalAuthService>(() => MalAuthService());
+  sl.registerLazySingleton<MalUserRateService>(() => MalUserRateService());
   sl.registerLazySingleton<AppEffectHandler>(() => AppEffectHandler());
   sl.registerLazySingleton<AppVersionProvider>(() => const AppVersionProvider());
   sl.registerLazySingleton<UpdateCheckerService>(
@@ -142,6 +152,12 @@ void setupLocator() async{
       sl<UserNotifier>(instanceName: config.loggedUserNotifier),
     ),
   );
+  sl.registerLazySingleton<UserRepositoryMal>(
+    () => UserRepositoryMal(
+      sl<UserNotifier>(instanceName: config.newUserNotifier),
+      sl<UserNotifier>(instanceName: config.loggedUserNotifier),
+    ),
+  );
   sl.registerSingleton<ThemeService>(ThemeService(
     sl<UserRepositoryAnilist>(),
     sl<UserRepositoryLocal>(),
@@ -156,6 +172,8 @@ void setupLocator() async{
   sl.registerLazySingleton<MangaRepositoryAnilist>(() => MangaRepositoryAnilist());
   sl.registerLazySingleton<AnimeRepositoryShikimori>(() => AnimeRepositoryShikimori());
   sl.registerLazySingleton<MangaRepositoryShikimori>(() => MangaRepositoryShikimori());
+  sl.registerLazySingleton<AnimeRepositoryMal>(() => AnimeRepositoryMal());
+  sl.registerLazySingleton<MangaRepositoryMal>(() => MangaRepositoryMal());
   sl.registerLazySingleton<AnimeRepository>(() => AnimeRepositoryFactory());
   sl.registerLazySingleton<MangaRepository>(() => MangaRepositoryFactory());
   sl.registerLazySingleton<UserRepository>(() => UserRepositoryFactory());
@@ -164,11 +182,17 @@ void setupLocator() async{
   sl.registerLazySingleton<MediaIdCache>(() => HiveMediaIdCache());
   sl.registerLazySingleton<MediaMappingRepositoryAnizip>(() => MediaMappingRepositoryAnizip());
   sl.registerLazySingleton<MediaMappingRepositoryShikimori>(() => MediaMappingRepositoryShikimori());
+  sl.registerLazySingleton<MediaMappingRepositoryMal>(() => MediaMappingRepositoryMal());
   sl.registerLazySingleton<MediaIdService>(
     () => MediaIdService(
       cache: sl<MediaIdCache>(),
       aniZipLookup: sl<MediaMappingRepositoryAnizip>(),
-      mappingLookup: sl<MediaMappingRepositoryShikimori>(),
+      // Both legs answer only their own target, so the chain's single lookup
+      // slot dispatches to whichever leg owns it (WP #156 added MAL's).
+      mappingLookup: CompositeMediaMappingLookup(<MediaMappingLookup>[
+        sl<MediaMappingRepositoryShikimori>(),
+        sl<MediaMappingRepositoryMal>(),
+      ]),
     ),
   );
   sl.registerLazySingleton<EpisodeRepository>(() => EpisodeRepositoryFactory());
@@ -178,7 +202,6 @@ void setupLocator() async{
 /// Registers every cubit factory. Kept separate from [setupLocator] so tests can
 /// build cubits against a container of overrides without editing this list.
 void registerApplicationCubits(GetIt registry) {
-  // Cubits / Blocs
   registry.registerFactory<LoginCubit>(
     () => LoginCubit(
       registry<UserRepositoryLocal>(),
@@ -186,6 +209,7 @@ void registerApplicationCubits(GetIt registry) {
       registry<UserNotifier>(instanceName: config.newUserNotifier),
       registry<UserRepositoryAnilist>(),
       registry<UserRepositoryShikimori>(),
+      registry<UserRepositoryMal>(),
       registry<ColorImageService>(),
       registry<ThemeService>(),
     ),
@@ -202,6 +226,20 @@ void registerApplicationCubits(GetIt registry) {
       registry<ReloadNotifier>(),
     ),
   );
+  // Owns the removal checklist for WP #151: provider row, notifiers, theme
+  // fallback and the response-cache revision in one place.
+  sl.registerLazySingleton<AccountUnlinkService>(
+    () => AccountUnlinkService(
+      registry<UserRepositoryAnilist>(),
+      registry<UserRepositoryShikimori>(),
+      registry<UserRepositoryMal>(),
+      registry<UserRepositoryLocal>(),
+      registry<UserNotifier>(instanceName: config.loggedUserNotifier),
+      registry<UserNotifier>(instanceName: config.newUserNotifier),
+      registry<ThemeService>(),
+      registry<ResponseCacheScope>(),
+    ),
+  );
   registry.registerFactory<TabsCubit>(
     () => TabsCubit(
       registry<ThemeService>(),
@@ -209,6 +247,7 @@ void registerApplicationCubits(GetIt registry) {
       registry<MenuBarNotifier>(),
       registry<UpdateCheckerService>(),
       registry<AppVersionProvider>(),
+      registry<AccountUnlinkService>(),
     ),
   );
   registry.registerFactory<AnimeCubit>(

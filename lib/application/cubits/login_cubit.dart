@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:awesome_snackbar_content/awesome_snackbar_content.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:bloc/bloc.dart';
 import 'package:logger/logger.dart';
 import 'package:jwt_decoder/jwt_decoder.dart';
 
@@ -18,22 +17,31 @@ import 'package:unyo/core/services/api/http/api_response.dart';
 import 'package:unyo/core/theme/color_image_service.dart';
 import 'package:unyo/core/theme/theme_service.dart';
 import 'package:unyo/data/models/models.dart';
+import 'package:unyo/data/oauth/oauth_login_coordinator.dart';
 import 'package:unyo/data/repositories/repositories.dart';
 import 'package:unyo/application/effects/app_effects.dart';
 import 'package:unyo/domain/entities/user/user.dart';
 import 'package:unyo/presentation/dialogs/account_creation_dialog.dart';
+import 'package:unyo/presentation/dialogs/coming_soon_dialog.dart';
 
 class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
   // Repositories
   final UserRepositoryLocal _userRepositoryLocal;
   final UserRepositoryAnilist _userRepositoryAnilist;
   final UserRepositoryShikimori _userRepositoryShikimori;
+  final UserRepositoryMal _userRepositoryMal;
   final Logger _logger = sl<Logger>();
 
   // Notifiers / Subscriptions
   final UserNotifier _loggedUserNotifier;
   final UserNotifier _newUserNotifier;
   late StreamSubscription<User> _newUserCreatedSubscription;
+
+  /// Failure/cancel/timeout reports from the OAuth callbacks. Nullable so a
+  /// repository mock in tests that do not exercise the callback needs no stub.
+  StreamSubscription<dynamic>? _anilistLoginNoticeSubscription;
+  StreamSubscription<dynamic>? _shikimoriLoginNoticeSubscription;
+  StreamSubscription<dynamic>? _malLoginNoticeSubscription;
 
   // Services
   final ColorImageService _colorImageService;
@@ -45,6 +53,7 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
     this._newUserNotifier,
     this._userRepositoryAnilist,
     this._userRepositoryShikimori,
+    this._userRepositoryMal,
     this._colorImageService,
     this._themeService,
   ) : super(
@@ -68,13 +77,36 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
   @override
   Future<void> close() {
     _newUserCreatedSubscription.cancel();
+    _anilistLoginNoticeSubscription?.cancel();
+    _shikimoriLoginNoticeSubscription?.cancel();
+    _malLoginNoticeSubscription?.cancel();
     return super.close();
   }
 
   void _init() {
+    _anilistLoginNoticeSubscription = _listenForLoginNotice(
+      _userRepositoryAnilist.loginNotices,
+      _userRepositoryAnilist.loginCancellations,
+      'AniList',
+    );
+    _shikimoriLoginNoticeSubscription = _listenForLoginNotice(
+      _userRepositoryShikimori.loginNotices,
+      _userRepositoryShikimori.loginCancellations,
+      'Shikimori',
+    );
+    _malLoginNoticeSubscription = _listenForLoginNotice(
+      _userRepositoryMal.loginNotices,
+      _userRepositoryMal.loginCancellations,
+      'MyAnimeList',
+    );
     _newUserCreatedSubscription = _newUserNotifier.userStream.listen((
         newLoggedUser,
         ) {
+      // A cleared notifier (WP #151: the account was unlinked) must not become
+      // a blank tile in the picker.
+      if (newLoggedUser == UserModel.empty()) {
+        return;
+      }
       //In case of user update!!
       emit(
         state.copyWith(
@@ -91,6 +123,43 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
         ),
       ); // Update state on new data
     });
+  }
+
+  StreamSubscription<dynamic>? _listenForLoginNotice(
+    Stream<OAuthLoginNotice>? notices,
+    Stream<String>? legacyCancellations,
+    String provider,
+  ) {
+    if (notices != null) {
+      return notices.listen(_showLoginNotice);
+    }
+    if (legacyCancellations != null) {
+      // Compatibility for mocks that only stub the older cancellation stream.
+      return legacyCancellations.listen((String _) {
+        _showLoginNotice(OAuthLoginNotice(
+          provider: provider,
+          type: OAuthLoginNoticeType.cancelled,
+        ));
+      });
+    }
+    return null;
+  }
+
+  void _showLoginNotice(OAuthLoginNotice notice) {
+    _logger.i("${notice.provider} login notice: ${notice.type.name}");
+    final String key = switch (notice.type) {
+      OAuthLoginNoticeType.cancelled => 'error_login_cancelled',
+      OAuthLoginNoticeType.failed => 'error_login_failed',
+      OAuthLoginNoticeType.timedOut => 'error_login_timed_out',
+    };
+    final ContentType contentType = notice.type == OAuthLoginNoticeType.failed
+        ? ContentType.failure
+        : ContentType.warning;
+    showSnackBarEffect(
+      key,
+      titleArgs: <String, String>{'provider': notice.provider},
+      contentType: contentType,
+    );
   }
 
   void initiateAccountCreation(BuildContext context) async {
@@ -122,13 +191,20 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
 
   Future<void> loginUser(User user, BuildContext context) async {
     try {
+      // The login step may rotate the token pair. Theme/account writes must
+      // use that fresh object, never the stale one the picker handed over, or
+      // the old tokens would be written back over the rotated pair.
+      User sessionUser = user;
       switch (user) {
         case AnilistUserModel anilistUserModel:
           _logger.i("Logging in Anilist User: ${anilistUserModel.name}");
-          await _loginAnilistUser(anilistUserModel);
+          sessionUser = await _loginAnilistUser(anilistUserModel);
         case ShikimoriUserModel shikimoriUserModel:
           _logger.i("Logging in Shikimori User: ${shikimoriUserModel.name}");
-          await _loginShikimoriUser(shikimoriUserModel);
+          sessionUser = await _loginShikimoriUser(shikimoriUserModel);
+        case MalUserModel malUserModel:
+          _logger.i("Logging in MyAnimeList User: ${malUserModel.name}");
+          sessionUser = await _loginMalUser(malUserModel);
         case LocalUserModel localUserModel:
           _logger.i("Logging in Local User: ${localUserModel.name}");
         default:
@@ -139,7 +215,7 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
       }
       // Init User Extensions
       // _loadUserExtensions();
-      setUsersTheme(user);
+      setUsersTheme(sessionUser);
       replaceRouteEffect(path: "/tabs");
       // close();
     } catch (e, stackTrace) {
@@ -158,8 +234,11 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
         await _createShikimoriUser();
       case LoginCardType.mal:
         _logger.i("Attempting to create MyAnimeList User");
+        await _createMalUser();
       case LoginCardType.local:
         _logger.i("Attempting to create Local User");
+        ComingSoonDialog.show(context, ComingSoonFeature.localAccounts);
+        return;
     }
     if (context.mounted) closeDialogEffect(context);
   }
@@ -173,7 +252,18 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
           (await _userRepositoryAnilist.fetchAllLoggedInUsers()).cast<User>();
       List<User> usersAvailableShikimori =
           (await _userRepositoryShikimori.fetchAllLoggedInUsers()).cast<User>();
-      _updateAvailableUsers(usersAvailableAnilist + usersAvailableShikimori + usersAvailableLocal);
+      List<User> usersAvailableMal;
+      try {
+        usersAvailableMal =
+            (await _userRepositoryMal.fetchAllLoggedInUsers()).cast<User>();
+      } catch (e, stackTrace) {
+        // The MAL repository is registered by the DI wave (WP #156 wave 7);
+        // until then (or on a Hive failure) the login screen must still show
+        // the other accounts instead of dying on one repository.
+        _logger.w("MyAnimeList accounts unavailable: $e", stackTrace: stackTrace);
+        usersAvailableMal = <User>[];
+      }
+      _updateAvailableUsers(usersAvailableAnilist + usersAvailableShikimori + usersAvailableMal + usersAvailableLocal);
     } finally {
       // Settles the avatar skeletons even when a repository fails.
       if (!isClosed && state.isLoading) {
@@ -195,8 +285,24 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
         case ShikimoriUserModel _:
           // `currentUser` carries no banner, so there is no wallpaper to sample.
           _logger.d("Getting shikimori user's theme");
+        case MalUserModel _:
+          // `GET /users/@me` has no banner field either.
+          _logger.d("Getting myanimelist user's theme");
         case LocalUserModel _:
           _logger.d("Getting local user's theme");
+      }
+      // There is no usable wallpaper here: a Shikimori/local account carries no
+      // banner, and an Anilist banner can fail to load (the colour service then
+      // returns fewer than 3 colours). Fall back to the user's own stored colour
+      // and keep their preference, so a transient failure does not rewrite
+      // `useWallpaperAsThemeColor` to false behind their back.
+      if (wallpaperColors.length < 3) {
+        _themeService.updateThemeFromColors(
+          loggedUser: user,
+          useWallpaperAsThemeColor: user.settings.useWallpaperAsThemeColor,
+          primary: user.settings.themeColor,
+        );
+        return;
       }
       _themeService.updateThemeFromColors(
         loggedUser: user,
@@ -218,42 +324,45 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
     emit(state.copyWith(availableUsers: users));
   }
 
-  Future<void> _loginAnilistUser(AnilistUserModel user) async {
+  Future<AnilistUserModel> _loginAnilistUser(AnilistUserModel user) async {
     DateTime dateTime = JwtDecoder.getExpirationDate(user.accessToken);
     if (dateTime.isBefore(DateTime.now())) {
       _logger.w("Anilist User token is expired, getting new accessToken");
       try {
         ApiResponse<AuthTokenEntity> authToken = await _userRepositoryAnilist
             .getAuthToken(user.accessCode);
-        User updatedUser = user.copyWith(
+        final AnilistUserModel updatedUser = user.copyWith(
           accessToken: authToken.data.accessToken,
           refreshToken: authToken.data.refreshToken,
         );
         _loggedUserNotifier.updateUser(updatedUser);
-        return;
+        return updatedUser;
       } catch (e, stackTrace) {
         handleError(
           "Error refreshing user expired token: $e",
           stackTrace: stackTrace,
         );
-        return;
+        return user;
       }
     }
     _loggedUserNotifier.updateUser(user);
+    return user;
   }
 
   /// A Shikimori access token lives 1 day and there is no JWT to inspect, so the
   /// stored expiry decides: an expired pair is rotated here (from the stored
   /// refresh token) and re-persisted before the session starts.
-  Future<void> _loginShikimoriUser(ShikimoriUserModel user) async {
+  Future<ShikimoriUserModel> _loginShikimoriUser(ShikimoriUserModel user) async {
     try {
       final ShikimoriUserModel fresh = await _userRepositoryShikimori.ensureFreshAccessToken(user);
       _loggedUserNotifier.updateUser(fresh);
+      return fresh;
     } catch (e, stackTrace) {
       handleError(
         "Error refreshing the Shikimori token: $e",
         stackTrace: stackTrace,
       );
+      return user;
     }
   }
 
@@ -262,6 +371,31 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
       await _userRepositoryShikimori.attemptCreateUser();
     } catch (e, stackTrace) {
       handleError("Error creating Shikimori user $e", stackTrace: stackTrace);
+    }
+  }
+
+  /// A MyAnimeList access token lives ~1 h and there is no JWT to inspect, so
+  /// the stored expiry decides: an expired pair is rotated here (from the
+  /// stored refresh token) and re-persisted before the session starts.
+  Future<MalUserModel> _loginMalUser(MalUserModel user) async {
+    try {
+      final MalUserModel fresh = await _userRepositoryMal.ensureFreshAccessToken(user);
+      _loggedUserNotifier.updateUser(fresh);
+      return fresh;
+    } catch (e, stackTrace) {
+      handleError(
+        "Error refreshing the MyAnimeList token: $e",
+        stackTrace: stackTrace,
+      );
+      return user;
+    }
+  }
+
+  Future<void> _createMalUser() async {
+    try {
+      await _userRepositoryMal.attemptCreateUser();
+    } catch (e, stackTrace) {
+      handleError("Error creating MyAnimeList user $e", stackTrace: stackTrace);
     }
   }
 
