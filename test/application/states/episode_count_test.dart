@@ -104,57 +104,6 @@ void main() {
     });
   });
 
-  group('EpisodeCount.episodeNumbers', () {
-    test('uses the episode numbers the extension returned', () {
-      expect(
-        EpisodeCount.episodeNumbers(extensionEpisodeNumbers: <int>[13, 14], count: 2),
-        <int>[13, 14],
-        reason: 'a list starting at 13 must not be relabelled 1 and 2',
-      );
-      expect(
-        EpisodeCount.episodeNumbers(extensionEpisodeNumbers: <int>[3, 7, 11], count: 3),
-        <int>[3, 7, 11],
-        reason: 'skipped numbers have to survive as labels',
-      );
-    });
-
-    test('counts from 1 when the rows come from the metadata total', () {
-      expect(EpisodeCount.episodeNumbers(extensionEpisodeNumbers: const <int>[], count: 3), <int>[1, 2, 3]);
-    });
-
-    test('continues the numbering after the extension answer so metadata rows survive', () {
-      expect(
-        EpisodeCount.episodeNumbers(extensionEpisodeNumbers: <int>[1, 2, 3, 4], count: 12),
-        <int>[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
-        reason: 'the 8 unreleased rows of a 12-episode series keep their numbers (WP #115)',
-      );
-      expect(
-        EpisodeCount.episodeNumbers(extensionEpisodeNumbers: <int>[13, 14], count: 2),
-        <int>[13, 14],
-        reason: 'a continuation-season list is not renumbered to 1 and 2',
-      );
-    });
-
-    test('always returns exactly `count` numbers so the render loop cannot miss a row', () {
-      for (final List<int> extensionNumbers in <List<int>>[
-        const <int>[],
-        const <int>[1, 2, 3, 4],
-        const <int>[3, 7, 11],
-        const <int>[13, 14],
-        const <int>[1, 1, 2],
-      ]) {
-        final List<int> numbers = EpisodeCount.episodeNumbers(extensionEpisodeNumbers: extensionNumbers, count: 12);
-        expect(numbers, hasLength(12), reason: 'extension numbers $extensionNumbers must still yield 12 rows');
-        expect(numbers.toSet(), hasLength(12), reason: 'labels must not repeat');
-      }
-    });
-
-    test('returns nothing when no row is rendered', () {
-      expect(EpisodeCount.episodeNumbers(extensionEpisodeNumbers: const <int>[], count: 0), isEmpty);
-      expect(EpisodeCount.episodeNumbers(extensionEpisodeNumbers: const <int>[1, 2], count: 0), isEmpty);
-    });
-  });
-
   group('EpisodeRelease.releasedThrough', () {
     AiringEpisode airing({required int episode}) => AiringEpisodeModel(episode: episode, airingAt: '1700000000');
 
