@@ -11,6 +11,7 @@ import 'package:logger/logger.dart';
 import 'package:mocktail/mocktail.dart';
 
 // Internal dependencies
+import 'package:unyo_lib/jmodels/jsepisode.dart';
 import 'package:unyo/core/di/locator.dart' show sl;
 import 'package:unyo/application/cubits/anime_details_cubit.dart';
 import 'package:unyo/application/cubits/video_cubit.dart';
@@ -110,6 +111,18 @@ class _TestableVideoCubit extends VideoCubit {
   );
 
   void seed(VideoState state) => emit(state);
+}
+
+class MockJSEpisode extends Mock implements JSEpisode {}
+
+EpisodeList _episodesOneToThree() => EpisodeList.fromEpisodes(<JSEpisode>[
+      for (final double number in <double>[1, 2, 3]) _episode(number),
+    ]);
+
+JSEpisode _episode(double number) {
+  final MockJSEpisode episode = MockJSEpisode();
+  when(() => episode.getEpisode_number()).thenReturn(number);
+  return episode;
 }
 
 void main() {
@@ -447,7 +460,7 @@ void main() {
           episodesInfo: const [],
           episodesLoaded: false,
           selectedExtension: ExtensionModel.empty(),
-          extensionEpisodeResults: EpisodeList.empty,
+          extensionEpisodeResults: _episodesOneToThree(),
           mediaListEntry: MediaListEntryModel.empty(),
           availableCastDevices: const [],
           openingSkipTimes: AniskipTimesResults(),
