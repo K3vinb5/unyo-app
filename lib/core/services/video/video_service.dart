@@ -1,10 +1,8 @@
 // External dependencies
 import 'dart:async';
 import 'dart:io';
-import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fuzzywuzzy/fuzzywuzzy.dart';
 import 'package:fvp/mdk.dart' as mdk;
 import 'package:logger/logger.dart';
 
@@ -14,9 +12,10 @@ import 'package:unyo/domain/entities/extension/track.dart' as ext;
 import 'package:unyo/domain/entities/extension/video.dart' as ext;
 import 'package:unyo/core/di/locator.dart';
 import 'package:unyo/core/services/media/playback_session.dart';
+import 'package:unyo/core/services/torrent/torrent_file_selector.dart';
 import 'package:unyo/core/services/torrent/torrent_service.dart';
 import 'package:unyo/core/services/video/video_playback_commands.dart';
-import 'package:unyo/domain/entities/torrent/torrent_file_stat.dart';
+import 'package:unyo/domain/entities/torrent/torrent_status.dart';
 import 'package:unyo/presentation/widgets/text/text_utils.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/window_manager.dart';
@@ -471,48 +470,20 @@ class VideoService implements VideoPlaybackCommands {
     if (!url.toLowerCase().startsWith("magnet:")) {
       return url;
     }
-    final cleanMagnet = _cleanMagnetUrl(url);
-    final hash = _extractHashFromMagnet(cleanMagnet);
-    final status = await _torrentService.addTorrent(cleanMagnet);
-    _torrentHashes.add(status.hash);
-    if (status.stat >= 2 && status.fileStats.isNotEmpty) {
-      final fileIndex = _selectFileIndex(status.fileStats, _episodeIndex);
-      return _torrentService.getStreamUrl(hash, fileIndex);
+    final String cleanMagnet = _cleanMagnetUrl(url);
+    TorrentStatus status = await _torrentService.addTorrent(cleanMagnet);
+    // The server answers with the hex infohash it serves files under; the magnet
+    // may carry the same hash in base32, which the server does not accept.
+    final String hash = status.hash;
+    _torrentHashes.add(hash);
+    if (status.fileStats.isEmpty) {
+      status = await _torrentService.waitForFiles(hash) ?? status;
     }
-    _logger.w("No metadata available, streaming with fallback index $_episodeIndex");
-    return _torrentService.getStreamUrl(hash, _episodeIndex);
-  }
-
-  int _selectFileIndex(List<TorrentFileStat> files, int episodeIndex) {
-    if (files.isEmpty) return 0;
-    if (files.length == 1) return files.first.id;
-
-    // Strategy 1: Fuzzy match filename against episode patterns
-    final patterns = [
-      "episode $episodeIndex",
-      "e$episodeIndex",
-      "ep$episodeIndex",
-      episodeIndex.toString().padLeft(2, '0'),
-    ];
-    final List<(int, TorrentFileStat)> allScores = [];
-    for (final pattern in patterns) {
-      for (final file in files) {
-        final fileName = file.path.toLowerCase();
-        final score = tokenSortRatio(pattern, fileName);
-        allScores.add((score, file));
-      }
+    if (status.fileStats.isNotEmpty) {
+      return _torrentService.getStreamUrl(hash, TorrentFileSelector.select(status.fileStats, _episodeIndex));
     }
-    allScores.sort((a, b) => b.$1.compareTo(a.$1));
-    if (allScores.isNotEmpty && allScores.first.$1 > 60) {
-      return allScores.first.$2.id;
-    }
-
-    // Strategy 2: Direct id match with episode index
-    final directMatch = files.firstWhereOrNull((f) => f.id == episodeIndex);
-    if (directMatch != null) return directMatch.id;
-
-    // Strategy 3: Fallback to first file
-    return files.first.id;
+    _logger.w("No metadata available, streaming with fallback file ${_episodeIndex + 1}");
+    return _torrentService.getStreamUrl(hash, _episodeIndex + 1);
   }
 
   /// Removes non-standard query parameters
@@ -528,25 +499,6 @@ class VideoService implements VideoPlaybackCommands {
     } catch (e) {
       return magnet;
     }
-  }
-
-  String _extractHashFromMagnet(String magnet) {
-    try {
-      final uri = Uri.parse(magnet);
-      final xt = uri.queryParameters['xt'];
-      if (xt != null && xt.startsWith("urn:btih:")) {
-        return xt.substring("urn:btih:".length).toLowerCase();
-      }
-    } catch (e) {
-      _logger.w("Failed to parse magnet URI: $e");
-    }
-    // Fallback: try to extract 40-char hex hash from the string
-    final hexHashMatch = RegExp(r'([0-9a-fA-F]{40})').firstMatch(magnet);
-    if (hexHashMatch != null) {
-      return hexHashMatch.group(1)!.toLowerCase();
-    }
-    _logger.e("Could not extract infohash from magnet URI");
-    throw Exception("Could not extract infohash from magnet URI");
   }
 
   void _attemptDisposeTorrent() {
