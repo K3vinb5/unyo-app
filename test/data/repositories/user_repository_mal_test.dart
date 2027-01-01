@@ -1108,7 +1108,8 @@ void main() {
         accessToken: 'replaced-access',
         refreshToken: 'replaced-refresh',
       );
-      await repository.updateUserInfo(replaced);
+      final Box<MalUserModel> box = await Hive.openBox<MalUserModel>(UserRepositoryMal.usersBoxName);
+      await box.put(replaced.name, replaced);
       final MalUserModel rejected = account(expiresAt: '2000-01-01T00:00:00.000').copyWith(
         accessToken: 'rejected-access',
       );
