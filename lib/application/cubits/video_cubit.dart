@@ -381,7 +381,12 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
         _logger.i("VideoService updated for new episode.");
       },
     );
-    if (changed || isClosed || generation != _episodeNavigationGeneration) return;
+    if (isClosed || generation != _episodeNavigationGeneration) return;
+    if (changed) {
+      // Preparing may have used up the time the ready check waits.
+      if (!_videoService.isVideoReady) _triggerUserMediaEntryUpdate();
+      return;
+    }
     // The previous episode is still loaded, so its header stays and its own
     // progress keeps counting.
     _pendingVideoInfo = null;
