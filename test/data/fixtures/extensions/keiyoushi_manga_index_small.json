@@ -1,0 +1,125 @@
+{
+  "name": "Keiyoushi",
+  "badgeLabel": "KEI",
+  "signingKey": "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2",
+  "contact": {
+    "website": "https://keiyoushi.github.io",
+    "discord": "https://discord.gg/3FbCpdKbdY"
+  },
+  "iconUrl": "https://keiyoushi.github.io/android-chrome-192x192.png",
+  "extensionList": {
+    "extensions": [
+      {
+        "name": "AchyManga",
+        "packageName": "eu.kanade.tachiyomi.extension.all.achymanga",
+        "resources": {
+          "apkUrl": "https://github.com/keiyoushi/extensions/releases/download/19bb42f-0/tachiyomi-all.achymanga-v1.6.2.apk",
+          "iconUrl": "https://cdn.jsdelivr.net/gh/keiyoushi/extensions-source@main/src/all/achymanga/res/mipmap-xxxhdpi/ic_launcher.png",
+          "jarUrl": "https://github.com/keiyoushi/extensions/releases/download/19bb42f-0/tachiyomi-all.achymanga-v1.6.2.jar"
+        },
+        "extensionLib": "1.6",
+        "versionCode": "106002",
+        "versionName": "1.6.2",
+        "contentWarning": "CONTENT_WARNING_MIXED",
+        "sources": [
+          {
+            "id": "9124545289113350724",
+            "name": "AchyManga",
+            "language": "es",
+            "homeUrl": "https://achymanga.online"
+          },
+          {
+            "id": "2311891545723109443",
+            "name": "AchyManga",
+            "language": "en",
+            "homeUrl": "https://achymanga.online"
+          }
+        ]
+      },
+      {
+        "name": "Manga UP!",
+        "packageName": "eu.kanade.tachiyomi.extension.all.mangaup",
+        "resources": {
+          "apkUrl": "https://github.com/keiyoushi/extensions/releases/download/19bb42f-0/tachiyomi-all.mangaup-v1.6.4.apk",
+          "iconUrl": "https://cdn.jsdelivr.net/gh/keiyoushi/extensions-source@main/src/all/mangaup/res/mipmap-xxxhdpi/ic_launcher.png",
+          "jarUrl": "https://github.com/keiyoushi/extensions/releases/download/19bb42f-0/tachiyomi-all.mangaup-v1.6.4.jar"
+        },
+        "extensionLib": "1.6",
+        "versionCode": "106004",
+        "versionName": "1.6.4",
+        "contentWarning": "CONTENT_WARNING_SAFE",
+        "sources": [
+          {
+            "id": "7689478295161479290",
+            "name": "Manga UP!",
+            "language": "en",
+            "homeUrl": "https://global.manga-up.com"
+          }
+        ]
+      },
+      {
+        "name": "Alphapolis",
+        "packageName": "eu.kanade.tachiyomi.extension.ja.alphapolis",
+        "resources": {
+          "apkUrl": "https://github.com/keiyoushi/extensions/releases/download/19bb42f-1/tachiyomi-ja.alphapolis-v1.6.4.apk",
+          "iconUrl": "https://cdn.jsdelivr.net/gh/keiyoushi/extensions-source@main/src/ja/alphapolis/res/mipmap-xxxhdpi/ic_launcher.png",
+          "jarUrl": "https://github.com/keiyoushi/extensions/releases/download/19bb42f-1/tachiyomi-ja.alphapolis-v1.6.4.jar"
+        },
+        "extensionLib": "1.6",
+        "versionCode": "106004",
+        "versionName": "1.6.4",
+        "contentWarning": "CONTENT_WARNING_MIXED",
+        "sources": [
+          {
+            "id": "1943011614685426671",
+            "name": "Alphapolis",
+            "language": "ja",
+            "homeUrl": "https://www.alphapolis.co.jp"
+          }
+        ]
+      },
+      {
+        "name": "MangaCloud",
+        "packageName": "eu.kanade.tachiyomi.extension.ar.mangacloud",
+        "resources": {
+          "apkUrl": "https://github.com/keiyoushi/extensions/releases/download/19bb42f-0/tachiyomi-ar.mangacloud-v1.6.4.apk",
+          "iconUrl": "https://cdn.jsdelivr.net/gh/keiyoushi/extensions-source@main/src/ar/mangacloud/res/mipmap-xxxhdpi/ic_launcher.png",
+          "jarUrl": "https://github.com/keiyoushi/extensions/releases/download/19bb42f-0/tachiyomi-ar.mangacloud-v1.6.4.jar"
+        },
+        "extensionLib": "1.6",
+        "versionCode": "106004",
+        "versionName": "1.6.4",
+        "contentWarning": "CONTENT_WARNING_SAFE",
+        "sources": [
+          {
+            "id": "1630897072449336068",
+            "name": "MangaCloud",
+            "language": "ar",
+            "homeUrl": "https://mangacloud.online"
+          }
+        ]
+      },
+      {
+        "name": "MangaCloud",
+        "packageName": "eu.kanade.tachiyomi.extension.en.mangacloud",
+        "resources": {
+          "apkUrl": "https://github.com/keiyoushi/extensions/releases/download/19bb42f-0/tachiyomi-en.mangacloud-v1.6.4.apk",
+          "iconUrl": "https://cdn.jsdelivr.net/gh/keiyoushi/extensions-source@main/src/en/mangacloud/res/mipmap-xxxhdpi/ic_launcher.png",
+          "jarUrl": "https://github.com/keiyoushi/extensions/releases/download/19bb42f-0/tachiyomi-en.mangacloud-v1.6.4.jar"
+        },
+        "extensionLib": "1.6",
+        "versionCode": "106004",
+        "versionName": "1.6.4",
+        "contentWarning": "CONTENT_WARNING_SAFE",
+        "sources": [
+          {
+            "id": "8787213233662904706",
+            "name": "MangaCloud",
+            "language": "en",
+            "homeUrl": "https://mangacloud.org"
+          }
+        ]
+      }
+    ]
+  }
+}

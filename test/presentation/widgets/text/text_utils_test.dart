@@ -165,4 +165,20 @@ void main() {
       );
     });
   });
+
+  group('formatISO8601DateTime', () {
+    test('accepts partial MAL dates without throwing', () {
+      expect(TextUtils.formatISO8601DateTime('2017'), <String>['~', '~', '2017']);
+      expect(TextUtils.formatISO8601DateTime('2017-10'), <String>['~', '10', '2017']);
+    });
+
+    test('keeps the existing full-date and timestamp formatting', () {
+      expect(TextUtils.formatISO8601DateTime('2022-11-26'), <String>['26', '11', '2022']);
+      expect(
+        TextUtils.formatISO8601DateTime('2022-11-26T17:19:28+00:00'),
+        <String>['26', '11', '2022'],
+      );
+      expect(TextUtils.formatISO8601DateTime(''), <String>['~', '~', '~']);
+    });
+  });
 }

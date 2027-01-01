@@ -1,0 +1,22 @@
+[
+  {
+    "name": "Aniyomi: Foo Anime",
+    "pkg": "eu.kanade.tachiyomi.animeextension.en.foo",
+    "apk": "aniyomi-en.foo-v1.2.3.apk",
+    "lang": "en",
+    "code": 123,
+    "version": "1.2.3",
+    "nsfw": 0,
+    "sources": []
+  },
+  {
+    "name": "Aniyomi: Bar Anime",
+    "pkg": "eu.kanade.tachiyomi.animeextension.all.bar",
+    "apk": "aniyomi-all.bar-v2.0.0.apk",
+    "lang": "all",
+    "code": 200,
+    "version": "2.0.0",
+    "nsfw": 1,
+    "sources": []
+  }
+]

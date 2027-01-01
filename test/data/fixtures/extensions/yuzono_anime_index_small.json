@@ -1,0 +1,109 @@
+{
+  "name": "Yūzōnō",
+  "badgeLabel": "Yū",
+  "signingKey": "cbec121aa82ebb02aaa73806992e0368a97d47b5451ed6524816d03084c45905",
+  "contact": {
+    "website": "https://yuzono.github.io",
+    "discord": "https://discord.gg/85MZhUX688"
+  },
+  "extensionList": {
+    "extensions": [
+      {
+        "name": "AnimeOnsen",
+        "packageName": "eu.kanade.tachiyomi.animeextension.all.animeonsen",
+        "resources": {
+          "apkUrl": "https://cdn.jsdelivr.net/gh/yuzono/anime-repo@repo/apk/aniyomi-all.animeonsen-v16.12.apk",
+          "iconUrl": "https://cdn.jsdelivr.net/gh/yuzono/anime-repo@repo/icon/eu.kanade.tachiyomi.animeextension.all.animeonsen.png"
+        },
+        "extensionLib": "16",
+        "versionCode": "12",
+        "versionName": "16.12",
+        "contentWarning": "CONTENT_WARNING_SAFE",
+        "sources": [
+          {
+            "id": "8542735178285060053",
+            "name": "AnimeOnsen",
+            "language": "all",
+            "homeUrl": "https://www.animeonsen.xyz"
+          }
+        ]
+      },
+      {
+        "name": "Castle TV",
+        "packageName": "eu.kanade.tachiyomi.animeextension.all.castletv",
+        "resources": {
+          "apkUrl": "https://cdn.jsdelivr.net/gh/yuzono/anime-repo@repo/apk/aniyomi-all.castletv-v16.3.apk",
+          "iconUrl": "https://cdn.jsdelivr.net/gh/yuzono/anime-repo@repo/icon/eu.kanade.tachiyomi.animeextension.all.castletv.png"
+        },
+        "extensionLib": "16",
+        "versionCode": "3",
+        "versionName": "16.3",
+        "contentWarning": "CONTENT_WARNING_MIXED",
+        "sources": [
+          {
+            "id": "2505380552862183475",
+            "name": "Castle TV",
+            "language": "all",
+            "homeUrl": "https://api.hlowb.com",
+            "mirrorUrls": [
+              "https://api.hlowb.com",
+              "https://api.hwnou.com"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Jable",
+        "packageName": "eu.kanade.tachiyomi.animeextension.all.jable",
+        "resources": {
+          "apkUrl": "https://cdn.jsdelivr.net/gh/yuzono/anime-repo@repo/apk/aniyomi-all.jable-v16.5.apk",
+          "iconUrl": "https://cdn.jsdelivr.net/gh/yuzono/anime-repo@repo/icon/eu.kanade.tachiyomi.animeextension.all.jable.png"
+        },
+        "extensionLib": "16",
+        "versionCode": "5",
+        "versionName": "16.5",
+        "contentWarning": "CONTENT_WARNING_NSFW",
+        "sources": [
+          {
+            "id": "4927468808524123411",
+            "name": "Jable",
+            "language": "zh",
+            "homeUrl": "https://jable.tv"
+          },
+          {
+            "id": "889668913079212135",
+            "name": "Jable",
+            "language": "en",
+            "homeUrl": "https://jable.tv"
+          },
+          {
+            "id": "7335707215680841826",
+            "name": "Jable",
+            "language": "ja",
+            "homeUrl": "https://jable.tv"
+          }
+        ]
+      },
+      {
+        "name": "Anime4up",
+        "packageName": "eu.kanade.tachiyomi.animeextension.ar.anime4up",
+        "resources": {
+          "apkUrl": "https://cdn.jsdelivr.net/gh/yuzono/anime-repo@repo/apk/aniyomi-ar.anime4up-v16.88.apk",
+          "iconUrl": "https://cdn.jsdelivr.net/gh/yuzono/anime-repo@repo/icon/eu.kanade.tachiyomi.animeextension.ar.anime4up.png"
+        },
+        "extensionLib": "16",
+        "versionCode": "88",
+        "versionName": "16.88",
+        "contentWarning": "CONTENT_WARNING_SAFE",
+        "sources": [
+          {
+            "id": "528782559387795213",
+            "name": "Anime4Up",
+            "language": "ar",
+            "homeUrl": "https://animee4up.com"
+          }
+        ]
+      }
+    ]
+  }
+}
