@@ -49,6 +49,10 @@ class VideoService implements VideoPlaybackCommands {
   /// Whether the media the player holds has been loaded.
   bool _isMediaLoaded = false;
 
+  /// Whether the media set last has reported that it is loading. An `invalid`
+  /// before that belongs to the media it replaced.
+  bool _hasMediaStartedLoading = false;
+
   /// Puts back the episode and server of the media the player holds, after a
   /// request that got as far as the fields but not to the player.
   void Function()? _restoreHeldMedia;
@@ -248,6 +252,39 @@ class VideoService implements VideoPlaybackCommands {
     };
   }
 
+  static const int _minTextureHeight = 1080;
+
+  /// The creation that is running, so that no second one starts and [dispose]
+  /// can wait for it.
+  Future<void>? _textureCreation;
+
+  /// Creates the video texture when a media has loaded and there is none yet.
+  ///
+  /// Not when the media is set: late events of the media before answer that
+  /// request with null. An existing texture is kept, because fvp 0.39 stops
+  /// loading the next media when a texture is released on a player in use. Later
+  /// media are drawn into it with their own aspect ratio, so it is not created
+  /// smaller than full HD.
+  Future<void> _ensureTexture() async {
+    bool isNeeded() => !_isDisposed && _textureCreation == null && (_player.textureId.value ?? -1) < 0;
+    if (!isNeeded()) return;
+    final Size? size = await _player.textureSize;
+    if (size == null || size.isEmpty || !isNeeded()) return;
+    final double scale = size.height < _minTextureHeight ? _minTextureHeight / size.height : 1;
+    final Future<void> creation = _createTexture((size.width * scale).round(), (size.height * scale).round());
+    _textureCreation = creation;
+    await creation;
+    _textureCreation = null;
+  }
+
+  Future<void> _createTexture(int width, int height) async {
+    try {
+      await _player.updateTexture(width: width, height: height);
+    } catch (e, st) {
+      _logger.w("Could not create the video texture", error: e, stackTrace: st);
+    }
+  }
+
   /// Hands [media] to the player and releases the torrents of earlier ones.
   void _setMedia(_ResolvedMedia media) {
     _isSwitching = false;
@@ -255,14 +292,7 @@ class VideoService implements VideoPlaybackCommands {
     _isVideoReady = false;
     _isBuffering = true;
     _player.media = media.url;
-    // Setting a media cancels a texture request that is still waiting for the
-    // size of the one before, so each media needs its own.
-    unawaited(
-      _player.updateTexture().then<void>(
-        (_) {},
-        onError: (Object e) => _logger.w("Could not create the video texture: $e"),
-      ),
-    );
+    _hasMediaStartedLoading = false;
     _restoreHeldMedia = _captureRequest();
     for (final String hash in _torrentHashes.toList()) {
       if (hash == media.torrentHash) continue;
@@ -601,7 +631,14 @@ class VideoService implements VideoPlaybackCommands {
     playing.dispose();
     _mediaStatusSubscription?.cancel();
     setFullscreen(_initialFullscreen);
-    _player.dispose();
+    final Future<void>? creation = _textureCreation;
+    if (creation == null) {
+      _player.dispose();
+    } else {
+      // A texture that appears after the player is gone would point at it.
+      _player.state = mdk.PlaybackState.paused;
+      creation.timeout(const Duration(seconds: 2), onTimeout: () {}).whenComplete(_player.dispose);
+    }
     _attemptDisposeTorrent();
   }
 
@@ -763,7 +800,11 @@ class VideoService implements VideoPlaybackCommands {
 
   bool _onMediaStatusInit(mdk.MediaStatus oldStatus, mdk.MediaStatus newStatus) {
     if (_isDisposed) return false;
-    if (newStatus.test(mdk.MediaStatus.loaded)) _isMediaLoaded = true;
+    if (newStatus.test(mdk.MediaStatus.loading)) _hasMediaStartedLoading = true;
+    if (newStatus.test(mdk.MediaStatus.loaded)) {
+      _isMediaLoaded = true;
+      unawaited(_ensureTexture());
+    }
     if (_isSwitching) return false;
 
     if (newStatus.test(mdk.MediaStatus.loaded) && !_isVideoReady) {
@@ -785,6 +826,7 @@ class VideoService implements VideoPlaybackCommands {
       _isBuffering = false;
     }
     if (newStatus.test(mdk.MediaStatus.invalid)) {
+      if (!_hasMediaStartedLoading) return false;
       if (!_isDisposed) {
         _onErrorCallback("Failed to load media. Please try again later.");
       }
