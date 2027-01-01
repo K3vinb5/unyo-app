@@ -600,6 +600,17 @@ void main() {
         expect(cubit.state.selectedAnime.id, firstAnime.id);
         expect(cubit.state.mediaListEntry.progress, 9);
         expect(cubit.state.newMediaListEntry.progress, 9);
+        await cubit.updateMediaListEntryScore(8);
+        await cubit.updateMediaListEntry(buildContext);
+        await pumpEventQueue();
+        final List<MediaListEntry> written = verify(() => animeRepository.updateMediaListEntry(
+              captureAny(),
+              any(),
+              any(),
+              previousStatus: any(named: 'previousStatus'),
+            )).captured.cast<MediaListEntry>();
+        expect(written, hasLength(2));
+        expect(written.last, entryWith(progress: 9, score: 8, status: 'COMPLETED'));
       });
 
       test('switching away and back during a delete emits the home reload and drops the late delete reply', () async {
