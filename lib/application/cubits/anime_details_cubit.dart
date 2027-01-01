@@ -28,6 +28,7 @@ import 'package:unyo/core/notification/reload/reload_type.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/notification/video_info_notifier.dart';
 import 'package:unyo/core/services/api/http/http_exception.dart';
+import 'package:unyo/core/services/extensions/extension_check_error.dart';
 import 'package:unyo/core/services/extensions/extension_identity.dart';
 import 'package:unyo/core/services/media/media_provenance.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
@@ -871,7 +872,15 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
         );
       }
     } catch (e, stackTrace) {
-      handleError("Error fetching Anime Info from selected extension: $e", stackTrace: stackTrace);
+      if (isExtensionCheckError(e)) {
+        showSnackBarEffect(
+          'error_extension_check_title',
+          messageKey: 'error_extension_check_message',
+          contentType: ContentType.failure,
+        );
+      } else {
+        handleError("Error fetching Anime Info from selected extension: $e", stackTrace: stackTrace);
+      }
     }
   }
 
@@ -950,7 +959,15 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
         return false;
       }
     } catch (e, stackTrace) {
-      handleError("Error fetching Episodes Info from selected extension: $e", stackTrace: stackTrace);
+      if (isExtensionCheckError(e)) {
+        showSnackBarEffect(
+          'error_extension_check_title',
+          messageKey: 'error_extension_check_message',
+          contentType: ContentType.failure,
+        );
+      } else {
+        handleError("Error fetching Episodes Info from selected extension: $e", stackTrace: stackTrace);
+      }
       return false;
     }
   }
@@ -1006,7 +1023,15 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
         return false;
       }
     } catch (e, stackTrace) {
-      handleError("Error fetching Videos Info from selected extension: $e", stackTrace: stackTrace);
+      if (isExtensionCheckError(e)) {
+        showSnackBarEffect(
+          'error_extension_check_title',
+          messageKey: 'error_extension_check_message',
+          contentType: ContentType.failure,
+        );
+      } else {
+        handleError("Error fetching Videos Info from selected extension: $e", stackTrace: stackTrace);
+      }
       return false;
     }
   }

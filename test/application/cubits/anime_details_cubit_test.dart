@@ -131,6 +131,7 @@ void main() {
     registerFallbackValue(AnimeModel.empty());
     registerFallbackValue(MediaListEntryModel.empty());
     registerFallbackValue(MockJSAnime());
+    registerFallbackValue(MockJSEpisode());
   });
 
   setUp(() async {
@@ -461,6 +462,117 @@ void main() {
       expect(cubit.state.extensionAnimeResults, hasLength(2));
       expect(cubit.state.selectedAnimeResultIndex, 1);
       expect(snackbars.any((effect) => effect.titleKey == 'error_generic_title'), isFalse, reason: rendered.join('; '));
+    });
+
+    test('shows the extension check notice when search is stopped by a captcha check', () async {
+      when(() => extensionRepository.getAnimeSearchResults(any(), any())).thenThrow(
+        'Exception in Java code called through JNI: java.lang.IllegalStateException: '
+        "Captcha needs interaction, but the app isn't in the foreground\n\n"
+        "java.lang.IllegalStateException: Captcha needs interaction, but the app isn't in the foreground",
+      );
+      await emitAnimeIntoState();
+
+      await cubit.selectAnimeExtension(testExtension.name);
+      await pumpEventQueue();
+
+      final List<ShowSnackbarEffect> snackbars = snackbarsOf(cubit.state);
+      expect(
+        snackbars.any(
+          (effect) =>
+              effect.titleKey == 'error_extension_check_title' &&
+              effect.messageKey == 'error_extension_check_message',
+        ),
+        isTrue,
+      );
+      expect(snackbars.any((effect) => effect.titleKey == 'error_generic_title'), isFalse);
+    });
+
+    test('shows the extension check notice when the episode list is stopped by a Cloudflare check', () async {
+      final MockJSAnime extensionAnime = mockAnimeWithTitle(userPreferredTitle);
+      when(() => extensionRepository.getAnimeSearchResults(any(), any()))
+          .thenAnswer((_) async => <JSAnime>[extensionAnime]);
+      when(() => extensionRepository.getAnimeEpisodeList(any(), any())).thenThrow(
+        'Exception in Java code called through JNI: '
+        'eu.kanade.tachiyomi.network.interceptor.CloudflareBypassException: '
+        'Cloudflare challenge could not be completed in WebView\n\n'
+        'eu.kanade.tachiyomi.network.interceptor.CloudflareBypassException: '
+        'Cloudflare challenge could not be completed in WebView',
+      );
+      await emitAnimeIntoState();
+      await cubit.selectAnimeExtension(testExtension.name);
+      await pumpEventQueue();
+
+      await cubit.openAnimeServerSelectionDrawer(MockBuildContext(), 1);
+      await pumpEventQueue();
+
+      final List<ShowSnackbarEffect> snackbars = snackbarsOf(cubit.state);
+      expect(
+        snackbars.any(
+          (effect) =>
+              effect.titleKey == 'error_extension_check_title' &&
+              effect.messageKey == 'error_extension_check_message',
+        ),
+        isTrue,
+      );
+      expect(snackbars.any((effect) => effect.titleKey == 'error_generic_title'), isFalse);
+    });
+
+    test('shows the extension check notice when the video list is stopped by a Cloudflare check', () async {
+      final MockJSAnime extensionAnime = mockAnimeWithTitle(userPreferredTitle);
+      when(() => extensionRepository.getAnimeSearchResults(any(), any()))
+          .thenAnswer((_) async => <JSAnime>[extensionAnime]);
+      when(() => extensionRepository.getAnimeEpisodeList(any(), any()))
+          .thenAnswer((_) async => <JSEpisode>[episodeWithNumber(1)]);
+      when(() => extensionRepository.getAnimeVideoList(any(), any())).thenThrow(
+        'Exception in Java code called through JNI: '
+        'eu.kanade.tachiyomi.network.interceptor.CloudflareBypassException: '
+        'Cloudflare challenge could not be completed in WebView\n\n'
+        'eu.kanade.tachiyomi.network.interceptor.CloudflareBypassException: '
+        'Cloudflare challenge could not be completed in WebView',
+      );
+      await emitAnimeIntoState();
+      await cubit.selectAnimeExtension(testExtension.name);
+      await pumpEventQueue();
+      await cubit.openAnimeServerSelectionDrawer(MockBuildContext(), 1);
+      await pumpEventQueue();
+
+      final List<ShowDrawerDialogEffect> drawers =
+          cubit.state.effects.whereType<ShowDrawerDialogEffect>().toList();
+      expect(drawers, hasLength(1));
+      final AnimeServerSelectionDrawer drawer = drawers.single.drawerDialog as AnimeServerSelectionDrawer;
+      final bool keepOpen = await drawer.onOpen();
+
+      expect(keepOpen, isFalse);
+      final List<ShowSnackbarEffect> snackbars = snackbarsOf(cubit.state);
+      expect(
+        snackbars.any(
+          (effect) =>
+              effect.titleKey == 'error_extension_check_title' &&
+              effect.messageKey == 'error_extension_check_message',
+        ),
+        isTrue,
+      );
+      expect(snackbars.any((effect) => effect.titleKey == 'error_generic_title'), isFalse);
+    });
+
+    test('keeps the generic notice for other extension search errors', () async {
+      when(() => extensionRepository.getAnimeSearchResults(any(), any()))
+          .thenThrow(Exception('broken extension'));
+      await emitAnimeIntoState();
+
+      await cubit.selectAnimeExtension(testExtension.name);
+      await pumpEventQueue();
+
+      final List<ShowSnackbarEffect> snackbars = snackbarsOf(cubit.state);
+      expect(
+        snackbars.any(
+          (effect) =>
+              effect.titleKey == 'error_generic_title' &&
+              effect.messageKey == 'error_generic_message',
+        ),
+        isTrue,
+      );
+      expect(snackbars.any((effect) => effect.titleKey == 'error_extension_check_title'), isFalse);
     });
 
     group('metadata-service reload', () {
