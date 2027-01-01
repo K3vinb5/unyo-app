@@ -27,6 +27,7 @@ class UnyoExtensionButton extends StatelessWidget {
   final String version;
   final int nsfw;
   final String repoUrl;
+  final bool isBusy;
 
   const UnyoExtensionButton({
     super.key,
@@ -40,6 +41,7 @@ class UnyoExtensionButton extends StatelessWidget {
     required this.repoUrl,
     this.onDeletePressed,
     this.onSettingsPressed,
+    this.isBusy = false,
   });
 
   @override
@@ -122,7 +124,25 @@ class UnyoExtensionButton extends StatelessWidget {
             ),
             Row(
               children: [
-                onDownloadPressed != null
+                if (isBusy)
+                  Padding(
+                    padding: EdgeInsets.only(left: 10.0.w),
+                    child: SizedBox(
+                      width: 45,
+                      height: 45,
+                      child: Center(
+                        child: SizedBox(
+                          width: 24,
+                          height: 24,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: ColorScheme.of(context).tertiary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                (!isBusy && onDownloadPressed != null)
                     ? Padding(
                       padding: EdgeInsets.only(left: 10.0.w),
                       child: Tooltip(
@@ -143,7 +163,7 @@ class UnyoExtensionButton extends StatelessWidget {
                       ),
                     )
                     : const SizedBox(),
-                onUpdatePressed != null
+                (!isBusy && onUpdatePressed != null)
                     ? Padding(
                       padding: EdgeInsets.only(left: 10.0.w),
                       child: Tooltip(
@@ -164,7 +184,7 @@ class UnyoExtensionButton extends StatelessWidget {
                       ),
                     )
                     : const SizedBox(),
-                onSettingsPressed != null
+                (!isBusy && onSettingsPressed != null)
                     ? Padding(
                       padding: EdgeInsets.only(left: 10.0.w),
                       child: Tooltip(
@@ -185,7 +205,7 @@ class UnyoExtensionButton extends StatelessWidget {
                       ),
                     )
                     : const SizedBox(),
-                onDeletePressed != null
+                (!isBusy && onDeletePressed != null)
                     ? Padding(
                       padding: EdgeInsets.only(left: 10.0.w),
                       child: Tooltip(

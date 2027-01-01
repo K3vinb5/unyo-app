@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:awesome_snackbar_content/awesome_snackbar_content.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:logger/logger.dart';
@@ -15,6 +16,7 @@ import 'package:unyo/core/notification/reload/reload_type.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/services/api/http/response_cache_scope.dart';
 import 'package:unyo/core/services/media/episode_service.dart';
+import 'package:unyo/core/services/extensions/extension_repository_urls.dart';
 import 'package:unyo/core/services/media/media_service.dart';
 import 'package:unyo/core/theme/color_image_service.dart';
 import 'package:unyo/core/theme/theme_service.dart';
@@ -295,18 +297,7 @@ class SettingsCubit extends Cubit<SettingsState> with EffectMixin<SettingsState>
         title: "Aniyomi extensions repository URL",
         currentRepositoriesUrls: state.loggedUser.settings.aniyomiExtensionsRepositories,
         onSubmitted: (newExtensionsRepositories) {
-          if (newExtensionsRepositories.isEmpty) {
-            return;
-          }
-          try {
-            Settings updatedSettings = (state.loggedUser.settings as SettingsModel).copyWith(
-              aniyomiExtensionsRepositories: newExtensionsRepositories.where((url) => _isValidRepoUrl(url)).toList(),
-            );
-            _updateUserInfo(updatedSettings);
-          } catch (e, stackTrace) {
-            logger.e("Error updating Aniyomi extensions URL $e", stackTrace: stackTrace);
-            handleError("Error updating Aniyomi extensions URL", stackTrace: stackTrace);
-          }
+          _saveRepositoryUrls(newExtensionsRepositories, aniyomi: true);
         },
       ),
     );
@@ -320,18 +311,7 @@ class SettingsCubit extends Cubit<SettingsState> with EffectMixin<SettingsState>
         title: "Tachiyomi extensions repository URL",
         currentRepositoriesUrls: state.loggedUser.settings.tachiyomiExtensionsRepositories,
         onSubmitted: (newExtensionsRepositories) {
-          if (newExtensionsRepositories.isEmpty) {
-            return;
-          }
-          try {
-            Settings updatedSettings = (state.loggedUser.settings as SettingsModel).copyWith(
-              tachiyomiExtensionsRepositories: newExtensionsRepositories.where((url) => _isValidRepoUrl(url)).toList(),
-            );
-            _updateUserInfo(updatedSettings);
-          } catch (e, stackTrace) {
-            logger.e("Error updating Tachiyomi extensions URL $e", stackTrace: stackTrace);
-            handleError("Error updating Tachiyomi extensions URL", stackTrace: stackTrace);
-          }
+          _saveRepositoryUrls(newExtensionsRepositories, aniyomi: false);
         },
       ),
     );
@@ -358,6 +338,46 @@ class SettingsCubit extends Cubit<SettingsState> with EffectMixin<SettingsState>
     );
   }
 
+  void _saveRepositoryUrls(List<String> submittedUrls, {required bool aniyomi}) {
+    final List<String> validUrls = <String>[];
+    final Set<String> seen = <String>{};
+    int invalidCount = 0;
+    for (final String rawUrl in submittedUrls) {
+      final String normalized = ExtensionRepositoryUrls.normalize(rawUrl);
+      if (!_isValidRepoUrl(normalized)) {
+        invalidCount++;
+        continue;
+      }
+      if (seen.add(normalized)) validUrls.add(normalized);
+    }
+    if (validUrls.isEmpty) {
+      logger.w("Rejected extension repository URLs, no valid entry in: $submittedUrls");
+      showSnackBarEffect(
+        'ext_repositories_invalid_title',
+        messageKey: 'ext_repositories_invalid_message',
+        contentType: ContentType.failure,
+      );
+      return;
+    }
+    try {
+      final SettingsModel settings = state.loggedUser.settings as SettingsModel;
+      final Settings updatedSettings = aniyomi
+          ? settings.copyWith(aniyomiExtensionsRepositories: validUrls)
+          : settings.copyWith(tachiyomiExtensionsRepositories: validUrls);
+      _updateUserInfo(updatedSettings);
+      if (invalidCount > 0) {
+        showSnackBarEffect(
+          'ext_repositories_partial_title',
+          messageKey: 'ext_repositories_partial_message',
+          contentType: ContentType.warning,
+        );
+      }
+    } catch (e, stackTrace) {
+      logger.e("Error updating extension repository URLs $e", stackTrace: stackTrace);
+      handleError("Error updating extension repository URLs", stackTrace: stackTrace);
+    }
+  }
+
   Future<void> _updateUserInfo(Settings settings) async {
     try {
       switch (state.loggedUser) {
@@ -381,15 +401,6 @@ class SettingsCubit extends Cubit<SettingsState> with EffectMixin<SettingsState>
   }
 
   bool _isValidRepoUrl(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri == null) return false;
-
-    // Structural rules
-    if (!uri.isAbsolute) return false;
-    if (uri.scheme != 'https') return false;
-    if (uri.host.isEmpty) return false;
-    if (!url.toLowerCase().endsWith('.json')) return false;
-
-    return true;
+    return ExtensionRepositoryUrls.isValidIndexUrl(url);
   }
 }
