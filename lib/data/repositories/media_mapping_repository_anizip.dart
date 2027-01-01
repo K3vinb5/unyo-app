@@ -1,4 +1,8 @@
 // External dependencies
+import 'dart:async';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
 import 'package:logger/logger.dart';
 
 // Internal dependencies
@@ -6,6 +10,7 @@ import 'package:unyo/config/config.dart' as config;
 import 'package:unyo/core/di/locator.dart';
 import 'package:unyo/core/services/api/dto/anizip/anizip_id_mappings_entity.dart';
 import 'package:unyo/core/services/api/http/api_response.dart';
+import 'package:unyo/core/services/api/http/http_exception.dart';
 import 'package:unyo/core/services/api/http/http_service.dart';
 import 'package:unyo/core/services/media/media_id_service.dart';
 
@@ -45,15 +50,30 @@ class MediaMappingRepositoryAnizip implements AniZipIdLookup {
         "${config.anizipBaseEndpoint}/mappings?$query",
         fromJson: AnizipIdMappingsEntity.fromJson,
       );
+      if (response.statusCode == 429 || response.statusCode >= 500) {
+        _logger.e("AniZip mapping lookup failed for $label: status ${response.statusCode}");
+        throw HttpServerException(response.statusCode, 'AniZip mapping lookup failed');
+      }
       if (response.statusCode > 299) {
         _logger.e("AniZip mapping lookup failed for $label: status ${response.statusCode}");
         return null;
       }
       return response.data.mappings;
+    } on HttpServerException catch (e) {
+      if (e.statusCode == 429 || e.statusCode >= 500) rethrow;
+      _logger.w("AniZip mapping lookup missed for $label: ${e.statusCode}");
+      return null;
+    } on HttpException {
+      rethrow;
+    } on TimeoutException {
+      throw HttpTimeoutException("AniZip mapping lookup for $label timed out");
+    } on SocketException catch (e) {
+      throw HttpNetworkException("AniZip mapping lookup for $label failed: ${e.message}");
+    } on http.ClientException catch (e) {
+      throw HttpNetworkException("AniZip mapping lookup for $label failed: ${e.message}");
     } catch (e) {
-      // A transient AniZip failure (network, timeout, bad payload) must degrade
-      // to a mapping miss, not abort the details flow: the caller's chain still
-      // has the title search and the unresolved fallback to fall back on.
+      // A malformed payload is a real "no match"; transport failures above are
+      // surfaced so the caller can keep the entry unread and retry later.
       _logger.w("AniZip mapping lookup failed for $label: $e");
       return null;
     }

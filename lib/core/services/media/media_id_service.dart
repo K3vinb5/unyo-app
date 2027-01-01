@@ -105,9 +105,14 @@ class _LinkResolution {
   final IdMapping? mapping;
   final List<MediaLinkCandidate> candidates;
 
+  /// Transport failure that interrupted the chain, if any. Never cached as an
+  /// `unresolved` row; entry reads rethrow it so an unread entry stays unread.
+  final HttpException? transportError;
+
   const _LinkResolution({
     this.mapping,
     this.candidates = const <MediaLinkCandidate>[],
+    this.transportError,
   });
 }
 
@@ -237,6 +242,9 @@ class MediaIdService {
       title: MediaFields.searchTitle(anime),
       knownMalId: anime.idMal,
     );
+    if (resolution.transportError != null) {
+      throw resolution.transportError!;
+    }
     final IdMapping? mapping = resolution.mapping;
     if (mapping == null ||
         !mapping.isResolved ||
@@ -405,6 +413,7 @@ class MediaIdService {
       );
     }
 
+    HttpException? transportError;
     try {
       final int? pivot = await _pivotFor(
         source,
@@ -422,21 +431,33 @@ class MediaIdService {
         if (targetMapping != null)
           return _LinkResolution(mapping: targetMapping);
       }
+    } on HttpException catch (e) {
+      // A transport failure is not a proved miss: keep going with the title
+      // search, and never cache it as `unresolved`.
+      _logger.w(
+        "Mapping lookup for ${source.name}:$nativeId to ${target.name} failed ($e); "
+        "continuing without caching an unresolved row",
+      );
+      transportError = e;
+    }
 
-      // Step 3: heuristic title search, gated behind a user confirmation.
+    // Step 3: heuristic title search, gated behind a user confirmation.
+    try {
       final List<MediaLinkCandidate> candidates = await _titleSearch(
         target,
         title,
       );
       if (candidates.isNotEmpty) return _LinkResolution(candidates: candidates);
     } on HttpException catch (e) {
-      // A transport failure is not a proved miss: never cache it as
-      // `unresolved`, so the next open retries instead of staying poisoned.
       _logger.w(
-        "Mapping resolution for ${source.name}:$nativeId to ${target.name} failed ($e); "
+        "Mapping title search for ${source.name}:$nativeId to ${target.name} failed ($e); "
         "not caching an unresolved row",
       );
-      return const _LinkResolution();
+      transportError ??= e;
+    }
+
+    if (transportError != null) {
+      return _LinkResolution(transportError: transportError);
     }
 
     final IdMapping unresolved = IdMapping(
