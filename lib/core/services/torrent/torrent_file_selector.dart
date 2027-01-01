@@ -7,77 +7,87 @@ class TorrentFileSelector {
     '.mkv', '.mp4', '.avi', '.webm', '.mov', '.m4v', '.ts', '.m2ts', '.wmv', '.flv', '.mpg', '.mpeg', '.ogm',
   };
 
-  /// Numbers in release names that are never an episode: season prefixes, CRCs,
-  /// resolutions, codecs and bit depths.
+  /// Numbers in release names that are never an episode: CRCs, resolutions,
+  /// codecs, bit depths, audio channels and years.
   static final RegExp _noise = RegExp(
-    r'\[[0-9a-f]{8}\]|\b\d{3,4}x\d{3,4}\b|\b\d{3,4}[pi]\b|\b[xh][. ]?26[45]\b|\b\d+-?bits?\b|\bs\d{1,2}(?=\s*e\d)',
+    r'\[[0-9a-f]{8}\]'
+    r'|\b\d{3,4}x\d{3,4}\b'
+    r'|\b\d{3,4}[pi]\b'
+    r'|\b[xh][. ]?26[45]\b'
+    r'|\b\d+-?bits?\b'
+    r'|\b(?:flac|aac|ac3|e-?ac-?3|ddp?|dts|opus|truehd)[ ._-]?\d\.\d\b'
+    r'|\b[257]\.[01]\b'
+    r'|[(\[](?:19|20)\d\d[)\]]',
   );
 
-  static final RegExp _number = RegExp(
-    r'(?:^|[^a-z0-9.])(?:e|ep|episode)?[ ._]*0*(\d+(?:\.\d+)?)(?:v\d+)?(?![0-9a-z])',
+  /// Forms that name an episode: S01E04, 1x04, E04, Ep 04, Episode 4.
+  static final RegExp _explicit = RegExp(
+    r'(?:\bs\d{1,2}[ ._-]*e|\b\d{1,2}x|\b(?:episode|ep|e)[ ._-]*)0*(\d+(?:\.\d+)?)(?:v\d+)?(?![0-9a-z])',
   );
 
-  static String _cleanName(TorrentFileStat file) =>
-      path.posix.basenameWithoutExtension(file.path).toLowerCase().replaceAll(_noise, ' ');
+  static final RegExp _bare = RegExp(r'(?<![0-9a-z.])0*(\d+(?:\.\d+)?)(?:v\d+)?(?![0-9a-z])');
 
-  /// The episode numbers carried by the video file names.
-  static Set<num> episodeNumbersIn(List<TorrentFileStat> videos) {
-    final Set<num> numbers = <num>{};
-    for (final TorrentFileStat file in videos) {
-      final String name = _cleanName(file);
-      for (final RegExpMatch match in _number.allMatches(name)) {
-        final num? parsed = num.tryParse(match.group(1)!);
-        if (parsed != null && parsed > 0) numbers.add(parsed);
-      }
-    }
-    return numbers;
+  static List<num> _numbersIn(String filePath) {
+    final String name =
+        path.posix.basenameWithoutExtension(filePath).toLowerCase().replaceAll('_', ' ').replaceAll(_noise, ' ');
+    final Iterable<RegExpMatch> explicit = _explicit.allMatches(name);
+    return (explicit.isNotEmpty ? explicit : _bare.allMatches(name))
+        .map((RegExpMatch match) => num.parse(match.group(1)!))
+        .where((num number) => number > 0)
+        .toList();
   }
 
-  static bool _matchesEpisode(TorrentFileStat file, num episodeNumber) {
-    final String name = _cleanName(file);
-    final String formatted = _format(episodeNumber);
-    final RegExp target = RegExp(
-      '(?:^|[^a-z0-9.])(?:e|ep|episode)?[ ._]*0*${RegExp.escape(formatted)}(?:v\\d+)?(?![0-9a-z])',
-    );
-    return target.hasMatch(name);
-  }
-
-  static String _format(num value) {
-    if (value is int) return '$value';
-    final double parsed = value.toDouble();
-    if (parsed == parsed.truncateToDouble()) return '${parsed.toInt()}';
-    return '$parsed';
-  }
-
-  /// Returns the id of the file for the episode at the 0-based [episodeIndex].
+  /// Returns the id of the file for an episode. [files] must not be empty.
   ///
-  /// [episodeNumber] is the title's episode number (which need not match the
-  /// list position); when omitted the position is used as the number.
+  /// [episodeIndex] is the entry's place in the extension's list and
+  /// [episodeCount] the length of that list. [episodeNumber] is the title's
+  /// number, [extensionNumber] the one the extension uses, which differs for
+  /// later seasons and is what such files usually carry.
   ///
-  /// Order: the only video file; the one video whose name carries the episode
-  /// number; the video at that position when the names carry no numbers. When
-  /// names carry numbers but none matches, throws a readable error instead of
-  /// playing another episode. [files] must not be empty.
-  static int select(List<TorrentFileStat> files, int episodeIndex, {num? episodeNumber}) {
+  /// A single video always plays, and a title with one episode plays its largest
+  /// video. Otherwise the names decide. The place in the list only helps when
+  /// the torrent has as many videos as the list has entries. Without a sure
+  /// answer this throws a [FormatException] instead of playing another episode.
+  static int select(
+    List<TorrentFileStat> files, {
+    required int episodeIndex,
+    required int episodeCount,
+    required num episodeNumber,
+    num? extensionNumber,
+  }) {
     final List<TorrentFileStat> videos = files
         .where((TorrentFileStat file) => _videoExtensions.contains(path.posix.extension(file.path).toLowerCase()))
         .toList(growable: false);
     if (videos.isEmpty) return files.first.id;
     if (videos.length == 1) return videos.first.id;
-
-    final num targetNumber = episodeNumber ?? episodeIndex + 1;
-    final List<TorrentFileStat> named = videos
-        .where((TorrentFileStat file) => _matchesEpisode(file, targetNumber))
-        .toList(growable: false);
-    if (named.isNotEmpty) return named.first.id;
-
-    if (episodeNumbersIn(videos).isNotEmpty) {
-      throw FormatException(
-        'Episode ${_format(targetNumber)} was not found in the torrent files.',
-      );
+    if (episodeCount == 1) {
+      return videos.reduce((TorrentFileStat a, TorrentFileStat b) => b.length > a.length ? b : a).id;
     }
 
-    if (episodeIndex >= 0 && episodeIndex < videos.length) return videos[episodeIndex].id;
-    return videos.first.id;
+    final List<List<num>> numbers = <List<num>>[
+      for (final TorrentFileStat video in videos) _numbersIn(video.path),
+    ];
+    // A number in every name belongs to the title ("Kaiju No. 8"). Only one
+    // occurrence goes, because episode 8 of that title carries it twice.
+    final Set<num> shared = numbers
+        .map((List<num> list) => list.toSet())
+        .reduce((Set<num> a, Set<num> b) => a.intersection(b));
+    for (final List<num> list in numbers) {
+      shared.forEach(list.remove);
+    }
+
+    final int? positioned =
+        videos.length == episodeCount && episodeIndex >= 0 && episodeIndex < videos.length ? episodeIndex : null;
+    for (final num wanted in <num>{?extensionNumber, if (episodeNumber > 0) episodeNumber}) {
+      final List<int> matches = <int>[
+        for (int i = 0; i < videos.length; i++)
+          if (numbers[i].contains(wanted)) i,
+      ];
+      if (matches.length == 1) return videos[matches.single].id;
+      if (matches.contains(positioned)) return videos[positioned!].id;
+      if (matches.isNotEmpty) break;
+    }
+    if (positioned != null && numbers.every((List<num> list) => list.isEmpty)) return videos[positioned].id;
+    throw FormatException('Episode $episodeNumber was not found in the torrent files.');
   }
 }
