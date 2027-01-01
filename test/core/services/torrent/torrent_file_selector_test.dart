@@ -35,6 +35,40 @@ void main() {
     expect(TorrentFileSelector.select(batch, 9), 3);
   });
 
+  test('uses the real episode number separately from the list position', () {
+    final List<TorrentFileStat> batch = _files([
+      'Show/Show - 01.mkv',
+      'Show/Show - 02.mkv',
+      'Show/Show - 03.mkv',
+      'Show/Show - 04.mkv',
+    ]);
+    expect(TorrentFileSelector.select(batch, 4, episodeNumber: 4), 4);
+    expect(TorrentFileSelector.select(batch, 2, episodeNumber: 4), 4);
+
+    final List<TorrentFileStat> gappy = _files([
+      'Show/Show - 01.mkv',
+      'Show/Show - 02.mkv',
+      'Show/Show - 04.mkv',
+    ]);
+    expect(TorrentFileSelector.select(gappy, 2, episodeNumber: 4), 3);
+  });
+
+  test('fails readably when names carry numbers but none matches the episode', () {
+    final List<TorrentFileStat> batch = _files([
+      'Show/Show - 01.mkv',
+      'Show/Show - 02.mkv',
+    ]);
+    expect(
+      () => TorrentFileSelector.select(batch, 0, episodeNumber: 4),
+      throwsA(
+        predicate(
+          (Object error) =>
+              error.toString().contains('Episode 4') && error.toString().contains('not found'),
+        ),
+      ),
+    );
+  });
+
   test('falls back to the position among the videos, then to the first', () {
     final List<TorrentFileStat> files = _files(['notes.txt', 'alpha.mkv', 'beta.mkv']);
     expect(TorrentFileSelector.select(files, 1), 3);

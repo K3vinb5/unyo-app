@@ -118,6 +118,17 @@ void main() {
       );
     });
 
+    test('renumbers a continuation-season list back to the title numbering', () {
+      expect(
+        EpisodeCount.episodeNumbers(
+          extensionEpisodeNumbers: List<num>.generate(12, (int i) => 13 + i),
+          count: 12,
+          knownEpisodeCount: 12,
+        ),
+        <int>[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+      );
+    });
+
     test('counts from 1 when the rows come from the metadata total', () {
       expect(EpisodeCount.episodeNumbers(extensionEpisodeNumbers: const <int>[], count: 3), <int>[1, 2, 3]);
     });

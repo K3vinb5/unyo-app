@@ -77,6 +77,67 @@ class EpisodeIndex {
     return _normalize(resolved);
   }
 
+
+  /// The index of the next (or previous) distinct episode number, skipping
+  /// other dubs of the same episode and preferring the same scanlator/dub when
+  /// the extension provides one.
+  static int? adjacentEpisodeIndex(
+    List<JSEpisode> episodes,
+    int currentIndex, {
+    int? knownEpisodeCount,
+    bool forward = true,
+  }) {
+    if (currentIndex < 0 || currentIndex >= episodes.length) return null;
+    final List<num> numbers = episodes.map((episode) => episode.getEpisode_number()).toList(growable: false);
+    final num currentNumber = episodeNumberAt(
+      numbers,
+      currentIndex,
+      knownEpisodeCount: knownEpisodeCount,
+    );
+    final int step = forward ? 1 : -1;
+    int scan = currentIndex + step;
+    while (scan >= 0 && scan < episodes.length) {
+      final num number = episodeNumberAt(numbers, scan, knownEpisodeCount: knownEpisodeCount);
+      if (number != currentNumber) {
+        final List<int> candidates = <int>[
+          for (int i = 0; i < episodes.length; i++)
+            if (episodeNumberAt(numbers, i, knownEpisodeCount: knownEpisodeCount) == number) i,
+        ];
+        final String? currentScanlator = _scanlatorOf(episodes[currentIndex]);
+        if (currentScanlator != null && currentScanlator.isNotEmpty) {
+          final List<int> sameScanlator = candidates
+              .where((int index) => _scanlatorOf(episodes[index]) == currentScanlator)
+              .toList(growable: false);
+          if (sameScanlator.isNotEmpty) return _closest(sameScanlator, currentIndex, step);
+        }
+        return _closest(candidates, currentIndex, step);
+      }
+      scan += step;
+    }
+    return null;
+  }
+
+  static int _closest(List<int> candidates, int currentIndex, int step) {
+    int best = candidates.first;
+    int bestDistance = (best - currentIndex).abs();
+    for (final int candidate in candidates) {
+      final int distance = (candidate - currentIndex).abs();
+      if (distance < bestDistance || (distance == bestDistance && (candidate - best) * step > 0)) {
+        best = candidate;
+        bestDistance = distance;
+      }
+    }
+    return best;
+  }
+
+  static String? _scanlatorOf(JSEpisode episode) {
+    try {
+      return episode.getScanlator()?.toDartString();
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Formats an episode number without a trailing `.0` for whole values.
   static String format(num number) => '${_normalize(number)}';
 

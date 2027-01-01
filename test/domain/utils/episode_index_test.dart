@@ -1,15 +1,24 @@
 // External dependencies
 import 'package:flutter_test/flutter_test.dart';
+import 'package:jni/jni.dart' show JString;
 import 'package:mocktail/mocktail.dart';
 import 'package:unyo_lib/jmodels/jsepisode.dart';
 // Internal dependencies
 import 'package:unyo/domain/utils/episode_index.dart';
 
 class MockJSEpisode extends Mock implements JSEpisode {}
+class MockJString extends Mock implements JString {}
 
-JSEpisode _episodeWithNumber(int number) {
+JSEpisode _episodeWithNumber(num number, {String? scanlator}) {
   final JSEpisode episode = MockJSEpisode();
   when(() => episode.getEpisode_number()).thenReturn(number.toDouble());
+  if (scanlator == null) {
+    when(() => episode.getScanlator()).thenReturn(null);
+  } else {
+    final MockJString jString = MockJString();
+    when(() => jString.toDartString()).thenReturn(scanlator);
+    when(() => episode.getScanlator()).thenReturn(jString);
+  }
   return episode;
 }
 
@@ -77,6 +86,52 @@ void main() {
       expect(EpisodeIndex.episodeNumberAt([13, 14, 15], 1, knownEpisodeCount: 12), 2);
       expect(EpisodeIndex.episodeNumberAt([-1, -1], 1), 2);
       expect(EpisodeIndex.episodeNumberAt([], 3), 4);
+    });
+  });
+
+  group('adjacentEpisodeIndex', () {
+    test('skips another dub of the same number and prefers the same scanlator', () {
+      final List<JSEpisode> episodes = [
+        _episodeWithNumber(1, scanlator: 'SubA'),
+        _episodeWithNumber(1, scanlator: 'SubB'),
+        _episodeWithNumber(2, scanlator: 'SubA'),
+        _episodeWithNumber(2, scanlator: 'SubB'),
+      ];
+      expect(EpisodeIndex.adjacentEpisodeIndex(episodes, 0), 2);
+      expect(EpisodeIndex.adjacentEpisodeIndex(episodes, 1), 3);
+      expect(EpisodeIndex.adjacentEpisodeIndex(episodes, 2, forward: false), 0);
+      expect(EpisodeIndex.adjacentEpisodeIndex(episodes, 3, forward: false), 1);
+    });
+
+    test('falls back to the next distinct number when the scanlator is absent', () {
+      final List<JSEpisode> episodes = [
+        _episodeWithNumber(1, scanlator: 'SubA'),
+        _episodeWithNumber(1, scanlator: 'SubB'),
+        _episodeWithNumber(2, scanlator: 'SubB'),
+      ];
+      expect(EpisodeIndex.adjacentEpisodeIndex(episodes, 0), 2);
+      expect(EpisodeIndex.adjacentEpisodeIndex(episodes, 1), 2);
+    });
+
+    test('a movie or a single-number list has no next or previous', () {
+      expect(EpisodeIndex.adjacentEpisodeIndex([_episodeWithNumber(1)], 0), isNull);
+      expect(
+        EpisodeIndex.adjacentEpisodeIndex(
+          [_episodeWithNumber(1, scanlator: 'A'), _episodeWithNumber(1, scanlator: 'B')],
+          0,
+        ),
+        isNull,
+      );
+    });
+
+    test('uses positions for a list without numbers', () {
+      final List<JSEpisode> episodes = [
+        _episodeWithNumber(-1),
+        _episodeWithNumber(-1),
+        _episodeWithNumber(-1),
+      ];
+      expect(EpisodeIndex.adjacentEpisodeIndex(episodes, 0), 1);
+      expect(EpisodeIndex.adjacentEpisodeIndex(episodes, 2, forward: false), 1);
     });
   });
 

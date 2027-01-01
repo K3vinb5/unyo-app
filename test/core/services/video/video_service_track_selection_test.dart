@@ -7,12 +7,72 @@ import 'package:get_it/get_it.dart';
 import 'package:logger/logger.dart';
 
 // Internal dependencies
+import 'package:unyo/core/services/api/http/http_exception.dart';
 import 'package:unyo/core/services/torrent/torrent_service.dart';
 import 'package:unyo/core/services/video/video_service.dart';
 import 'package:unyo/domain/entities/extension/track.dart' as track;
 import 'package:unyo/domain/entities/extension/video.dart' as video;
+import 'package:unyo/domain/entities/torrent/torrent_file_stat.dart';
+import 'package:unyo/domain/entities/torrent/torrent_status.dart';
 
 class FakeTorrentService implements TorrentService {
+  final List<String> addedLinks = <String>[];
+  TorrentStatus status = TorrentStatusModel(
+    hash: 'ABCDEF0123456789ABCDEF0123456789ABCDEF01',
+    name: 'Show',
+    title: 'Show',
+    poster: '',
+    category: '',
+    stat: 1,
+    fileStats: const <TorrentFileStat>[
+      TorrentFileStat(id: 1, length: 1, path: 'Show/Show - 01.mkv'),
+    ],
+  );
+  Object? addError;
+  Completer<void>? waitEntered;
+  Completer<TorrentStatus?>? pendingWait;
+  bool Function()? lastIsCancelled;
+
+  @override
+  Future<TorrentStatus> addTorrent(
+    String link, {
+    String? title,
+    String? poster,
+    String? category,
+    bool saveToDb = true,
+  }) async {
+    addedLinks.add(link);
+    if (addError != null) throw addError!;
+    return status;
+  }
+
+  @override
+  Future<TorrentStatus?> getTorrent(String hash) async => status;
+
+  @override
+  Future<TorrentStatus?> waitForFiles(
+    String hash, {
+    int attempts = 40,
+    Duration interval = const Duration(milliseconds: 500),
+    bool Function()? isCancelled,
+  }) async {
+    lastIsCancelled = isCancelled;
+    if (waitEntered != null && !waitEntered!.isCompleted) waitEntered!.complete();
+    if (pendingWait != null) {
+      final TorrentStatus? waited = await pendingWait!.future;
+      if (isCancelled?.call() ?? false) return null;
+      return waited;
+    }
+    if (isCancelled?.call() ?? false) return null;
+    return status;
+  }
+
+  @override
+  String getStreamUrl(String hash, int fileIndex) => 'http://stream/$hash/$fileIndex';
+
+  @override
+  Future<void> removeTorrent(String hash) async {}
+
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }
@@ -28,6 +88,7 @@ class FakePlayer implements mdk.Player {
   /// Ordered trace of the subtitle-affecting player writes, e.g. `sid=no`
   /// followed by `activeSubtitleTracks=[]`.
   final List<String> subtitleWrites = [];
+  final List<String> mediaWrites = [];
   final StreamController<({mdk.MediaStatus oldValue, mdk.MediaStatus newValue})>
   mediaStatusController = StreamController<
     ({mdk.MediaStatus oldValue, mdk.MediaStatus newValue})
@@ -79,7 +140,9 @@ class FakePlayer implements mdk.Player {
   get onMediaStatus => mediaStatusController.stream;
 
   @override
-  set media(String value) {}
+  set media(String value) {
+    mediaWrites.add(value);
+  }
 
   @override
   int position = 0;
@@ -141,6 +204,9 @@ video.Video testVideo({
 void main() {
   late FakePlayer player;
 
+  late FakeTorrentService torrentService;
+  late List<String> errors;
+
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
     final getIt = GetIt.instance;
@@ -154,6 +220,24 @@ void main() {
 
   setUp(() {
     player = FakePlayer();
+    errors = <String>[];
+    torrentService = GetIt.instance<TorrentService>() as FakeTorrentService;
+    torrentService.addedLinks.clear();
+    torrentService.addError = null;
+    torrentService.waitEntered = null;
+    torrentService.pendingWait = null;
+    torrentService.lastIsCancelled = null;
+    torrentService.status = TorrentStatusModel(
+      hash: 'ABCDEF0123456789ABCDEF0123456789ABCDEF01',
+      name: 'Show',
+      title: 'Show',
+      poster: '',
+      category: '',
+      stat: 1,
+      fileStats: const <TorrentFileStat>[
+        TorrentFileStat(id: 1, length: 1, path: 'Show/Show - 01.mkv'),
+      ],
+    );
   });
 
   tearDown(() async {
@@ -425,5 +509,215 @@ void main() {
     expect(service.subtitles, hasLength(1));
     expect(player.externalMedia.last.uri, 'https://example.com/sub.vtt');
     expect(player.externalMedia.last.type, mdk.MediaType.subtitle);
+  });
+
+
+  group('stale requests', () {
+    video.Video mediaWithUrl(String url) => video.Video(
+      url: url,
+      title: url,
+      quality: url,
+      videoUrl: url,
+      headers: null,
+      initialized: true,
+      audioTracks: const [],
+      subtitleTracks: const [],
+      bitrate: null,
+      resolution: null,
+    );
+
+    test('a slow magnet does not overwrite a server chosen afterwards', () async {
+      torrentService.status = TorrentStatusModel(
+        hash: 'ABCDEF0123456789ABCDEF0123456789ABCDEF01',
+        name: 'Slow',
+        title: 'Slow',
+        poster: '',
+        category: '',
+        stat: 1,
+        fileStats: const <TorrentFileStat>[],
+      );
+      final Completer<void> entered = Completer<void>();
+      final Completer<TorrentStatus?> pending = Completer<TorrentStatus?>();
+      torrentService.waitEntered = entered;
+      torrentService.pendingWait = pending;
+
+      final video.Video slowMagnet = mediaWithUrl(
+        'magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01',
+      );
+      final VideoService service = VideoService(
+        video: testVideo(),
+        alternativeVideos: <video.Video>[slowMagnet, mediaWithUrl('https://example.com/second.m3u8')],
+        videoIndex: 0,
+        episodeIndex: 0,
+        onErrorCallback: errors.add,
+        player: player,
+      );
+      player.mediaWrites.clear();
+
+      final Future<void> slowChange = service.changeVideo(
+        video: slowMagnet,
+        alternativeVideos: <video.Video>[slowMagnet],
+        videoIndex: 0,
+        episodeIndex: 0,
+      );
+      await entered.future;
+
+      final video.Video later = mediaWithUrl('https://example.com/second.m3u8');
+      await service.changeVideo(
+        video: later,
+        alternativeVideos: <video.Video>[later],
+        videoIndex: 0,
+        episodeIndex: 0,
+      );
+      expect(player.mediaWrites, <String>['https://example.com/second.m3u8']);
+      expect(torrentService.lastIsCancelled?.call(), isTrue, reason: 'the slow request must stop polling');
+
+      pending.complete(torrentService.status);
+      await slowChange;
+      expect(player.mediaWrites, <String>['https://example.com/second.m3u8']);
+      expect(errors, isEmpty);
+    });
+
+    test('disposing while waiting sets no media', () async {
+      torrentService.status = TorrentStatusModel(
+        hash: 'ABCDEF0123456789ABCDEF0123456789ABCDEF01',
+        name: 'Slow',
+        title: 'Slow',
+        poster: '',
+        category: '',
+        stat: 1,
+        fileStats: const <TorrentFileStat>[],
+      );
+      final Completer<void> entered = Completer<void>();
+      final Completer<TorrentStatus?> pending = Completer<TorrentStatus?>();
+      torrentService.waitEntered = entered;
+      torrentService.pendingWait = pending;
+
+      final video.Video slowMagnet = mediaWithUrl(
+        'magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01',
+      );
+      final VideoService service = VideoService(
+        video: testVideo(),
+        alternativeVideos: <video.Video>[slowMagnet],
+        videoIndex: 0,
+        episodeIndex: 0,
+        onErrorCallback: errors.add,
+        player: player,
+      );
+      player.mediaWrites.clear();
+
+      final Future<void> slowChange = service.changeVideo(
+        video: slowMagnet,
+        alternativeVideos: <video.Video>[slowMagnet],
+        videoIndex: 0,
+        episodeIndex: 0,
+      );
+      await entered.future;
+      service.dispose();
+      expect(torrentService.lastIsCancelled?.call(), isTrue, reason: 'dispose must stop polling');
+
+      pending.complete(torrentService.status);
+      await slowChange;
+      expect(player.mediaWrites, isEmpty);
+      expect(errors, isEmpty);
+    });
+  });
+
+  group('magnet links', () {
+    video.Video magnetVideo(String url) => video.Video(
+      url: 'test',
+      title: 'Test',
+      quality: '1080p',
+      videoUrl: url,
+      headers: null,
+      initialized: true,
+      audioTracks: const [],
+      subtitleTracks: const [],
+      bitrate: null,
+      resolution: null,
+    );
+
+    VideoService serviceWithVideo(video.Video media) => VideoService(
+      video: testVideo(),
+      alternativeVideos: <video.Video>[media],
+      videoIndex: 0,
+      episodeIndex: 0,
+      onErrorCallback: errors.add,
+      player: player,
+    );
+
+    test('accepts a 40 character hex infohash in either case', () async {
+      for (final String hash in <String>[
+        'abcdef0123456789abcdef0123456789abcdef01',
+        'ABCDEF0123456789ABCDEF0123456789ABCDEF01',
+      ]) {
+        final VideoService service = serviceWithVideo(magnetVideo('magnet:?xt=urn:btih:$hash&dn=Show'));
+        await service.changeVideo(
+          video: magnetVideo('magnet:?xt=urn:btih:$hash&dn=Show'),
+          alternativeVideos: <video.Video>[magnetVideo('magnet:?xt=urn:btih:$hash&dn=Show')],
+          videoIndex: 0,
+          episodeIndex: 0,
+        );
+        expect(errors, isEmpty);
+        expect(torrentService.addedLinks.last.toLowerCase(), contains(hash.toLowerCase()));
+        expect(player.mediaWrites.last, 'http://stream/ABCDEF0123456789ABCDEF0123456789ABCDEF01/1');
+      }
+    });
+
+    test('uppercases a 32 character base32 infohash before adding the magnet', () async {
+      const String lowercase = 'abcdefghijklmnopqrstuvwxyz234567';
+      final video.Video media = magnetVideo('magnet:?xt=urn:btih:$lowercase&dn=Show');
+      final VideoService service = serviceWithVideo(media);
+      await service.changeVideo(
+        video: media,
+        alternativeVideos: <video.Video>[media],
+        videoIndex: 0,
+        episodeIndex: 0,
+      );
+      expect(errors, isEmpty);
+      expect(torrentService.addedLinks.last, contains('ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'));
+      expect(torrentService.addedLinks.last, isNot(contains(lowercase)));
+    });
+
+    test('rejects malformed magnets with a readable message', () async {
+      for (final String magnet in <String>[
+        'magnet:?dn=Show',
+        'magnet:?xt=urn:btih:1234',
+        'magnet:?xt=urn:btih:${'g' * 40}',
+        'magnet:?xt=urn:btih:${'1' * 32}',
+      ]) {
+        errors.clear();
+        torrentService.addedLinks.clear();
+        final video.Video media = magnetVideo(magnet);
+        final VideoService service = serviceWithVideo(media);
+        await service.changeVideo(
+          video: media,
+          alternativeVideos: <video.Video>[media],
+          videoIndex: 0,
+          episodeIndex: 0,
+        );
+        expect(torrentService.addedLinks, isEmpty, reason: magnet);
+        expect(errors, hasLength(1), reason: magnet);
+        expect(errors.single, isNot(contains('Instance of')), reason: magnet);
+        expect(errors.single.toLowerCase(), contains('magnet'), reason: magnet);
+      }
+    });
+
+    test('surfaces the server error message instead of Instance of', () async {
+      torrentService.addError = HttpServerException(500, 'TorrServer rejected the torrent');
+      final video.Video media = magnetVideo(
+        'magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01',
+      );
+      final VideoService service = serviceWithVideo(media);
+      await service.changeVideo(
+        video: media,
+        alternativeVideos: <video.Video>[media],
+        videoIndex: 0,
+        episodeIndex: 0,
+      );
+      expect(errors, hasLength(1));
+      expect(errors.single, isNot(contains('Instance of')));
+      expect(errors.single, contains('TorrServer rejected the torrent'));
+    });
   });
 }

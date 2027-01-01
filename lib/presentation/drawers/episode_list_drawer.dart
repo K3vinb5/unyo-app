@@ -88,7 +88,10 @@ class EpisodeListDrawer extends StatelessWidget {
                 nextAiringEpisode: state.selectedAnime.nextAiringEpisode.episode,
               ),
             );
-            if (episodeIndex < 0) return;
+            if (episodeIndex < 0) {
+              context.read<VideoCubit>().showEpisodeNotAvailable();
+              return;
+            }
             context.read<VideoCubit>().navigateToEpisode(episodeIndex);
           }
         ),

@@ -11,6 +11,7 @@ import 'package:unyo/domain/entities/extension/headers.dart' as ext;
 import 'package:unyo/domain/entities/extension/track.dart' as ext;
 import 'package:unyo/domain/entities/extension/video.dart' as ext;
 import 'package:unyo/core/di/locator.dart';
+import 'package:unyo/core/services/api/http/http_exception.dart';
 import 'package:unyo/core/services/media/playback_session.dart';
 import 'package:unyo/core/services/torrent/torrent_file_selector.dart';
 import 'package:unyo/core/services/torrent/torrent_service.dart';
@@ -29,7 +30,9 @@ class VideoService implements VideoPlaybackCommands {
   ext.Video _video;
   List<ext.Video> _alternativeVideos;
   int _videoIndex;
-  int _episodeIndex; // This will be used for getting the correct video out of a playlist from a magnet / torrent
+  int _episodeIndex; // Position of the episode in the extension list (fallback file position)
+  num _episodeNumber; // The episode number the user picked, for torrent file matching
+  int _requestGeneration = 0;
   final void Function(String) _onErrorCallback;
 
   final mdk.Player _player;
@@ -77,9 +80,11 @@ class VideoService implements VideoPlaybackCommands {
     required List<ext.Video> alternativeVideos,
     required int videoIndex,
     required int episodeIndex,
+    num? episodeNumber,
     required void Function(String) onErrorCallback,
     @visibleForTesting mdk.Player? player,
   }) : _episodeIndex = episodeIndex,
+       _episodeNumber = episodeNumber ?? episodeIndex + 1,
        _videoIndex = videoIndex,
        _video = video,
        _alternativeVideos = alternativeVideos,
@@ -105,18 +110,25 @@ class VideoService implements VideoPlaybackCommands {
     );
   }
 
+  bool _isStale(int generation) => _isDisposed || generation != _requestGeneration;
+
   /// Inits asynchronous properties and sets player media
   Future<void> _initAsync() async {
+    final int generation = _requestGeneration;
     _initialFullscreen = await windowManager.isFullScreen();
+    if (_isStale(generation)) return;
     _isFullscreen = _initialFullscreen;
     _listenToMediaStatus();
     try {
-      final resolvedUrl = await _resolveVideoUrl(_video.videoUrl);
+      final resolvedUrl = await _resolveVideoUrl(_video.videoUrl, generation);
+      if (_isStale(generation)) return;
       _player.media = resolvedUrl;
       await _player.prepare();
+      if (_isStale(generation)) return;
     } catch (e, st) {
       _logger.e("Failed to resolve video URL in _initAsync", error: e, stackTrace: st);
-      _onErrorCallback(e.toString());
+      if (!_isStale(generation)) _onErrorCallback(_errorMessage(e));
+      return;
     }
     _player.loop = 0;
   }
@@ -126,12 +138,15 @@ class VideoService implements VideoPlaybackCommands {
     required List<ext.Video> alternativeVideos,
     required int videoIndex,
     required int episodeIndex,
+    num? episodeNumber,
   }) async {
+    final int generation = ++_requestGeneration;
     _attemptDisposeTorrent();
     _video = video;
     _alternativeVideos = alternativeVideos;
     _videoIndex = videoIndex;
     _episodeIndex = episodeIndex;
+    _episodeNumber = episodeNumber ?? episodeIndex + 1;
     _isVideoReady = false;
     _isBuffering = true;
     _emitPlaybackState();
@@ -141,12 +156,14 @@ class VideoService implements VideoPlaybackCommands {
     _audioIndex = -1;
     _subtitlesDisabledByUser = false;
     try {
-      final resolvedUrl = await _resolveVideoUrl(_video.videoUrl);
+      final resolvedUrl = await _resolveVideoUrl(_video.videoUrl, generation);
+      if (_isStale(generation)) return;
       _player.media = resolvedUrl;
       await _player.prepare();
+      if (_isStale(generation)) return;
     } catch (e, st) {
       _logger.e("Failed to resolve video URL on change", error: e, stackTrace: st);
-      _onErrorCallback(e.toString());
+      if (!_isStale(generation)) _onErrorCallback(_errorMessage(e));
     }
   }
 
@@ -291,6 +308,7 @@ class VideoService implements VideoPlaybackCommands {
     if (index < 0 || index >= _alternativeVideos.length) {
       return;
     }
+    final int generation = ++_requestGeneration;
     pause();
     ext.Video video = _alternativeVideos[index];
     _videoIndex = index;
@@ -299,15 +317,18 @@ class VideoService implements VideoPlaybackCommands {
     _isVideoReady = false;
     _isBuffering = true;
     try {
-      final resolvedUrl = await _resolveVideoUrl(video.videoUrl);
+      final resolvedUrl = await _resolveVideoUrl(video.videoUrl, generation);
+      if (_isStale(generation)) return;
       _player.media = resolvedUrl;
       await _player.prepare();
+      if (_isStale(generation)) return;
     } catch (e, st) {
       _logger.e("Failed to resolve video URL on swap", error: e, stackTrace: st);
-      _onErrorCallback(e.toString());
+      if (!_isStale(generation)) _onErrorCallback(_errorMessage(e));
       return;
     }
     await _player.seek(position: position.inMilliseconds, flags: _seekFlags);
+    if (_isStale(generation)) return;
     play();
   }
 
@@ -440,12 +461,12 @@ class VideoService implements VideoPlaybackCommands {
   @override
   bool setFullscreen(bool fullscreen) {
     _isFullscreen = fullscreen;
-    windowManager.setFullScreen(fullscreen);
+    unawaited(windowManager.setFullScreen(fullscreen).catchError((Object _) {}));
     return true;
   }
 
   bool setPreventSleep(bool preventSleep) {
-    WakelockPlus.toggle(enable: preventSleep);
+    unawaited(WakelockPlus.toggle(enable: preventSleep).catchError((Object _) {}));
     return true;
   }
 
@@ -455,6 +476,7 @@ class VideoService implements VideoPlaybackCommands {
   }
 
   void dispose() {
+    _requestGeneration++;
     _isDisposed = true;
     _emitPlaybackState();
     _playbackEvents.close();
@@ -465,40 +487,98 @@ class VideoService implements VideoPlaybackCommands {
     _attemptDisposeTorrent();
   }
 
+  String _errorMessage(Object error) {
+    if (error is HttpException) return error.message;
+    if (error is FormatException) return error.message;
+    return error.toString();
+  }
+
   // Magnet / Torrent resolution
-  Future<String> _resolveVideoUrl(String url) async {
+  Future<String> _resolveVideoUrl(String url, int generation) async {
     if (!url.toLowerCase().startsWith("magnet:")) {
       return url;
     }
-    final String cleanMagnet = _cleanMagnetUrl(url);
+    final String cleanMagnet = _prepareMagnetUrl(url);
+    if (_isStale(generation)) return url;
     TorrentStatus status = await _torrentService.addTorrent(cleanMagnet);
+    if (_isStale(generation)) {
+      _torrentService.removeTorrent(status.hash);
+      return url;
+    }
     // The server answers with the hex infohash it serves files under; the magnet
     // may carry the same hash in base32, which the server does not accept.
     final String hash = status.hash;
     _torrentHashes.add(hash);
     if (status.fileStats.isEmpty) {
-      status = await _torrentService.waitForFiles(hash) ?? status;
+      status = await _torrentService.waitForFiles(
+            hash,
+            isCancelled: () => _isStale(generation),
+          ) ??
+          status;
+      if (_isStale(generation)) return url;
     }
     if (status.fileStats.isNotEmpty) {
-      return _torrentService.getStreamUrl(hash, TorrentFileSelector.select(status.fileStats, _episodeIndex));
+      return _torrentService.getStreamUrl(
+        hash,
+        TorrentFileSelector.select(
+          status.fileStats,
+          _episodeIndex,
+          episodeNumber: _episodeNumber,
+        ),
+      );
     }
-    _logger.w("No metadata available, streaming with fallback file ${_episodeIndex + 1}");
-    return _torrentService.getStreamUrl(hash, _episodeIndex + 1);
+    _logger.w("No metadata available, streaming with fallback file $_episodeNumber");
+    return _torrentService.getStreamUrl(hash, _episodeNumber.truncate());
   }
 
-  /// Removes non-standard query parameters
-  String _cleanMagnetUrl(String magnet) {
+  /// Validates the btih infohash and uppercases a base32 one, which TorrServer
+  /// rejects in lowercase. Removes non-standard query parameters.
+  String _prepareMagnetUrl(String magnet) {
+    final Uri uri;
     try {
-      final uri = Uri.parse(magnet);
-      final standardParams = ['xt', 'dn', 'tr', 'ws', 'xs', 'as', 'mt', 'kt'];
-      final cleanedQuery = Map<String, List<String>>.fromEntries(
-        uri.queryParametersAll.entries.where((e) => standardParams.contains(e.key.toLowerCase())),
-      );
-      final cleanedUri = uri.replace(queryParameters: cleanedQuery.isEmpty ? null : cleanedQuery);
-      return cleanedUri.toString();
-    } catch (e) {
-      return magnet;
+      uri = Uri.parse(magnet);
+    } catch (_) {
+      throw const FormatException('The magnet link is not a valid URI.');
     }
+    final Map<String, List<String>> query = <String, List<String>>{
+      for (final MapEntry<String, List<String>> entry in uri.queryParametersAll.entries)
+        entry.key: List<String>.of(entry.value),
+    };
+    String? xtKey;
+    for (final String key in query.keys) {
+      if (key.toLowerCase() == 'xt') {
+        xtKey = key;
+        break;
+      }
+    }
+    if (xtKey == null) {
+      throw const FormatException('The magnet link is missing a btih infohash.');
+    }
+    final List<String> xtValues = query[xtKey]!;
+    bool found = false;
+    for (int i = 0; i < xtValues.length; i++) {
+      final String value = xtValues[i];
+      if (!value.toLowerCase().startsWith('urn:btih:')) continue;
+      found = true;
+      final String raw = value.substring('urn:btih:'.length);
+      if (RegExp(r'^[0-9a-fA-F]{40}$').hasMatch(raw)) break;
+      if (RegExp(r'^[A-Za-z2-7]{32}$').hasMatch(raw)) {
+        xtValues[i] = '${value.substring(0, 'urn:btih:'.length)}${raw.toUpperCase()}';
+        break;
+      }
+      throw FormatException(
+        'The magnet link has an invalid infohash "$raw": expected 40 hex or 32 base32 characters.',
+      );
+    }
+    if (!found) {
+      throw const FormatException('The magnet link is missing a btih infohash.');
+    }
+    const Set<String> standardParams = <String>{'xt', 'dn', 'tr', 'ws', 'xs', 'as', 'mt', 'kt'};
+    final Map<String, List<String>> cleanedQuery = <String, List<String>>{
+      for (final MapEntry<String, List<String>> entry in query.entries)
+        if (standardParams.contains(entry.key.toLowerCase())) entry.key: entry.value,
+    };
+    return uri.replace(queryParameters: cleanedQuery.isEmpty ? null : cleanedQuery).toString();
   }
 
   void _attemptDisposeTorrent() {
