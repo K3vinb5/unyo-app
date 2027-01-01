@@ -265,7 +265,11 @@ class MalUserRateService {
   /// Fold shared with the metadata details models (`MalMediaMapper.listEntry`),
   /// so the tracker and the details page cannot disagree on an entry.
   MediaListEntry _toEntry(MalMyListStatusEntity status, MalListTarget target) {
-    return MalMediaMapper.listEntry(status, target: target) ?? MediaListEntryModel.empty();
+    final MediaListEntry? entry = MalMediaMapper.listEntry(status, target: target);
+    // The caller keeps this reply as the stored entry: an empty one would make
+    // the next save send progress 0.
+    if (entry == null) throw StateError("MyAnimeList answered a list write without a status");
+    return entry;
   }
 
   Future<http.Response> _send(
