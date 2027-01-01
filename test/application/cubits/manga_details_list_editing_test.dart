@@ -609,6 +609,8 @@ void main() {
       });
 
       test('switching away and back during a save emits the home reload and drops the late save reply', () async {
+        when(() => mangaRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+            .thenAnswer((_) async => entryWith(progress: 9, status: 'COMPLETED'));
         await startCubit(anilistUser, firstManga);
         final Completer<MediaListEntry> saveCompleter = Completer<MediaListEntry>();
       when(() => mangaRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
@@ -625,8 +627,8 @@ void main() {
 
         verify(() => reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated)).called(1);
         expect(cubit.state.selectedManga.id, firstManga.id);
-        expect(cubit.state.mediaListEntry.progress, isNot(9));
-        expect(cubit.state.newMediaListEntry.progress, isNot(9));
+        expect(cubit.state.mediaListEntry.progress, 9);
+        expect(cubit.state.newMediaListEntry.progress, 9);
       });
 
       test('switching away and back during a delete emits the home reload and drops the late delete reply', () async {
@@ -646,7 +648,8 @@ void main() {
 
         verify(() => reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated)).called(1);
         expect(cubit.state.selectedManga.id, firstManga.id);
-        expect(MediaListEntryModel.isNoStatus(cubit.state.newMediaListEntry.status), isFalse);
+        expect(MediaListEntryModel.isNoStatus(cubit.state.mediaListEntry.status), isTrue);
+        expect(MediaListEntryModel.isNoStatus(cubit.state.newMediaListEntry.status), isTrue);
       });
     });
 
@@ -790,6 +793,139 @@ void main() {
         ).captured.cast<User>();
         expect(readUsers, contains(userA));
         expect(readUsers.where((User u) => u == otherUser), isEmpty);
+      });
+    });
+
+    group('stale details and refresh replies after a write', () {
+      test('a slow details reply with progress 5 after saving 9 keeps 9 and the next write sends 9', () async {
+        final Completer<(bool, MangaDetails)> detailsCompleter = Completer<(bool, MangaDetails)>();
+        when(() => mangaRepository.getMangaDetails(any(), any(), service: any(named: 'service')))
+            .thenAnswer((_) => detailsCompleter.future);
+        int reads = 0;
+        when(() => mangaRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+            .thenAnswer((_) async {
+          reads++;
+          return entryWith(progress: reads == 1 ? 5 : 9, status: 'CURRENT');
+        });
+        final List<MediaListEntry> writes = <MediaListEntry>[];
+        when(() => mangaRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+            .thenAnswer((Invocation invocation) async {
+          final MediaListEntry entry = invocation.positionalArguments.first as MediaListEntry;
+          writes.add(entry);
+          return entry;
+        });
+        await startCubit(anilistUser, firstManga);
+        await cubit.updateMediaListEntryProgress(9);
+        await cubit.updateMediaListEntry(buildContext);
+        await pumpEventQueue();
+        expect(cubit.state.mediaListEntry.progress, 9);
+
+        detailsCompleter.complete((true, MangaDetailsModel.empty().copyWith(
+          mediaListEntry: entryWith(progress: 5, status: 'CURRENT'),
+        )));
+        await pumpEventQueue();
+
+        expect(cubit.state.mediaListEntry.progress, 9);
+        expect(cubit.state.newMediaListEntry.progress, 9);
+        await cubit.updateMediaListEntryScore(8);
+        await cubit.updateMediaListEntry(buildContext);
+        await pumpEventQueue();
+        expect(writes.last.progress, 9);
+      });
+
+      test('a slow details reply after a delete keeps the entry away', () async {
+        final Completer<(bool, MangaDetails)> detailsCompleter = Completer<(bool, MangaDetails)>();
+        when(() => mangaRepository.getMangaDetails(any(), any(), service: any(named: 'service')))
+            .thenAnswer((_) => detailsCompleter.future);
+        when(() => mangaRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+            .thenAnswer((_) async => MediaListEntryModel.empty());
+        when(() => mangaRepository.deleteMediaListEntry(any(), any()))
+            .thenAnswer((_) async => MediaListEntryModel.empty());
+        await startCubit(anilistUser, firstManga);
+        await cubit.removeMediaListEntry(buildContext);
+        expect(MediaListEntryModel.isNoStatus(cubit.state.mediaListEntry.status), isTrue);
+
+        detailsCompleter.complete((true, MangaDetailsModel.empty().copyWith(
+          mediaListEntry: entryWith(progress: 5, status: 'CURRENT'),
+        )));
+        await pumpEventQueue();
+
+        expect(MediaListEntryModel.isNoStatus(cubit.state.mediaListEntry.status), isTrue);
+        expect(MediaListEntryModel.isNoStatus(cubit.state.newMediaListEntry.status), isTrue);
+      });
+
+      test('saving 9 then leaving and coming back before the reply ends at 9 and the next write sends 9', () async {
+        final Completer<MediaListEntry> saveCompleter = Completer<MediaListEntry>();
+        when(() => mangaRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+            .thenAnswer((_) => saveCompleter.future);
+        when(() => mangaRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+            .thenAnswer((_) async => entryWith(progress: 9, status: 'CURRENT'));
+        await startCubit(anilistUser, firstManga);
+        await cubit.updateMediaListEntryProgress(9);
+        final Future<void> save = cubit.updateMediaListEntry(buildContext);
+        await pumpEventQueue();
+        mangaStreamController.add(secondManga);
+        await pumpEventQueue();
+        mangaStreamController.add(firstManga);
+        await pumpEventQueue();
+        saveCompleter.complete(entryWith(progress: 9, status: 'CURRENT'));
+        await save;
+        await pumpEventQueue();
+
+        expect(cubit.state.selectedManga.id, firstManga.id);
+        expect(cubit.state.mediaListEntry.progress, 9);
+        expect(cubit.state.newMediaListEntry.progress, 9);
+        final List<MediaListEntry> writes = <MediaListEntry>[];
+        when(() => mangaRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+            .thenAnswer((Invocation invocation) async {
+          final MediaListEntry entry = invocation.positionalArguments.first as MediaListEntry;
+          writes.add(entry);
+          return entry;
+        });
+        await cubit.updateMediaListEntryScore(8);
+        await cubit.updateMediaListEntry(buildContext);
+        await pumpEventQueue();
+        expect(writes.single.progress, 9);
+      });
+
+      test('refreshing the same title during a save ends at 9', () async {
+        final Completer<MediaListEntry> saveCompleter = Completer<MediaListEntry>();
+        when(() => mangaRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+            .thenAnswer((_) => saveCompleter.future);
+        final Completer<MediaListEntry> staleRefresh = Completer<MediaListEntry>();
+        int reads = 0;
+        when(() => mangaRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+            .thenAnswer((_) async {
+          reads++;
+          if (reads == 1) return entryWith(progress: 5, status: 'CURRENT');
+          if (reads == 2) return staleRefresh.future;
+          return entryWith(progress: 9, status: 'CURRENT');
+        });
+        final List<MediaListEntry> writes = <MediaListEntry>[];
+        await startCubit(malUserWithMetadata(Service.anilist), firstManga);
+        await cubit.updateMediaListEntryProgress(9);
+        final Future<void> save = cubit.updateMediaListEntry(buildContext);
+        await pumpEventQueue();
+        mangaStreamController.add(firstManga);
+        await pumpEventQueue();
+        saveCompleter.complete(entryWith(progress: 9, status: 'CURRENT'));
+        await save;
+        await pumpEventQueue();
+        staleRefresh.complete(entryWith(progress: 5, status: 'CURRENT'));
+        await pumpEventQueue();
+
+        expect(cubit.state.mediaListEntry.progress, 9);
+        expect(cubit.state.newMediaListEntry.progress, 9);
+        when(() => mangaRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+            .thenAnswer((Invocation invocation) async {
+          final MediaListEntry entry = invocation.positionalArguments.first as MediaListEntry;
+          writes.add(entry);
+          return entry;
+        });
+        await cubit.updateMediaListEntryScore(8);
+        await cubit.updateMediaListEntry(buildContext);
+        await pumpEventQueue();
+        expect(writes.single.progress, 9);
       });
     });
   });
