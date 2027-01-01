@@ -135,6 +135,7 @@
   "error_generic_message": "操作失败，请重试。",
   "error_generic_title": "出了点问题",
   "error_list_not_updated": "列表未更新",
+  "error_login_cancelled": "MyAnimeList login was cancelled.",
   "error_manga_reader_unavailable": "漫画阅读器暂不可用。",
   "error_manga_unsupported": "漫画无法在 {provider} 上使用",
   "error_no_anime_selected": "未选择动画",

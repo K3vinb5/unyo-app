@@ -133,9 +133,12 @@ void main() {
       );
     });
 
-    test('negative counters clamp to zero', () {
-      expect(MalListStatusPolicy.repeatFor(-4), 0);
-      expect(MalListStatusPolicy.rewatchCountFor(unifiedStatus: 'CURRENT', repeat: -4), 0);
+    test('negative counters stay unknown so a write omits them', () {
+      expect(MalListStatusPolicy.repeatFor(-4), MalListStatusPolicy.unknownRepeat);
+      expect(
+        MalListStatusPolicy.rewatchCountFor(unifiedStatus: 'CURRENT', repeat: -4),
+        MalListStatusPolicy.unknownRepeat,
+      );
     });
   });
 

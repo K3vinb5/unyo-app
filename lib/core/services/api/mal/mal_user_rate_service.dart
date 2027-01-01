@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:logger/logger.dart';
@@ -10,11 +12,11 @@ import 'package:unyo/core/services/api/dto/mal/mal_my_list_status_entity.dart';
 import 'package:unyo/core/services/api/http/http_exception.dart';
 import 'package:unyo/core/services/api/mal/mal_auth_service.dart';
 import 'package:unyo/data/models/mal/media/mal_list_status_policy.dart';
+import 'package:unyo/data/models/mal/media/mal_media_mapper.dart';
 import 'package:unyo/core/services/api/mal/mal_rate_limiter.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/data/repositories/user_repository_mal.dart';
 import 'package:unyo/domain/entities/list/media_list_entry.dart';
-import 'package:unyo/presentation/widgets/text/text_utils.dart';
 
 /// List-entry reads and writes against the MyAnimeList REST API v2 (WP #156).
 ///
@@ -74,10 +76,10 @@ class MalUserRateService {
 
   /// Applies [entry] to the user's list for `targetId`.
   ///
-  /// * no unified status (the "add to list" empty entry) → `DELETE`
-  ///   (a 404 means it was already gone — that is the desired end state);
-  /// * anything else → `PUT` (MAL upserts: it creates the entry when absent and
-  ///   updates only the keys sent).
+  /// Always a `PUT` (MAL upserts: it creates the entry when absent and updates
+  /// only the keys sent). A missing or unrecognised status is rejected before
+  /// anything is sent — an empty status must never silently delete an entry;
+  /// removals go through [deleteEntry].
   Future<MediaListEntry> updateEntry({
     required MalUserModel user,
     required int targetId,
@@ -85,15 +87,32 @@ class MalUserRateService {
     required MediaListEntry entry,
   }) async {
     _validateId(targetId);
+    final String status = MalListStatusPolicy.toMal(entry.status, target: target);
+    if (status.isEmpty) {
+      throw ArgumentError.value(
+        entry.status,
+        'entry.status',
+        'Empty or unrecognised MyAnimeList status; use deleteEntry to remove an entry',
+      );
+    }
     return _withAuthRetry(user, (MalUserModel authorized) async {
-      final String status = MalListStatusPolicy.toMal(entry.status, target: target);
-      if (status.isEmpty) {
-        _logger.i("Removing MyAnimeList list status for $targetId");
-        await _delete(authorized, targetId: targetId, target: target);
-        return MediaListEntryModel.empty();
-      }
       _logger.i("Writing MyAnimeList list status for $targetId as $status");
       return _toEntry(await _update(authorized, targetId: targetId, target: target, entry: entry, status: status), target);
+    });
+  }
+
+  /// Removes the user's list entry for `targetId`. A 404 is the desired end
+  /// state (the entry was already gone).
+  Future<MediaListEntry> deleteEntry({
+    required MalUserModel user,
+    required int targetId,
+    required MalListTarget target,
+  }) async {
+    _validateId(targetId);
+    return _withAuthRetry(user, (MalUserModel authorized) async {
+      _logger.i("Removing MyAnimeList list status for $targetId");
+      await _delete(authorized, targetId: targetId, target: target);
+      return MediaListEntryModel.empty();
     });
   }
 
@@ -115,16 +134,11 @@ class MalUserRateService {
     }
   }
 
-  /// The user whose access token is usable right now. A rotated token pair is
-  /// written back to the account store so the next launch keeps working.
-  Future<MalUserModel> _freshUser(MalUserModel user, {bool force = false}) async {
-    final bool expired = force || _authService.isAccessTokenExpired(user);
-    if (!expired) return user;
-    final MalUserModel refreshed = await _authService.withFreshAccessToken(
-      force ? user.copyWith(accessTokenExpiresAt: '') : user,
-    );
-    await _userRepository.updateUserInfo(refreshed);
-    return refreshed;
+  /// The user whose access token is usable right now. Delegates to the
+  /// repository's one shared, per-account refresh so list writes and list
+  /// reads never exchange the same refresh token twice.
+  Future<MalUserModel> _freshUser(MalUserModel user, {bool force = false}) {
+    return _userRepository.ensureFreshAccessToken(user, force: force);
   }
 
   /// `my_list_status` of one entry, or `null` when the user has none (MAL omits
@@ -134,8 +148,11 @@ class MalUserRateService {
     required int targetId,
     required MalListTarget target,
   }) async {
+    final String fields = target == MalListTarget.anime
+        ? 'my_list_status{num_times_rewatched,is_rewatching,start_date,finish_date}'
+        : 'my_list_status{num_times_reread,is_rereading,start_date,finish_date}';
     final Uri uri = Uri.parse('${config.malApiBase}/${target.wireValue}/$targetId')
-        .replace(queryParameters: <String, String>{'fields': 'my_list_status'});
+        .replace(queryParameters: <String, String>{'fields': fields});
     await _rateLimiter.acquire(reason: "GET ${target.wireValue}/$targetId my_list_status");
     final http.Response response = await _send('GET', uri, headers: _headers(user));
     if (response.statusCode == 404) {
@@ -216,28 +233,23 @@ class MalUserRateService {
       case MalListTarget.anime:
         payload['num_watched_episodes'] = progress.toString();
         payload['is_rewatching'] = rewatching.toString();
-        payload['num_times_rewatched'] = repeat.toString();
+        // An unknown count (negative, or absent from the read response) must
+        // be omitted: MAL treats a missing key as "leave it alone", while an
+        // explicit 0 would wipe the user's rewatch counter on every write.
+        if (repeat >= 0) payload['num_times_rewatched'] = repeat.toString();
       case MalListTarget.manga:
         payload['num_chapters_read'] = progress.toString();
         payload['num_volumes_read'] = volumes.toString();
         payload['is_rereading'] = rewatching.toString();
-        payload['num_times_reread'] = repeat.toString();
+        if (repeat >= 0) payload['num_times_reread'] = repeat.toString();
     }
     return payload;
   }
 
+  /// Fold shared with the metadata details models (`MalMediaMapper.listEntry`),
+  /// so the tracker and the details page cannot disagree on an entry.
   MediaListEntry _toEntry(MalMyListStatusEntity status, MalListTarget target) {
-    return MediaListEntryModel(
-      progress: target == MalListTarget.manga ? status.numChaptersRead : status.numEpisodesWatched,
-      progressVolumes: target == MalListTarget.manga ? status.numVolumesRead : 0,
-      score: status.score.toDouble(),
-      repeat: MalListStatusPolicy.repeatFor(
-        target == MalListTarget.manga ? status.numTimesReread : status.numTimesRewatched,
-      ),
-      status: MalListStatusPolicy.toUnified(status.status),
-      startedAt: TextUtils.formatISO8601DateTime(status.startDate),
-      completedAt: TextUtils.formatISO8601DateTime(status.finishDate),
-    );
+    return MalMediaMapper.listEntry(status, target: target) ?? MediaListEntryModel.empty();
   }
 
   Future<http.Response> _send(
@@ -250,8 +262,23 @@ class MalUserRateService {
     if (body != null) {
       request.bodyFields = body;
     }
-    final http.StreamedResponse streamed = await _client.send(request);
-    return http.Response.fromStream(streamed);
+    // One 15 s ceiling covers both sending and reading the body.
+    final Future<http.Response> exchange = () async {
+      final http.StreamedResponse streamed = await _client.send(request);
+      return await http.Response.fromStream(streamed);
+    }();
+    try {
+      return await exchange.timeout(config.malRequestTimeout);
+    } on TimeoutException {
+      _logger.e("$method $uri timed out after ${config.malRequestTimeout.inSeconds} s");
+      throw HttpTimeoutException("$method $uri timed out after ${config.malRequestTimeout.inSeconds} s");
+    } on SocketException catch (e) {
+      _logger.e("$method $uri hit a socket error: $e");
+      throw HttpNetworkException("$method $uri failed: ${e.message}");
+    } on http.ClientException catch (e) {
+      _logger.e("$method $uri hit a client error: $e");
+      throw HttpNetworkException("$method $uri failed: ${e.message}");
+    }
   }
 
   void _expectOk(http.Response response) {

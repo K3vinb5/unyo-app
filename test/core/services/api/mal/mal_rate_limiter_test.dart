@@ -127,6 +127,36 @@ void main() {
     });
   });
 
+
+  group('MalRateLimiter monotonic time', () {
+    test('a backwards wall-clock jump does not move the budget backwards or stall it', () async {
+      final DateTime start = DateTime.utc(2026, 10, 29, 12);
+      DateTime now = start;
+      int waits = 0;
+      final MalRateLimiter monotonic = MalRateLimiter(
+        clock: () => now,
+        wait: (Duration duration) async {
+          await Future<void>.delayed(Duration.zero);
+          waits++;
+          if (waits == 1) {
+            now = now.subtract(const Duration(hours: 1));
+          } else if (waits > 1) {
+            now = now.add(const Duration(milliseconds: 50));
+          }
+        },
+        logger: logger,
+      );
+
+      await monotonic.acquire(reason: 'first');
+      await monotonic.acquire(reason: 'second');
+
+      expect(monotonic.totalGrants, 2);
+      expect(waits, greaterThanOrEqualTo(10));
+      expect(now.isBefore(start), isTrue,
+          reason: 'the fake clock really jumped backwards during the wait');
+    });
+  });
+
   group('MalRateLimiter logging', () {
     test('a delayed request logs one DEBUG line with the delay in ms', () async {
       await limiter.acquire(reason: 'first');

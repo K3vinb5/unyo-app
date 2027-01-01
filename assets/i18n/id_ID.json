@@ -135,6 +135,7 @@
   "error_generic_message": "Itu tidak berhasil. Silakan coba lagi.",
   "error_generic_title": "Terjadi kesalahan",
   "error_list_not_updated": "Daftar tidak diperbarui",
+  "error_login_cancelled": "MyAnimeList login was cancelled.",
   "error_manga_reader_unavailable": "Pembaca manga belum tersedia.",
   "error_manga_unsupported": "Manga tidak tersedia dengan {provider}",
   "error_no_anime_selected": "Tidak Ada Anime yang Dipilih",

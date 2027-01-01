@@ -36,6 +36,17 @@ void main() {
 
   setUpAll(() {
     registerFallbackValue(UserModel.empty());
+    registerFallbackValue(MalUserModel(
+      id: '0',
+      name: 'fallback',
+      settings: SettingsModel.empty(),
+      avatarImage: '',
+      bannerImage: '',
+      accessToken: '',
+      refreshToken: '',
+      accessTokenExpiresAt: '',
+      profileUrl: '',
+    ));
   });
 
   setUp(() async {
@@ -50,6 +61,12 @@ void main() {
     userRepository = MockUserRepositoryMal();
     sl.registerSingleton<UserRepositoryMal>(userRepository);
     when(() => userRepository.updateUserInfo(any())).thenAnswer((_) async {});
+    when(() => userRepository.ensureFreshAccessToken(any(), force: any(named: 'force')))
+        .thenAnswer((Invocation invocation) async {
+      final MalUserModel user = invocation.positionalArguments.first as MalUserModel;
+      final bool force = invocation.namedArguments[#force] as bool? ?? false;
+      return auth.ensureFreshFor(user, force: force);
+    });
     wire = MalWireDouble();
     sl.registerSingleton<MalUserRateService>(MalUserRateService(client: wire.createClient()));
     repository = MangaRepositoryMal();
@@ -128,7 +145,11 @@ void main() {
       expect(read.repeat, 1);
       final RecordedMalRequest request = wire.requests.single;
       expect(request.method, 'GET');
-      expect(request.url.toString(), '${config.malApiBase}/manga/30002?fields=my_list_status');
+      expect(request.url.path, '/v2/manga/30002');
+      expect(
+        request.url.queryParameters['fields'],
+        'my_list_status{num_times_reread,is_rereading,start_date,finish_date}',
+      );
       expect(request.headers['authorization'], 'Bearer stored-access');
     });
 
@@ -174,19 +195,16 @@ void main() {
       expect(read.status, MediaListEntryModel.empty().status);
     });
 
-    test('an empty-status entry is the delete and returns the empty entry', () async {
-      wire.answers = <Object>[(204, '')];
-
-      final MediaListEntry written = await repository.updateMediaListEntry(
-        MediaListEntryModel.empty(),
-        manga(),
-        malUser(),
+    test('an empty-status entry throws and sends no DELETE', () async {
+      await expectLater(
+        repository.updateMediaListEntry(
+          MediaListEntryModel.empty(),
+          manga(),
+          malUser(),
+        ),
+        throwsA(isA<ArgumentError>()),
       );
-
-      expect(written.status, MediaListEntryModel.empty().status);
-      final RecordedMalRequest request = wire.requests.single;
-      expect(request.method, 'DELETE');
-      expect(request.url.toString(), '${config.malApiBase}/manga/30002/my_list_status');
+      expect(wire.requests, isEmpty);
     });
 
     test('a non-MyAnimeList account degrades to the empty entry without any request', () async {

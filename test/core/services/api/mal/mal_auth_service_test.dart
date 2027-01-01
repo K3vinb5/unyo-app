@@ -1,8 +1,11 @@
 // External dependencies
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+// ignore: depend_on_referenced_packages
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -18,6 +21,16 @@ import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/domain/entities/user/settings.dart';
 
 class MockLogger extends Mock implements Logger {}
+
+
+/// Sends response headers immediately, then never closes the body stream: the
+/// timeout must cover reading the body, not only `send()`.
+class HangingBodyClient extends http.BaseClient {
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    return http.StreamedResponse(StreamController<List<int>>().stream, 200);
+  }
+}
 
 /// MyAnimeList OAuth2: PKCE `plain` authorize URL, form-urlencoded public-client
 /// token exchange (never a client_secret), refresh, and the expiry policy driven
@@ -231,6 +244,32 @@ void main() {
         auth.exchangeAuthorizationCode('the-code', codeVerifier: 'the-verifier'),
         throwsA(isA<MalAuthException>()),
       );
+    });
+  });
+
+
+  group('request timeout', () {
+    test('a token response whose body never arrives is bounded by 15 s', () {
+      fakeAsync((FakeAsync async) {
+        final MalAuthService auth = MalAuthService(
+          client: HangingBodyClient(),
+        );
+        Object? error;
+        Future<void> run() async {
+          try {
+            await auth.exchangeRefreshToken('stored-refresh');
+          } catch (e) {
+            error = e;
+          }
+        }
+        unawaited(run());
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 14));
+        expect(error, isNull);
+        async.elapse(const Duration(seconds: 1));
+        expect(error, isA<MalAuthException>());
+        expect(error.toString(), contains('TimeoutException'));
+      });
     });
   });
 

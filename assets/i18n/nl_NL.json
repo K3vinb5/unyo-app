@@ -135,6 +135,7 @@
   "error_generic_message": "Dat werkte niet. Probeer het opnieuw.",
   "error_generic_title": "Er is iets misgegaan",
   "error_list_not_updated": "Lijst niet bijgewerkt",
+  "error_login_cancelled": "MyAnimeList login was cancelled.",
   "error_manga_reader_unavailable": "De mangalezer is nog niet beschikbaar.",
   "error_manga_unsupported": "Manga is niet beschikbaar met {provider}",
   "error_no_anime_selected": "Geen anime geselecteerd",

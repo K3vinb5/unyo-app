@@ -36,6 +36,10 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
   final UserNotifier _newUserNotifier;
   late StreamSubscription<User> _newUserCreatedSubscription;
 
+  /// Cancellation reports from the MyAnimeList OAuth callback. Nullable so a
+  /// repository mock in tests that do not exercise the callback needs no stub.
+  StreamSubscription<String>? _malLoginCancellationSubscription;
+
   // Services
   final ColorImageService _colorImageService;
   final ThemeService _themeService;
@@ -70,10 +74,18 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
   @override
   Future<void> close() {
     _newUserCreatedSubscription.cancel();
+    _malLoginCancellationSubscription?.cancel();
     return super.close();
   }
 
   void _init() {
+    final Stream<String>? malCancellations = _userRepositoryMal.loginCancellations;
+    if (malCancellations != null) {
+      _malLoginCancellationSubscription = malCancellations.listen((String error) {
+        _logger.i("MyAnimeList login was cancelled: $error");
+        showSnackBarEffect('error_login_cancelled', contentType: ContentType.warning);
+      });
+    }
     _newUserCreatedSubscription = _newUserNotifier.userStream.listen((
         newLoggedUser,
         ) {
@@ -124,16 +136,20 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
 
   Future<void> loginUser(User user, BuildContext context) async {
     try {
+      // The login step may rotate the token pair. Theme/account writes must
+      // use that fresh object, never the stale one the picker handed over, or
+      // the old tokens would be written back over the rotated pair.
+      User sessionUser = user;
       switch (user) {
         case AnilistUserModel anilistUserModel:
           _logger.i("Logging in Anilist User: ${anilistUserModel.name}");
-          await _loginAnilistUser(anilistUserModel);
+          sessionUser = await _loginAnilistUser(anilistUserModel);
         case ShikimoriUserModel shikimoriUserModel:
           _logger.i("Logging in Shikimori User: ${shikimoriUserModel.name}");
-          await _loginShikimoriUser(shikimoriUserModel);
+          sessionUser = await _loginShikimoriUser(shikimoriUserModel);
         case MalUserModel malUserModel:
           _logger.i("Logging in MyAnimeList User: ${malUserModel.name}");
-          await _loginMalUser(malUserModel);
+          sessionUser = await _loginMalUser(malUserModel);
         case LocalUserModel localUserModel:
           _logger.i("Logging in Local User: ${localUserModel.name}");
         default:
@@ -144,7 +160,7 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
       }
       // Init User Extensions
       // _loadUserExtensions();
-      setUsersTheme(user);
+      setUsersTheme(sessionUser);
       replaceRouteEffect(path: "/tabs");
       // close();
     } catch (e, stackTrace) {
@@ -251,42 +267,45 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
     emit(state.copyWith(availableUsers: users));
   }
 
-  Future<void> _loginAnilistUser(AnilistUserModel user) async {
+  Future<AnilistUserModel> _loginAnilistUser(AnilistUserModel user) async {
     DateTime dateTime = JwtDecoder.getExpirationDate(user.accessToken);
     if (dateTime.isBefore(DateTime.now())) {
       _logger.w("Anilist User token is expired, getting new accessToken");
       try {
         ApiResponse<AuthTokenEntity> authToken = await _userRepositoryAnilist
             .getAuthToken(user.accessCode);
-        User updatedUser = user.copyWith(
+        final AnilistUserModel updatedUser = user.copyWith(
           accessToken: authToken.data.accessToken,
           refreshToken: authToken.data.refreshToken,
         );
         _loggedUserNotifier.updateUser(updatedUser);
-        return;
+        return updatedUser;
       } catch (e, stackTrace) {
         handleError(
           "Error refreshing user expired token: $e",
           stackTrace: stackTrace,
         );
-        return;
+        return user;
       }
     }
     _loggedUserNotifier.updateUser(user);
+    return user;
   }
 
   /// A Shikimori access token lives 1 day and there is no JWT to inspect, so the
   /// stored expiry decides: an expired pair is rotated here (from the stored
   /// refresh token) and re-persisted before the session starts.
-  Future<void> _loginShikimoriUser(ShikimoriUserModel user) async {
+  Future<ShikimoriUserModel> _loginShikimoriUser(ShikimoriUserModel user) async {
     try {
       final ShikimoriUserModel fresh = await _userRepositoryShikimori.ensureFreshAccessToken(user);
       _loggedUserNotifier.updateUser(fresh);
+      return fresh;
     } catch (e, stackTrace) {
       handleError(
         "Error refreshing the Shikimori token: $e",
         stackTrace: stackTrace,
       );
+      return user;
     }
   }
 
@@ -301,15 +320,17 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
   /// A MyAnimeList access token lives ~1 h and there is no JWT to inspect, so
   /// the stored expiry decides: an expired pair is rotated here (from the
   /// stored refresh token) and re-persisted before the session starts.
-  Future<void> _loginMalUser(MalUserModel user) async {
+  Future<MalUserModel> _loginMalUser(MalUserModel user) async {
     try {
       final MalUserModel fresh = await _userRepositoryMal.ensureFreshAccessToken(user);
       _loggedUserNotifier.updateUser(fresh);
+      return fresh;
     } catch (e, stackTrace) {
       handleError(
         "Error refreshing the MyAnimeList token: $e",
         stackTrace: stackTrace,
       );
+      return user;
     }
   }
 

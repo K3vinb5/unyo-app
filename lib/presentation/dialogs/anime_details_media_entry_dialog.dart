@@ -5,6 +5,8 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:unyo/application/cubits/anime_details_cubit.dart';
 import 'package:unyo/application/states/anime_details_state.dart';
 import 'package:unyo/application/states/episode_count.dart';
+import 'package:unyo/core/enums/service.dart';
+import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/presentation/widgets/styled/dark_unyo_button.dart';
 import 'package:unyo/presentation/widgets/styled/light_unyo_button.dart';
 import 'package:unyo/presentation/widgets/styled/unyo_dropdown.dart';
@@ -91,50 +93,56 @@ class AnimeDetailsMediaEntryDialog extends StatelessWidget {
                             maxValue: 10,
                             onChanged: context.read<AnimeDetailsCubit>().updateMediaListEntryScore,
                           ),
-                          SizedBox(height: 25.0.h),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Text(
-                                    context.tr('details_started_at'),
-                                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                                  ),
-                                  const SizedBox(width: 4.0),
-                                  Text("${state.newMediaListEntry.startedAt[0]}/${state.newMediaListEntry.startedAt[1]}/${state.newMediaListEntry.startedAt[2]}"),
-                                  const SizedBox(width: 5.0),
-                                  IconButton(
-                                    onPressed:
-                                        () => context.read<AnimeDetailsCubit>().updateMediaListEntryStartedAt(
-                                      context,
+                          // MyAnimeList does not document start/finish dates for
+                          // writes, so the tracker never sends them: hide the two
+                          // controls instead of collecting values that are dropped.
+                          if (state.loggedUser is! MalUserModel &&
+                              state.loggedUser.settings.userService != Service.mal) ...[
+                            SizedBox(height: 25.0.h),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Text(
+                                      context.tr('details_started_at'),
+                                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                                     ),
-                                    icon: const Icon(Icons.calendar_month),
-                                  ),
-                                ],
-                              ),
-                              SizedBox(width: 25.0.w),
-                              Row(
-                                children: [
-                                  Text(
-                                    context.tr('details_completed_at'),
-                                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                                  ),
-                                  const SizedBox(width: 4.0),
-                                  Text("${state.newMediaListEntry.completedAt[0]}/${state.newMediaListEntry.completedAt[1]}/${state.newMediaListEntry.completedAt[2]}"),
-                                  const SizedBox(width: 5.0),
-                                  IconButton(
-                                    onPressed:
-                                        () => context.read<AnimeDetailsCubit>().updateMediaListEntryCompletedAt(
-                                      context,
+                                    const SizedBox(width: 4.0),
+                                    Text("${state.newMediaListEntry.startedAt[0]}/${state.newMediaListEntry.startedAt[1]}/${state.newMediaListEntry.startedAt[2]}"),
+                                    const SizedBox(width: 5.0),
+                                    IconButton(
+                                      onPressed:
+                                          () => context.read<AnimeDetailsCubit>().updateMediaListEntryStartedAt(
+                                        context,
+                                      ),
+                                      icon: const Icon(Icons.calendar_month),
                                     ),
-                                    icon: const Icon(Icons.calendar_month),
-                                  ),
-                                ],
-                              ),
-                              SizedBox(width: 25.0.w),
-                            ],
-                          ),
+                                  ],
+                                ),
+                                SizedBox(width: 25.0.w),
+                                Row(
+                                  children: [
+                                    Text(
+                                      context.tr('details_completed_at'),
+                                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                                    ),
+                                    const SizedBox(width: 4.0),
+                                    Text("${state.newMediaListEntry.completedAt[0]}/${state.newMediaListEntry.completedAt[1]}/${state.newMediaListEntry.completedAt[2]}"),
+                                    const SizedBox(width: 5.0),
+                                    IconButton(
+                                      onPressed:
+                                          () => context.read<AnimeDetailsCubit>().updateMediaListEntryCompletedAt(
+                                        context,
+                                      ),
+                                      icon: const Icon(Icons.calendar_month),
+                                    ),
+                                  ],
+                                ),
+                                SizedBox(width: 25.0.w),
+                              ],
+                            ),
+                          ],
                         ],
                       ),
                       Column(

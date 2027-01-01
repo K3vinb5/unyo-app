@@ -135,6 +135,7 @@
   "error_generic_message": "Δεν λειτούργησε. Δοκιμάστε ξανά.",
   "error_generic_title": "Κάτι πήγε στραβά",
   "error_list_not_updated": "Η λίστα δεν ενημερώθηκε",
+  "error_login_cancelled": "MyAnimeList login was cancelled.",
   "error_manga_reader_unavailable": "Ο αναγνώστης manga δεν είναι ακόμη διαθέσιμος.",
   "error_manga_unsupported": "Το manga δεν είναι διαθέσιμο με {provider}",
   "error_no_anime_selected": "Δεν επιλέχθηκε anime",

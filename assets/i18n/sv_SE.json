@@ -135,6 +135,7 @@
   "error_generic_message": "Det fungerade inte. Försök igen.",
   "error_generic_title": "Något gick fel",
   "error_list_not_updated": "Listan uppdaterades inte",
+  "error_login_cancelled": "MyAnimeList login was cancelled.",
   "error_manga_reader_unavailable": "Mangaläsaren är inte tillgänglig än.",
   "error_manga_unsupported": "Manga är inte tillgängligt med {provider}",
   "error_no_anime_selected": "Ingen anime vald",

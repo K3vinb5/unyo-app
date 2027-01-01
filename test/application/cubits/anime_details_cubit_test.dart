@@ -16,6 +16,7 @@ import 'package:unyo/domain/entities/media/anime.dart';
 import 'package:unyo/domain/entities/media/anime_details.dart';
 import 'package:unyo/domain/entities/list/media_list_entry.dart';
 import 'package:unyo/domain/entities/media/episode_info.dart';
+import 'package:unyo/domain/entities/media/media_character.dart';
 import 'package:unyo/domain/entities/media/title.dart';
 import 'package:unyo/core/enums/service.dart';
 import 'package:unyo/core/notification/anime_genres_notifier.dart';
@@ -604,11 +605,35 @@ void main() {
 
   group('AnimeDetailsCubit.updateMediaListEntry', () {
     test('surfaces an unresolved mapping as a warning and writes nothing', () async {
+      final StreamController<Anime> animeStreamController = StreamController<Anime>.broadcast();
+      addTearDown(animeStreamController.close);
+      when(() => animeNotifier.animeStream).thenAnswer((_) => animeStreamController.stream);
+      when(() => animeRepository.getAnimeDetails(any(), any(), service: any(named: 'service')))
+          .thenAnswer((_) async => (true, AnimeDetailsModel.empty()));
+      when(() => animeRepository.getTrendingAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => (false, <Anime>[]));
+      when(() => animeRepository.getMediaCoverImages(any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => <String>[]);
+      when(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => MediaListEntryModel.empty());
       when(
         () => animeRepository.updateMediaListEntry(any(), any(), any()),
       ).thenThrow(const MediaLinkUnresolvedException('no verified user-provider entry'));
+      when(() => episodeRepository.getEpisodeInfo(malId: any(named: 'malId'), anilistId: any(named: 'anilistId')))
+          .thenAnswer((_) async => <EpisodeInfo>[]);
+      when(() => episodeRepository.getAlternativeImage(malId: any(named: 'malId'), anilistId: any(named: 'anilistId')))
+          .thenAnswer((_) async => '');
+      when(() => mediaListEntryNotifier.updateSelectedMediaListEntry(any())).thenReturn(null);
+      when(() => episodesInfoNotifier.updateSelectedEpisodeInfo(any())).thenReturn(null);
+      when(() => extensionRepository.getInstalledAnimeExtensions(any())).thenAnswer((_) async => <Extension>{});
       cubit = buildCubit();
-      await Future<void>.delayed(Duration.zero);
+      await pumpEventQueue();
+      animeStreamController.add(AnimeModel.empty().copyWith(
+        id: 3,
+        idMal: 58514,
+        title: const TitleModel(romaji: 'Twelve', english: 'Twelve', nativeTitle: 'Twelve', userPreferred: 'Twelve'),
+      ));
+      await pumpEventQueue();
 
       await cubit.updateMediaListEntry(MockBuildContext());
 
@@ -1244,6 +1269,175 @@ void main() {
 
     test('returns an empty string when every title field is empty', () {
       expect(logTitleFor(TitleModel.empty()), '');
+    });
+  });
+
+  group('AnimeDetailsCubit list entry read safety (WP #156 review)', () {
+    late StreamController<Anime> animeStreamController;
+    late StreamController<User> userStreamController;
+
+    const TitleModel firstTitle = TitleModel(
+      romaji: 'First',
+      english: 'First',
+      nativeTitle: 'First',
+      userPreferred: 'First',
+    );
+    const TitleModel secondTitle = TitleModel(
+      romaji: 'Second',
+      english: 'Second',
+      nativeTitle: 'Second',
+      userPreferred: 'Second',
+    );
+    final Anime firstAnime = AnimeModel.empty().copyWith(id: 1, idMal: 101, title: firstTitle);
+    final Anime secondAnime = AnimeModel.empty().copyWith(id: 2, idMal: 102, title: secondTitle);
+
+    MediaListEntry entryWith({int progress = 0, String status = 'CURRENT'}) => MediaListEntryModel(
+          progress: progress,
+          progressVolumes: 0,
+          score: 0,
+          repeat: 0,
+          status: status,
+          startedAt: const <String>['~', '~', '~'],
+          completedAt: const <String>['~', '~', '~'],
+        );
+
+    void stubCommon() {
+      animeStreamController = StreamController<Anime>.broadcast();
+      addTearDown(animeStreamController.close);
+      userStreamController = StreamController<User>.broadcast();
+      addTearDown(userStreamController.close);
+      when(() => animeNotifier.animeStream).thenAnswer((_) => animeStreamController.stream);
+      when(() => userNotifier.userStream).thenAnswer((_) => userStreamController.stream);
+      when(() => animeRepository.getAnimeDetails(any(), any(), service: any(named: 'service')))
+          .thenAnswer((_) async => (true, AnimeDetailsModel.empty()));
+      when(() => animeRepository.getTrendingAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => (false, <Anime>[]));
+      when(() => animeRepository.getMediaCoverImages(any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => <String>[]);
+      when(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => MediaListEntryModel.empty());
+      when(() => animeRepository.updateMediaListEntry(any(), any(), any()))
+          .thenAnswer((_) async => MediaListEntryModel.empty());
+      when(() => episodeRepository.getEpisodeInfo(malId: any(named: 'malId'), anilistId: any(named: 'anilistId')))
+          .thenAnswer((_) async => <EpisodeInfo>[]);
+      when(() => episodeRepository.getAlternativeImage(malId: any(named: 'malId'), anilistId: any(named: 'anilistId')))
+          .thenAnswer((_) async => '');
+      when(() => episodesInfoNotifier.updateSelectedEpisodeInfo(any())).thenReturn(null);
+      when(() => mediaListEntryNotifier.updateSelectedMediaListEntry(any())).thenReturn(null);
+      when(() => extensionRepository.getInstalledAnimeExtensions(any())).thenAnswer((_) async => <Extension>{});
+    }
+
+    test('switching titles resets both mediaListEntry and newMediaListEntry', () async {
+      stubCommon();
+      final Completer<(bool, AnimeDetails)> secondDetails = Completer<(bool, AnimeDetails)>();
+      when(() => animeRepository.getAnimeDetails(any(), any(), service: any(named: 'service')))
+          .thenAnswer((Invocation invocation) {
+        final Anime anime = invocation.positionalArguments.first as Anime;
+        if (anime.id == firstAnime.id) {
+          return Future.value((true, AnimeDetailsModel.empty().copyWith(
+            mediaListEntry: entryWith(progress: 5, status: 'CURRENT'),
+          )));
+        }
+        return secondDetails.future;
+      });
+      cubit = buildCubit();
+      await pumpEventQueue();
+
+      animeStreamController.add(firstAnime);
+      await pumpEventQueue();
+      expect(cubit.state.mediaListEntry.progress, 5);
+      expect(cubit.state.newMediaListEntry.progress, 5);
+
+      animeStreamController.add(secondAnime);
+      await pumpEventQueue();
+      expect(cubit.state.selectedAnime.id, secondAnime.id);
+      expect(cubit.state.mediaListEntry.status, MediaListEntryModel.empty().status);
+      expect(cubit.state.newMediaListEntry.status, MediaListEntryModel.empty().status);
+
+      secondDetails.complete((true, AnimeDetailsModel.empty()));
+      await pumpEventQueue();
+    });
+
+    test('a late entry response for the previous title is ignored after a switch', () async {
+      stubCommon();
+      final Map<int, Completer<MediaListEntry>> entries = <int, Completer<MediaListEntry>>{
+        firstAnime.id: Completer<MediaListEntry>(),
+        secondAnime.id: Completer<MediaListEntry>(),
+      };
+      when(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((Invocation invocation) {
+        final Anime anime = invocation.positionalArguments.first as Anime;
+        return entries[anime.id]!.future;
+      });
+      cubit = buildCubit();
+      await pumpEventQueue();
+      userStreamController.add(malUser().copyWith(
+        settings: (malUser().settings as SettingsModel).copyWith(metadataService: Service.anilist),
+      ));
+      await pumpEventQueue();
+
+      animeStreamController.add(firstAnime);
+      await pumpEventQueue();
+      animeStreamController.add(secondAnime);
+      await pumpEventQueue();
+
+      entries[secondAnime.id]!.complete(entryWith(progress: 2, status: 'COMPLETED'));
+      await pumpEventQueue();
+      expect(cubit.state.newMediaListEntry.progress, 2);
+
+      entries[firstAnime.id]!.complete(entryWith(progress: 1, status: 'PLANNING'));
+      await pumpEventQueue();
+      expect(cubit.state.mediaListEntry.progress, 2,
+          reason: 'the previous title entry must not overwrite the current title');
+      expect(cubit.state.newMediaListEntry.progress, 2);
+      expect(cubit.state.newMediaListEntry.status, 'COMPLETED');
+    });
+
+    test('a save is refused until the entry was read successfully', () async {
+      stubCommon();
+      when(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenThrow(Exception('read failed'));
+      cubit = buildCubit();
+      await pumpEventQueue();
+      userStreamController.add(malUser().copyWith(
+        settings: (malUser().settings as SettingsModel).copyWith(metadataService: Service.anilist),
+      ));
+      await pumpEventQueue();
+      animeStreamController.add(firstAnime);
+      await pumpEventQueue();
+
+      await cubit.updateMediaListEntry(MockBuildContext());
+
+      verifyNever(() => animeRepository.updateMediaListEntry(any(), any(), any()));
+      expect(
+        snackbarsOf(cubit.state).any((ShowSnackbarEffect effect) => effect.titleKey == 'error_list_not_updated'),
+        isTrue,
+      );
+    });
+
+    test('a late details response for the previous title does not overwrite the new title', () async {
+      stubCommon();
+      final Completer<(bool, AnimeDetails)> firstDetails = Completer<(bool, AnimeDetails)>();
+      when(() => animeRepository.getAnimeDetails(any(), any(), service: any(named: 'service')))
+          .thenAnswer((Invocation invocation) {
+        final Anime anime = invocation.positionalArguments.first as Anime;
+        if (anime.id == firstAnime.id) return firstDetails.future;
+        return Future.value((true, AnimeDetailsModel.empty()));
+      });
+      cubit = buildCubit();
+      await pumpEventQueue();
+
+      animeStreamController.add(firstAnime);
+      await pumpEventQueue();
+      animeStreamController.add(secondAnime);
+      await pumpEventQueue();
+      firstDetails.complete((true, AnimeDetailsModel.empty().copyWith(
+        characters: const <MediaCharacter>[],
+      )));
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedAnime.id, secondAnime.id);
+      expect(cubit.state.characters.$1, isFalse);
     });
   });
 }

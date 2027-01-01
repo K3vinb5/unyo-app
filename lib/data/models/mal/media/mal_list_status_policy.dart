@@ -52,11 +52,14 @@ abstract final class MalListStatusPolicy {
   /// MAL status → unified status. Unknown values are upper-cased verbatim
   /// (`custom_status` → `CUSTOM STATUS`) instead of invented, exactly like
   /// [ShikimoriListStatusPolicy]: the UI renders the string it is given.
-  static String toUnified(String malStatus) {
+  ///
+  /// `is_rewatching`/`is_rereading` is MAL's only representation of a
+  /// rewatch, so a current entry with that flag reads as `REPEATING`.
+  static String toUnified(String malStatus, {bool isRewatching = false}) {
     switch (malStatus) {
       case 'watching':
       case 'reading':
-        return current;
+        return isRewatching ? repeating : current;
       case 'plan_to_watch':
       case 'plan_to_read':
         return planning;
@@ -94,18 +97,21 @@ abstract final class MalListStatusPolicy {
     }
   }
 
-  /// The `repeat` value a stored counter represents. Negative counters clamp
-  /// to zero (a MAL list cannot hold them, and `-1` is the empty-entry
-  /// sentinel).
+  /// Unknown repeat count sentinel: negative or absent from a response.
+  static const int unknownRepeat = -1;
+
+  /// The `repeat` value a stored counter represents. A negative/absent
+  /// counter stays unknown ([unknownRepeat]) instead of collapsing to `0`,
+  /// so the next write can omit the field instead of resetting it.
   static int repeatFor(int timesRewatchedOrReread) {
-    return timesRewatchedOrReread < 0 ? 0 : timesRewatchedOrReread;
+    return timesRewatchedOrReread < 0 ? unknownRepeat : timesRewatchedOrReread;
   }
 
   /// The `num_times_rewatched`/`num_times_reread` value to send for a unified
   /// status: every status carries its `repeat` unchanged, which is exactly the
-  /// value read back.
+  /// value read back. Negative means unknown and is omitted from the wire body.
   static int rewatchCountFor({required String unifiedStatus, required int repeat}) {
-    return repeat < 0 ? 0 : repeat;
+    return repeat < 0 ? unknownRepeat : repeat;
   }
 
   /// Whether the write must set `is_rewatching`/`is_rereading`. Only

@@ -135,6 +135,7 @@
   "error_generic_message": "작업을 완료하지 못했습니다. 다시 시도하세요.",
   "error_generic_title": "문제가 발생했습니다",
   "error_list_not_updated": "목록이 업데이트되지 않았습니다",
+  "error_login_cancelled": "MyAnimeList login was cancelled.",
   "error_manga_reader_unavailable": "만화 뷰어를 아직 사용할 수 없습니다.",
   "error_manga_unsupported": "{provider}에서는 만화를 사용할 수 없습니다",
   "error_no_anime_selected": "선택된 애니가 없습니다",

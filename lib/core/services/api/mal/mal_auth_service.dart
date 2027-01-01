@@ -197,8 +197,14 @@ class MalAuthService {
       Uri.parse(config.malTokenEndpoint),
     )..bodyFields = fields;
     try {
-      final http.StreamedResponse streamed = await _client.send(request);
-      final http.Response response = await http.Response.fromStream(streamed);
+      // One 15 s ceiling covers both sending the request and reading the body:
+      // a dead host must not hang the login/refresh for the OS SYN-retry
+      // window.
+      final Future<http.Response> exchange = () async {
+        final http.StreamedResponse streamed = await _client.send(request);
+        return await http.Response.fromStream(streamed);
+      }();
+      final http.Response response = await exchange.timeout(config.malRequestTimeout);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         _logger.e("MyAnimeList token endpoint answered ${response.statusCode}");
         throw MalAuthException(

@@ -1,6 +1,9 @@
 // External dependencies
+import 'dart:async';
 import 'dart:convert';
 
+// ignore: depend_on_referenced_packages
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -78,6 +81,19 @@ class FakeMalAuthService extends MalAuthService {
       accessTokenExpiresAt: '2099-01-01T00:00:00.000',
     );
   }
+
+  Future<MalUserModel> ensureFreshFor(MalUserModel user, {bool force = false}) async {
+    if (!force && !expired) return user;
+    return withFreshAccessToken(force ? user.copyWith(accessTokenExpiresAt: '') : user);
+  }
+}
+
+
+class HangingBodyClient extends http.BaseClient {
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    return http.StreamedResponse(StreamController<List<int>>().stream, 200);
+  }
 }
 
 void main() {
@@ -127,6 +143,7 @@ void main() {
 
   setUpAll(() {
     registerFallbackValue(UserModel.empty());
+    registerFallbackValue(userWith());
   });
 
   setUp(() async {
@@ -141,6 +158,12 @@ void main() {
     userRepository = MockUserRepositoryMal();
     sl.registerSingleton<UserRepositoryMal>(userRepository);
     when(() => userRepository.updateUserInfo(any())).thenAnswer((_) async {});
+    when(() => userRepository.ensureFreshAccessToken(any(), force: any(named: 'force')))
+        .thenAnswer((Invocation invocation) async {
+      final MalUserModel user = invocation.positionalArguments.first as MalUserModel;
+      final bool force = invocation.namedArguments[#force] as bool? ?? false;
+      return auth.ensureFreshFor(user, force: force);
+    });
     requests = <RecordedRequest>[];
     answers = <Object>[];
     service = MalUserRateService(
@@ -175,7 +198,11 @@ void main() {
       expect(read.status, MediaListEntryModel.empty().status);
       final RecordedRequest request = requests.single;
       expect(request.method, 'GET');
-      expect(request.url.toString(), '${config.malApiBase}/anime/15?fields=my_list_status');
+      expect(request.url.path, '/v2/anime/15');
+      expect(
+        request.url.queryParameters['fields'],
+        'my_list_status{num_times_rewatched,is_rewatching,start_date,finish_date}',
+      );
       expect(request.headers['authorization'], 'Bearer stored-access');
     });
 
@@ -203,7 +230,7 @@ void main() {
         target: MalListTarget.anime,
       );
 
-      expect(read.status, 'CURRENT', reason: 'is_rewatching folds into CURRENT, like Shikimori rewatching');
+      expect(read.status, 'REPEATING', reason: 'is_rewatching maps onto the unified REPEATING status');
       expect(read.progress, 7);
       expect(read.repeat, 3, reason: 'num_times_rewatched feeds repeat without adding one');
       expect(read.score, 9);
@@ -462,33 +489,103 @@ void main() {
       expect(requests[1].bodyFields['score'], '0', reason: 'a user-set 0 is a real value and is sent as-is');
     });
 
-    test('the empty "add to list" status deletes the stored entry', () async {
-      answers = <Object>[(200, '')];
+    test('an empty status throws and never sends a DELETE', () async {
+      await expectLater(
+        service.updateEntry(
+          user: userWith(),
+          targetId: 15,
+          target: MalListTarget.anime,
+          entry: MediaListEntryModel.empty(),
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+      expect(requests, isEmpty);
+    });
 
-      final MediaListEntry written = await service.updateEntry(
+    test('an unrecognised status throws and never sends a DELETE', () async {
+      await expectLater(
+        service.updateEntry(
+          user: userWith(),
+          targetId: 15,
+          target: MalListTarget.anime,
+          entry: entry(status: 'Not A Status'),
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+      expect(requests, isEmpty);
+    });
+
+    test('a response without rewatch counts leaves them unknown and omits the count on write', () async {
+      answers = <Object>[
+        (
+          200,
+          jsonEncode(<String, dynamic>{
+            'id': 15,
+            'my_list_status': <String, dynamic>{'status': 'watching', 'num_episodes_watched': 7},
+          }),
+        ),
+        (200, jsonEncode(<String, dynamic>{'status': 'watching', 'num_episodes_watched': 8})),
+      ];
+
+      final MediaListEntry read = await service.getEntry(
         user: userWith(),
         targetId: 15,
         target: MalListTarget.anime,
-        entry: MediaListEntryModel.empty(),
+      );
+      expect(read.repeat, MalListStatusPolicy.unknownRepeat,
+          reason: 'an absent count is unknown, not zero');
+
+      await service.updateEntry(
+        user: userWith(),
+        targetId: 15,
+        target: MalListTarget.anime,
+        entry: (read as MediaListEntryModel).copyWith(progress: 8),
+      );
+
+      final Map<String, String> write = requests[1].bodyFields;
+      expect(write.containsKey('num_times_rewatched'), isFalse,
+          reason: 'a write must not reset the user counter to 0 when it was never read');
+    });
+
+    test('an unknown negative repeat count is omitted from the write', () async {
+      answers = <Object>[(200, jsonEncode(<String, dynamic>{'status': 'watching'}))];
+
+      await service.updateEntry(
+        user: userWith(),
+        targetId: 15,
+        target: MalListTarget.anime,
+        entry: entry(status: 'Current', repeat: -1),
+      );
+
+      expect(requests.single.bodyFields.containsKey('num_times_rewatched'), isFalse);
+      expect(requests.single.bodyFields.containsKey('num_times_reread'), isFalse);
+    });
+
+    test('deleteEntry removes the entry with DELETE and returns the empty entry', () async {
+      answers = <Object>[(204, '')];
+
+      final MediaListEntry deleted = await service.deleteEntry(
+        user: userWith(),
+        targetId: 15,
+        target: MalListTarget.anime,
       );
 
       final RecordedRequest delete = requests.single;
       expect(delete.method, 'DELETE');
       expect(delete.url.toString(), '${config.malApiBase}/anime/15/my_list_status');
-      expect(written.status, MediaListEntryModel.empty().status);
+      expect(deleted.status, MediaListEntryModel.empty().status);
     });
 
-    test('a 404 on delete is the desired end state, not an error', () async {
+    test('a 404 on deleteEntry is the desired end state, not an error', () async {
       answers = <Object>[(404, '{"error":"not_found"}')];
 
-      final MediaListEntry written = await service.updateEntry(
+      final MediaListEntry deleted = await service.deleteEntry(
         user: userWith(),
         targetId: 15,
         target: MalListTarget.anime,
-        entry: MediaListEntryModel.empty(),
       );
 
-      expect(written.status, MediaListEntryModel.empty().status);
+      expect(deleted.status, MediaListEntryModel.empty().status);
       expect(requests, hasLength(1));
     });
   });
@@ -508,7 +605,7 @@ void main() {
       );
 
       expect(auth.refreshes, 1);
-      verify(() => userRepository.updateUserInfo(any())).called(1);
+      verify(() => userRepository.ensureFreshAccessToken(any(), force: false)).called(1);
       expect(requests.single.headers['authorization'], 'Bearer fresh-access',
           reason: 'the refreshed token must be the one on the wire');
     });
@@ -564,6 +661,32 @@ void main() {
       );
       expect(auth.refreshes, 0, reason: '403 must never trigger the 401 token-refresh path');
       expect(requests, hasLength(1), reason: 'a throttled call is surfaced, never re-fired');
+    });
+  });
+
+  group('request timeout', () {
+    test('a list-status response whose body never closes times out after 15 s', () {
+      fakeAsync((FakeAsync async) {
+        final MalUserRateService hanging = MalUserRateService(client: HangingBodyClient());
+        Object? error;
+        Future<void> run() async {
+          try {
+            await hanging.getEntry(
+              user: userWith(),
+              targetId: 15,
+              target: MalListTarget.anime,
+            );
+          } catch (e) {
+            error = e;
+          }
+        }
+        unawaited(run());
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 14));
+        expect(error, isNull);
+        async.elapse(const Duration(seconds: 1));
+        expect(error, isA<HttpTimeoutException>());
+      });
     });
   });
 }

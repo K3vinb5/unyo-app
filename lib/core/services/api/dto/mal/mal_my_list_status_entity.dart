@@ -27,7 +27,7 @@ class MalMyListStatusEntity {
 	@JSONField(name: 'is_rewatching')
 	late bool isRewatching = false;
 	@JSONField(name: 'num_times_rewatched')
-	late int numTimesRewatched = 0;
+	late int numTimesRewatched = -1;
 	@JSONField(name: 'num_volumes_read')
 	late int numVolumesRead = 0;
 	@JSONField(name: 'num_chapters_read')
@@ -35,7 +35,7 @@ class MalMyListStatusEntity {
 	@JSONField(name: 'is_rereading')
 	late bool isRereading = false;
 	@JSONField(name: 'num_times_reread')
-	late int numTimesReread = 0;
+	late int numTimesReread = -1;
 	@JSONField(name: 'rewatch_value')
 	late int rewatchValue = 0;
 	@JSONField(name: 'reread_value')

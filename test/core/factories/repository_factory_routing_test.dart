@@ -9,7 +9,9 @@ import 'package:unyo/core/factories/anime_repository_factory.dart';
 import 'package:unyo/core/factories/manga_repository_factory.dart';
 import 'package:unyo/core/factories/user_repository_factory.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
+import 'package:unyo/data/models/mal/media/mal_manga_model.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
+import 'package:unyo/data/models/shikimori/media/shikimori_manga_model.dart';
 import 'package:unyo/data/models/shikimori/media/shikimori_anime_model.dart';
 import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
 import 'package:unyo/data/repositories/user_repository_anilist.dart';
@@ -99,6 +101,49 @@ void main() {
       refreshToken: '',
     );
   }
+
+
+  Manga shikimoriMangaRecord({int id = 30002}) => ShikimoriMangaModel(
+        id: id,
+        idMal: 105,
+        title: TitleModel.empty(),
+        averageScore: 0,
+        bannerImage: '',
+        chapters: 1,
+        countryOfOrigin: 'JP',
+        coverImage: '',
+        description: '',
+        endDate: '',
+        startDate: '',
+        genres: const <String>[],
+        format: 'MANGA',
+        isAdult: false,
+        popularity: 0,
+        meanScore: 0,
+        status: '',
+        isFavourite: false,
+      );
+
+  Manga malMangaRecord({int id = 105}) => MalMangaModel(
+        id: id,
+        idMal: id,
+        title: TitleModel.empty(),
+        averageScore: 0,
+        bannerImage: '',
+        chapters: 1,
+        countryOfOrigin: 'JP',
+        coverImage: '',
+        description: '',
+        endDate: '',
+        startDate: '',
+        genres: const <String>[],
+        format: 'MANGA',
+        isAdult: false,
+        popularity: 0,
+        meanScore: 0,
+        status: '',
+        isFavourite: false,
+      );
 
   setUpAll(() {
     registerFallbackValue(AnimeModel.empty());
@@ -200,13 +245,49 @@ void main() {
           .thenAnswer((_) async => (true, MangaDetailsModel.empty()));
 
       final (bool ok, MangaDetails details) = await mangaFactory.getMangaDetails(
-        MangaModel.empty(),
+        shikimoriMangaRecord(),
         userWith(metadataService: Service.shikimori),
       );
 
       expect(ok, isTrue);
       expect(details, isNotNull);
       verify(() => shikimoriManga.getMangaDetails(any(), any())).called(1);
+      verifyNever(() => anilistManga.getMangaDetails(any(), any()));
+    });
+
+    test('a MAL list entry under AniList metadata is re-addressed through its idMal pivot', () async {
+      when(() => anilistManga.getMangaDetails(any(), any()))
+          .thenAnswer((_) async => (true, MangaDetailsModel.empty()));
+      mappingLookup.probeResult = const MediaLinkCandidate(
+        service: Service.anilist,
+        nativeId: '30002',
+        malId: 105,
+        title: 'Kusuriya',
+      );
+
+      final (bool ok, MangaDetails details) = await mangaFactory.getMangaDetails(
+        malMangaRecord(id: 105),
+        userWith(metadataService: Service.anilist),
+      );
+
+      expect(ok, isTrue);
+      expect(details, isNotNull);
+      final Manga requested = verify(() => anilistManga.getMangaDetails(captureAny(), any())).captured.single as Manga;
+      expect(requested.id, 30002, reason: 'the AniList record is found by idMal, never by sending the MAL id');
+      expect(requested.id, isNot(105));
+    });
+
+    test('a MAL list entry with no verified AniList match throws instead of sending the MAL id', () async {
+      mappingLookup.probeResult = null;
+      mappingLookup.searchResults = <MediaLinkCandidate>[];
+
+      await expectLater(
+        mangaFactory.getMangaDetails(
+          malMangaRecord(id: 105),
+          userWith(metadataService: Service.anilist),
+        ),
+        throwsA(isA<MediaLinkUnresolvedException>()),
+      );
       verifyNever(() => anilistManga.getMangaDetails(any(), any()));
     });
 

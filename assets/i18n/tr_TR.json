@@ -135,6 +135,7 @@
   "error_generic_message": "Bu işe yaramadı. Lütfen tekrar dene.",
   "error_generic_title": "Bir şeyler ters gitti",
   "error_list_not_updated": "Liste güncellenmedi",
+  "error_login_cancelled": "MyAnimeList login was cancelled.",
   "error_manga_reader_unavailable": "Manga okuyucu henüz mevcut değil.",
   "error_manga_unsupported": "Manga {provider} ile kullanılamıyor",
   "error_no_anime_selected": "Anime Seçilmedi",

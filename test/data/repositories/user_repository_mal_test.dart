@@ -1,4 +1,5 @@
 // External dependencies
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -16,13 +17,18 @@ import 'package:unyo/core/enums/service.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/services/api/mal/mal_auth_service.dart';
 import 'package:unyo/core/services/api/mal/mal_rate_limiter.dart';
+import 'package:unyo/core/services/media/media_id_service.dart';
+import 'package:unyo/core/services/media/media_provenance.dart';
 import 'package:unyo/data/adapters/type_adapters/color_adapter.dart';
+import 'package:unyo/data/models/mal/media/mal_anime_model.dart';
+import 'package:unyo/data/models/mal/media/mal_manga_model.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/data/repositories/user_repository_mal.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
 import 'package:unyo/domain/entities/media/manga.dart';
 import 'package:unyo/domain/entities/user/settings.dart';
 import 'package:unyo/domain/entities/user/user.dart';
+import 'package:unyo/domain/repositories/media_id_cache.dart';
 import 'package:unyo/hive_registrar.g.dart';
 
 import '../../core/services/api/shikimori/support/fake_rate_limiter_clock.dart';
@@ -43,6 +49,44 @@ class FixedPkceMalAuthService extends MalAuthService {
 
   @override
   String generateState() => state;
+}
+
+
+class FixedAniZipMalLookup implements AniZipIdLookup {
+  FixedAniZipMalLookup(this.anilistId);
+
+  final int? anilistId;
+  int calls = 0;
+
+  @override
+  Future<int?> malIdForAnilistId(int anilistId) async => null;
+
+  @override
+  Future<int?> anilistIdForMalId(int malId) async {
+    calls++;
+    return anilistId;
+  }
+}
+
+
+class CapturingLogger extends Logger {
+  CapturingLogger() : super(filter: ProductionFilter());
+
+  final List<String> lines = <String>[];
+
+  void _record(dynamic message) => lines.add(message.toString());
+
+  @override
+  void d(dynamic message, {DateTime? time, Object? error, StackTrace? stackTrace}) => _record(message);
+
+  @override
+  void i(dynamic message, {DateTime? time, Object? error, StackTrace? stackTrace}) => _record(message);
+
+  @override
+  void w(dynamic message, {DateTime? time, Object? error, StackTrace? stackTrace}) => _record(message);
+
+  @override
+  void e(dynamic message, {DateTime? time, Object? error, StackTrace? stackTrace}) => _record(message);
 }
 
 /// WP #156: `UserRepositoryMal` — OAuth login (own shelf port + PKCE), Hive
@@ -446,6 +490,101 @@ void main() {
     });
   });
 
+
+  group('OAuth callback cancellation, bind failure and log hygiene', () {
+    test('a matching error callback closes the server and reports the cancellation', () async {
+      int tokenCalls = 0;
+      final MalAuthService auth = FixedPkceMalAuthService(
+        client: MockClient((http.Request request) async {
+          tokenCalls++;
+          return http.Response('{}', 200, headers: <String, String>{'content-type': 'application/json; charset=utf-8'});
+        }),
+      );
+      replaceAuth(auth);
+      final UserRepositoryMal repository = UserRepositoryMal(
+        UserNotifier(),
+        UserNotifier(),
+        client: MockClient((http.Request request) async => http.Response('{}', 200)),
+      );
+      addTearDown(repository.closeLoginServer);
+      final Completer<String> cancelled = Completer<String>();
+      repository.loginCancellations!.listen(cancelled.complete);
+
+      await repository.attemptCreateUser();
+      final http.Response response = await http.get(
+        Uri.parse('http://localhost:9998/mal-auth?error=access_denied&state=${FixedPkceMalAuthService.state}'),
+      );
+
+      expect(response.statusCode, 200);
+      expect(await cancelled.future.timeout(const Duration(seconds: 2)), 'access_denied');
+      expect(tokenCalls, 0, reason: 'a cancelled consent must not exchange a code');
+      await expectLater(
+        http.get(Uri.parse('http://localhost:9998/mal-auth')),
+        throwsA(anyOf(isA<http.ClientException>(), isA<SocketException>())),
+        reason: 'the login server must be closed after the cancellation',
+      );
+    });
+
+    test('a port bind failure throws without opening the browser', () async {
+      final HttpServer blocker = await HttpServer.bind('localhost', 9998);
+      addTearDown(blocker.close);
+      final UserRepositoryMal repository = UserRepositoryMal(
+        UserNotifier(),
+        UserNotifier(),
+        client: MockClient((http.Request request) async => http.Response('{}', 200)),
+      );
+      addTearDown(repository.closeLoginServer);
+
+      await expectLater(repository.attemptCreateUser(), throwsA(isA<SocketException>()));
+    });
+
+    test('the verifier, state, code and authorize URL query are never logged', () async {
+      final CapturingLogger logger = CapturingLogger();
+      await sl.reset();
+      sl.registerSingleton<Logger>(logger);
+      final FakeRateLimiterClock clock = FakeRateLimiterClock();
+      sl.registerLazySingleton<MalRateLimiter>(
+        () => MalRateLimiter(clock: clock.now, wait: clock.wait),
+      );
+      final MalAuthService auth = FixedPkceMalAuthService(
+        client: MockClient((http.Request request) async => http.Response(
+          jsonEncode(<String, dynamic>{
+            'token_type': 'Bearer',
+            'expires_in': 3600,
+            'access_token': 'access-1',
+            'refresh_token': 'refresh-1',
+          }),
+          200,
+          headers: <String, String>{'content-type': 'application/json; charset=utf-8'},
+        )),
+      );
+      sl.registerSingleton<MalAuthService>(auth);
+      final UserRepositoryMal repository = UserRepositoryMal(
+        UserNotifier(),
+        UserNotifier(),
+        client: MockClient((http.Request request) async => http.Response(
+          jsonEncode(<String, dynamic>{'id': 56789, 'name': 'tester', 'picture': ''}),
+          200,
+          headers: <String, String>{'content-type': 'application/json; charset=utf-8'},
+        )),
+      );
+      addTearDown(repository.closeLoginServer);
+
+      await repository.attemptCreateUser();
+      final http.Response redirect = await http.get(
+        Uri.parse('http://localhost:9998/mal-auth?code=the-code&state=${FixedPkceMalAuthService.state}'),
+      );
+      expect(redirect.statusCode, 200, reason: redirect.body);
+
+      final String logged = logger.lines.join('\n');
+      expect(logged, isNot(contains(FixedPkceMalAuthService.verifier)));
+      expect(logged, isNot(contains(FixedPkceMalAuthService.state)));
+      expect(logged, isNot(contains('the-code')));
+      expect(logged, isNot(contains('code_challenge')));
+      expect(logged, isNot(contains('response_type=')));
+    });
+  });
+
   group('list fetches', () {
     test('the anime list is fetched with the mandatory fields and mapped onto Anime', () async {
       late Uri requested;
@@ -471,11 +610,14 @@ void main() {
       expect(requested.queryParameters['status'], 'watching');
       expect(requested.queryParameters['limit'], '1000');
       expect(requested.queryParameters['offset'], '0');
-      expect(requested.queryParameters['fields'], contains('list_status'),
-          reason: 'without fields=list_status the status object is omitted');
+      expect(requested.queryParameters['fields'], contains('list_status{num_times_rewatched,is_rewatching,start_date,finish_date}'),
+          reason: 'the rewatch counter and flags must be requested explicitly or MAL omits them');
       expect(requested.queryParameters['fields'], contains('num_episodes'));
+      expect(requested.queryParameters['nsfw'], 'true');
 
       final Anime anime = watching.single;
+      expect(anime, isA<MalAnimeModel>());
+      expect(MediaProvenance.ofAnime(anime), Service.mal);
       expect(anime.id, 16001);
       expect(anime.idMal, 16001, reason: 'a MAL list entry carries MAL ids (D3 maps them in wave 6)');
       expect(anime.title.romaji, 'Anime 16001');
@@ -517,6 +659,10 @@ void main() {
 
       expect(requested.path, '/v2/users/@me/mangalist');
       expect(requested.queryParameters['status'], 'reading');
+      expect(requested.queryParameters['fields'], contains('list_status{num_times_reread,is_rereading,start_date,finish_date}'));
+      expect(requested.queryParameters['nsfw'], 'true');
+      expect(reading.single, isA<MalMangaModel>());
+      expect(MediaProvenance.ofManga(reading.single), Service.mal);
       expect(requested.queryParameters['fields'], contains('num_chapters'));
       expect(reading.single.id, 105);
       expect(reading.single.chapters, 178);
@@ -726,6 +872,43 @@ void main() {
     });
   });
 
+
+  group('list record provenance', () {
+    test('a MAL list record opened under AniList metadata resolves through its idMal pivot', () async {
+      final UserRepositoryMal repository = UserRepositoryMal(
+        UserNotifier(),
+        UserNotifier(),
+        client: MockClient((http.Request request) async {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'data': <Map<String, dynamic>>[listEntry(animeNode(16001))],
+              'paging': <String, dynamic>{'previous': '', 'next': ''},
+            }),
+            200,
+            headers: <String, String>{'content-type': 'application/json; charset=utf-8'},
+          );
+        }),
+      );
+      final Anime record = (await repository.getUserWatchingList(account())).single;
+      final FixedAniZipMalLookup aniZip = FixedAniZipMalLookup(170942);
+      final MediaIdService mediaIdService = MediaIdService(
+        cache: InMemoryMediaIdCache(),
+        aniZipLookup: aniZip,
+      );
+      final MalUserModel user = account().copyWith(
+        settings: (account().settings as SettingsModel).copyWith(metadataService: Service.anilist),
+      );
+
+      final MediaDetailsSource source = await mediaIdService.detailsSource(record, user);
+
+      expect(source.service, Service.anilist);
+      expect(source.isUnresolved, isFalse);
+      expect(aniZip.calls, 1, reason: 'the AniList record is found from the MAL id, not sent as an AniList id');
+      expect(source.anime.id, 170942);
+      expect(source.anime.id, isNot(16001));
+    });
+  });
+
   group('token refresh', () {
     test('ensureFreshAccessToken rotates an expired pair and re-persists it', () async {
       int refreshes = 0;
@@ -778,6 +961,178 @@ void main() {
         repository.updateUserInfo(UserModel.empty()),
         throwsA(isA<StateError>()),
       );
+    });
+  });
+
+  group('token refresh shared state', () {
+    test('concurrent refreshes of one account make a single token request', () async {
+      int tokenCalls = 0;
+      final Completer<http.Response> gate = Completer<http.Response>();
+      final MalAuthService auth = MalAuthService(
+        client: MockClient((http.Request request) async {
+          tokenCalls++;
+          return gate.future;
+        }),
+      );
+      replaceAuth(auth);
+      final UserRepositoryMal repository = UserRepositoryMal(
+        UserNotifier(),
+        UserNotifier(),
+        client: MockClient((http.Request request) async => http.Response('{}', 200)),
+      );
+      final MalUserModel expired = account(expiresAt: '2000-01-01T00:00:00.000');
+      await repository.updateUserInfo(expired);
+
+      final Future<MalUserModel> first = repository.ensureFreshAccessToken(expired);
+      final Future<MalUserModel> second = repository.ensureFreshAccessToken(expired);
+      gate.complete(http.Response(
+        jsonEncode(<String, dynamic>{
+          'token_type': 'Bearer',
+          'expires_in': 3600,
+          'access_token': 'fresh-access',
+          'refresh_token': 'fresh-refresh',
+        }),
+        200,
+        headers: <String, String>{'content-type': 'application/json; charset=utf-8'},
+      ));
+      final List<MalUserModel> results = await Future.wait(<Future<MalUserModel>>[first, second]);
+
+      expect(tokenCalls, 1);
+      expect(results[0].accessToken, 'fresh-access');
+      expect(results[1].accessToken, 'fresh-access');
+    });
+
+    test('a refresh updates only the token fields and preserves settings changed in flight', () async {
+      final Completer<http.Response> gate = Completer<http.Response>();
+      final Completer<void> tokenRequested = Completer<void>();
+      final MalAuthService auth = MalAuthService(
+        client: MockClient((http.Request request) async {
+          tokenRequested.complete();
+          return gate.future;
+        }),
+      );
+      replaceAuth(auth);
+      final UserRepositoryMal repository = UserRepositoryMal(
+        UserNotifier(),
+        UserNotifier(),
+        client: MockClient((http.Request request) async => http.Response('{}', 200)),
+      );
+      final MalUserModel expired = account(expiresAt: '2000-01-01T00:00:00.000');
+      await repository.updateUserInfo(expired);
+
+      final Future<MalUserModel> refresh = repository.ensureFreshAccessToken(expired);
+      await tokenRequested.future;
+      final Box<MalUserModel> box = await Hive.openBox<MalUserModel>(UserRepositoryMal.usersBoxName);
+      final MalUserModel current = box.get('tester')!;
+      await box.put(
+        current.name,
+        current.copyWith(
+          settings: (current.settings as SettingsModel).copyWith(enableNsfwContent: true),
+        ),
+      );
+      gate.complete(http.Response(
+        jsonEncode(<String, dynamic>{
+          'token_type': 'Bearer',
+          'expires_in': 3600,
+          'access_token': 'fresh-access',
+          'refresh_token': 'fresh-refresh',
+        }),
+        200,
+        headers: <String, String>{'content-type': 'application/json; charset=utf-8'},
+      ));
+      final MalUserModel refreshed = await refresh;
+
+      final MalUserModel stored = box.get('tester')!;
+      expect(stored.accessToken, 'fresh-access');
+      expect(stored.refreshToken, 'fresh-refresh');
+      expect((stored.settings as SettingsModel).enableNsfwContent, isTrue,
+          reason: 'the refresh must not overwrite settings changed while it was in flight');
+      expect((refreshed.settings as SettingsModel).enableNsfwContent, isTrue);
+    });
+
+    test('a refresh does not resurrect an account removed while it was in flight', () async {
+      final Completer<http.Response> gate = Completer<http.Response>();
+      final Completer<void> tokenRequested = Completer<void>();
+      final MalAuthService auth = MalAuthService(
+        client: MockClient((http.Request request) async {
+          tokenRequested.complete();
+          return gate.future;
+        }),
+      );
+      replaceAuth(auth);
+      final UserRepositoryMal repository = UserRepositoryMal(
+        UserNotifier(),
+        UserNotifier(),
+        client: MockClient((http.Request request) async => http.Response('{}', 200)),
+      );
+      final MalUserModel expired = account(expiresAt: '2000-01-01T00:00:00.000');
+      await repository.updateUserInfo(expired);
+
+      final Future<MalUserModel> refresh = repository.ensureFreshAccessToken(expired);
+      await tokenRequested.future;
+      final Box<MalUserModel> box = await Hive.openBox<MalUserModel>(UserRepositoryMal.usersBoxName);
+      await box.delete('tester');
+      gate.complete(http.Response(
+        jsonEncode(<String, dynamic>{
+          'token_type': 'Bearer',
+          'expires_in': 3600,
+          'access_token': 'fresh-access',
+          'refresh_token': 'fresh-refresh',
+        }),
+        200,
+        headers: <String, String>{'content-type': 'application/json; charset=utf-8'},
+      ));
+      await refresh;
+
+      expect(box.get('tester'), isNull, reason: 'a removed account must stay removed');
+    });
+
+    test('a list read retries once after a 401 with the refreshed token', () async {
+      int tokenCalls = 0;
+      final List<String> listAuthHeaders = <String>[];
+      final MalAuthService auth = MalAuthService(
+        client: MockClient((http.Request request) async {
+          tokenCalls++;
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'token_type': 'Bearer',
+              'expires_in': 3600,
+              'access_token': 'fresh-access',
+              'refresh_token': 'fresh-refresh',
+            }),
+            200,
+            headers: <String, String>{'content-type': 'application/json; charset=utf-8'},
+          );
+        }),
+      );
+      replaceAuth(auth);
+      int listCalls = 0;
+      final UserRepositoryMal repository = UserRepositoryMal(
+        UserNotifier(),
+        UserNotifier(),
+        client: MockClient((http.Request request) async {
+          listCalls++;
+          listAuthHeaders.add(request.headers['authorization'] ?? '');
+          if (listCalls == 1) {
+            return http.Response('{"error":"invalid_token"}', 401);
+          }
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'data': <Map<String, dynamic>>[listEntry(animeNode(16001))],
+              'paging': <String, dynamic>{'previous': '', 'next': ''},
+            }),
+            200,
+            headers: <String, String>{'content-type': 'application/json; charset=utf-8'},
+          );
+        }),
+      );
+
+      final List<Anime> watching = await repository.getUserWatchingList(account());
+
+      expect(tokenCalls, 1);
+      expect(listCalls, 2);
+      expect(listAuthHeaders, <String>['Bearer stored-access', 'Bearer fresh-access']);
+      expect(watching.single.id, 16001);
     });
   });
 }

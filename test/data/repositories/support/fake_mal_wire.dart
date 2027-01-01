@@ -62,6 +62,12 @@ class FakeMalAuthService extends MalAuthService {
       accessTokenExpiresAt: '2099-01-01T00:00:00.000',
     );
   }
+
+  /// Mirrors `UserRepositoryMal.ensureFreshAccessToken` for repository mocks.
+  Future<MalUserModel> ensureFreshFor(MalUserModel user, {bool force = false}) async {
+    if (!force && !expired) return user;
+    return withFreshAccessToken(force ? user.copyWith(accessTokenExpiresAt: '') : user);
+  }
 }
 
 /// Scripted MyAnimeList wire: records every request, answers from a queue of

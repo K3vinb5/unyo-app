@@ -20,11 +20,13 @@ import 'package:unyo/core/services/api/dto/mal/mal_user_entity.dart';
 import 'package:unyo/core/services/api/dto/mal/mal_user_list_entity.dart';
 import 'package:unyo/core/services/api/http/http_exception.dart';
 import 'package:unyo/core/services/api/mal/mal_auth_service.dart';
+import 'package:unyo/data/models/mal/media/mal_anime_model.dart';
 import 'package:unyo/data/models/mal/media/mal_list_status_policy.dart';
+import 'package:unyo/data/models/mal/media/mal_manga_model.dart';
+import 'package:unyo/data/models/mal/media/mal_media_mapper.dart';
 import 'package:unyo/core/services/api/mal/mal_rate_limiter.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
-import 'package:unyo/domain/entities/media/airing_episode.dart';
 import 'package:unyo/domain/entities/media/manga.dart';
 import 'package:unyo/domain/entities/media/title.dart';
 import 'package:unyo/domain/entities/user/settings.dart';
@@ -66,11 +68,13 @@ class UserRepositoryMal implements UserRepository {
 
   /// Node fields the list fetches request (the default payload is only
   /// id/title/main_picture). `list_status` is mandatory — without it the
-  /// status object is omitted from every node.
+  /// status object is omitted from every node. The nested fields are the ones
+  /// MAL omits from a bare `list_status`/`my_list_status`: without them a read
+  /// cannot see the rewatch counter and the next write would reset it to 0.
   static const String animeListFields =
-      'list_status,alternative_titles,start_date,end_date,mean,num_episodes,media_type,status,genres,nsfw,popularity';
+      'list_status{num_times_rewatched,is_rewatching,start_date,finish_date},alternative_titles,start_date,end_date,mean,num_episodes,media_type,status,genres,nsfw,popularity';
   static const String mangaListFields =
-      'list_status,alternative_titles,start_date,end_date,mean,num_volumes,num_chapters,media_type,status,genres,nsfw,popularity';
+      'list_status{num_times_reread,is_rereading,start_date,finish_date},alternative_titles,start_date,end_date,mean,num_volumes,num_chapters,media_type,status,genres,nsfw,popularity';
 
   final Logger _logger = sl<Logger>();
   final MalAuthService _authService = sl<MalAuthService>();
@@ -100,6 +104,16 @@ class UserRepositoryMal implements UserRepository {
   /// because the authorize URL and the token exchange must agree on it.
   String _codeVerifier = '';
   String _state = '';
+
+  /// One in-flight token refresh per account: every path (list reads, writes,
+  /// login) shares it, so a rotated refresh token is never exchanged twice.
+  final Map<String, Future<MalUserModel>> _refreshesInFlight = <String, Future<MalUserModel>>{};
+
+  /// Reports a cancelled OAuth consent (`?error=...`) to the app. Nullable so
+  /// mocks in tests that do not care about cancellation need no stubbing.
+  final StreamController<String> _loginCancellations = StreamController<String>.broadcast();
+
+  Stream<String>? get loginCancellations => _loginCancellations.stream;
 
   UserRepositoryMal(
     this._newUserNotifier,
@@ -136,8 +150,9 @@ class UserRepositoryMal implements UserRepository {
         unawaited(_closeLoginServer());
       });
     } catch (e, stackTrace) {
-      _logger.e("Error attempting to open server: $e", stackTrace: stackTrace);
-      await _launchAuthorizationPage();
+      _logger.e("Error attempting to open the MyAnimeList login server: $e", stackTrace: stackTrace);
+      // Binding failed: the browser has nowhere to redirect to, so it is not
+      // opened. The rethrow lets LoginCubit report the failure in the app.
       rethrow;
     }
     await _launchAuthorizationPage();
@@ -227,17 +242,51 @@ class UserRepositoryMal implements UserRepository {
     return lists;
   }
 
-  /// A usable token pair, refreshed (and re-persisted) when the stored access
-  /// token passed its lifetime. Called by the login flow too.
-  Future<MalUserModel> ensureFreshAccessToken(MalUserModel user) async {
-    if (!_authService.isAccessTokenExpired(user)) return user;
-    if (user.refreshToken.isEmpty) {
-      _logger.w("MyAnimeList user ${user.name} has no refresh token, keeping the stored token");
-      return user;
+  /// A usable token pair, refreshed once per account when the stored access
+  /// token passed its lifetime. Every path (login, list reads, list writes)
+  /// calls this, and concurrent callers share one in-flight refresh.
+  Future<MalUserModel> ensureFreshAccessToken(MalUserModel user, {bool force = false}) {
+    final String key = user.name;
+    final Future<MalUserModel>? inFlight = _refreshesInFlight[key];
+    if (inFlight != null) return inFlight;
+    late final Future<MalUserModel> refresh;
+    refresh = _refreshAccessToken(user, force: force).whenComplete(() {
+      if (identical(_refreshesInFlight[key], refresh)) _refreshesInFlight.remove(key);
+    });
+    _refreshesInFlight[key] = refresh;
+    return refresh;
+  }
+
+  Future<MalUserModel> _refreshAccessToken(MalUserModel user, {required bool force}) async {
+    // Re-read the stored row first: another path may already have rotated the
+    // pair while this caller held a stale copy in memory.
+    _malUsersBox = await Hive.openBox<MalUserModel>(usersBoxName);
+    final MalUserModel stored = _malUsersBox.get(user.name) ?? user;
+    if (!force && !_authService.isAccessTokenExpired(stored)) return stored;
+    if (stored.refreshToken.isEmpty) {
+      _logger.w("MyAnimeList user ${stored.name} has no refresh token, keeping the stored token");
+      return stored;
     }
-    final MalUserModel refreshed = await _authService.withFreshAccessToken(user);
-    await updateUserInfo(refreshed);
-    return refreshed;
+    final MalUserModel refreshed = await _authService.withFreshAccessToken(
+      force ? stored.copyWith(accessTokenExpiresAt: '') : stored,
+    );
+    // Persist only the token fields, and only over a row that still exists:
+    // the settings may have changed while the refresh was in flight, and a
+    // removed account must not be resurrected by writing a whole user back.
+    final Box<MalUserModel> box = await Hive.openBox<MalUserModel>(usersBoxName);
+    final MalUserModel? latest = box.get(stored.name);
+    if (latest == null) {
+      _logger.w("MyAnimeList account ${stored.name} was removed while refreshing, keeping the fresh pair in memory only");
+      return refreshed;
+    }
+    final MalUserModel merged = latest.copyWith(
+      accessToken: refreshed.accessToken,
+      refreshToken: refreshed.refreshToken,
+      accessTokenExpiresAt: refreshed.accessTokenExpiresAt,
+    );
+    await box.put(merged.name, merged);
+    _loggedUserNotifier.updateUser(merged);
+    return merged;
   }
 
   Future<MalUserModel> _authorized(User user) async {
@@ -296,15 +345,38 @@ class UserRepositoryMal implements UserRepository {
       'fields': fields,
       'limit': pageSize.toString(),
       'offset': offset.toString(),
+      'nsfw': 'true',
     });
-    await _rateLimiter.acquire(reason: "GET users/@me/${target.wireValue}list $status");
-    return MalUserListEntity.fromJson(await _getJson(uri, _authService.authorizationHeaders(user.accessToken)));
+    Future<MalUserListEntity> attempt(MalUserModel account) async {
+      await _rateLimiter.acquire(reason: "GET users/@me/${target.wireValue}list $status");
+      return MalUserListEntity.fromJson(
+        await _getJson(uri, _authService.authorizationHeaders(account.accessToken)),
+      );
+    }
+    final MalUserModel current = await ensureFreshAccessToken(user);
+    try {
+      return await attempt(current);
+    } on HttpServerException catch (e) {
+      if (e.statusCode != 401) rethrow;
+      _logger.w("MyAnimeList list read answered 401, refreshing the token and retrying once");
+      final MalUserModel retried = await ensureFreshAccessToken(current, force: true);
+      return attempt(retried);
+    }
   }
 
   Future<Map<String, dynamic>> _getJson(Uri uri, Map<String, String> headers) async {
     final http.Request request = http.Request('GET', uri)..headers.addAll(headers);
-    final http.StreamedResponse streamed = await _client.send(request);
-    final http.Response response = await http.Response.fromStream(streamed);
+    final Future<http.Response> exchange = () async {
+      final http.StreamedResponse streamed = await _client.send(request);
+      return await http.Response.fromStream(streamed);
+    }();
+    final http.Response response;
+    try {
+      response = await exchange.timeout(config.malRequestTimeout);
+    } on TimeoutException {
+      _logger.e("GET $uri timed out after ${config.malRequestTimeout.inSeconds} s");
+      throw HttpTimeoutException("GET $uri timed out after ${config.malRequestTimeout.inSeconds} s");
+    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw HttpServerException(response.statusCode, response.body);
     }
@@ -313,7 +385,9 @@ class UserRepositoryMal implements UserRepository {
 
   Future<void> _launchAuthorizationPage() async {
     final Uri url = _authService.buildAuthorizationUrl(codeVerifier: _codeVerifier, state: _state);
-    _logger.i("Launching MyAnimeList authorization URL: $url");
+    // Never log the authorize URL query: it carries the PKCE `code_challenge`
+    // (which is the plain verifier) and the CSRF `state`.
+    _logger.i("Launching MyAnimeList authorization page");
     // A missing browser (or a headless CI) must not fail the login flow: the
     // loopback server stays open either way (style rule: degrade silently).
     try {
@@ -321,9 +395,9 @@ class UserRepositoryMal implements UserRepository {
         await launchUrl(url);
         return;
       }
-      _logger.e("Could not launch $url");
+      _logger.e("Could not launch the MyAnimeList authorization page");
     } catch (e, stackTrace) {
-      _logger.e("Could not launch $url: $e", stackTrace: stackTrace);
+      _logger.e("Could not launch the MyAnimeList authorization page: $e", stackTrace: stackTrace);
     }
   }
 
@@ -352,16 +426,28 @@ class UserRepositoryMal implements UserRepository {
   Future<shelf.Response> _handleLoginRequest(shelf.Request request) async {
     try {
       _logger.i("Handling login request from MyAnimeList at ${request.requestedUri.path}");
-      final String? code = request.requestedUri.queryParameters['code'];
+      final Map<String, String> query = request.requestedUri.queryParameters;
+      final String? error = query['error'];
+      if (error != null && error.isNotEmpty) {
+        if (query['state'] != _state) {
+          return shelf.Response.badRequest(
+            body: "MyAnimeList login state did not match the one this login started with",
+          );
+        }
+        _logger.w("MyAnimeList authorization was cancelled: $error");
+        _loginCancellations.add(error);
+        unawaited(_closeLoginServer());
+        return shelf.Response.ok('Authorization cancelled. You can close this window.');
+      }
+      final String? code = query['code'];
       if (code == null || code.isEmpty) {
         // WP #163: a favicon/probe/mistyped URL is not a login attempt. Answer
         // 400 and keep serving — closing here killed the OAuth redirect.
         return shelf.Response.badRequest(
-          body: "MyAnimeList did not send an authorization code: ${request.requestedUri.query}",
+          body: "MyAnimeList did not send an authorization code",
         );
       }
-      final String? state = request.requestedUri.queryParameters['state'];
-      if (state != _state) {
+      if (query['state'] != _state) {
         return shelf.Response.badRequest(
           body: "MyAnimeList login state did not match the one this login started with",
         );
@@ -428,9 +514,9 @@ class UserRepositoryMal implements UserRepository {
   }
 
   Anime _toAnime(MalUserListEntityDataNode node) {
-    return AnimeModel(
-      // WP #156 D3: the list carries MAL ids; MediaMappingRepositoryMal (wave 6)
-      // is what translates to the metadata provider's id space for details.
+    // The record keeps its MAL provenance: MediaProvenance.ofAnime must route
+    // it through the MAL pivot instead of treating it as an AniList record.
+    return MalAnimeModel(
       id: node.id,
       idMal: node.id,
       title: _title(node),
@@ -451,12 +537,12 @@ class UserRepositoryMal implements UserRepository {
       season: '',
       isFavourite: false,
       status: _status(node.status),
-      nextAiringEpisode: AiringEpisodeModel.empty(),
+      nextAiringEpisode: MalAnimeModel.noNextAiringEpisode,
     );
   }
 
   Manga _toManga(MalUserListEntityDataNode node) {
-    return MangaModel(
+    return MalMangaModel(
       id: node.id,
       idMal: node.id,
       title: _title(node),
@@ -504,12 +590,9 @@ class UserRepositoryMal implements UserRepository {
     return (score * 10).round();
   }
 
-  /// `2012-07-01` → `1/7/2012`, the shape the Shikimori/AniList mappers produce.
-  String _date(String isoDate) {
-    final DateTime? parsed = DateTime.tryParse(isoDate.trim());
-    if (parsed == null) return "0/0/0";
-    return "${parsed.day}/${parsed.month}/${parsed.year}";
-  }
+  /// `2012-07-01` / `2012-07` / `2012` → `d/m/yyyy` with `0` for an unstated
+  /// component, the shape the Shikimori/AniList mappers produce.
+  String _date(String isoDate) => MalMediaMapper.date(isoDate);
 
   /// MAL `media_type` (`tv`/`movie`/`ova`/`manga`/`novel`/…) → the AniList
   /// format vocabulary the domain uses (same normalisation as

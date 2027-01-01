@@ -9,6 +9,7 @@ import 'package:unyo/application/cubits/manga_details_cubit.dart';
 import 'package:unyo/application/effects/app_effects.dart';
 import 'package:unyo/application/states/manga_details_state.dart';
 import 'package:unyo/core/enums/service.dart';
+import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/core/notification/manga_genres_notifier.dart';
 import 'package:unyo/core/notification/manga_notifier.dart';
 import 'package:unyo/core/notification/media_list_notifier.dart';
@@ -519,6 +520,21 @@ void main() {
         cubit.state.extensionMangaResults,
         <JSManga>[secondTitleResult],
         reason: 'results fetched for the previous title must be discarded, not emitted onto the new one',
+      );
+    });
+
+    test('shows an error when no verified AniList record matches the MAL id', () async {
+      await startDetailsPage(<String, Extension>{}, loggedUser: malUser);
+      when(() => mangaRepository.getMangaDetails(any(), any(), service: any(named: 'service')))
+          .thenThrow(const MediaLinkUnresolvedException('no verified AniList entry'));
+
+      mangaStreamController.add(secondManga);
+      await pumpEventQueue();
+
+      expect(
+        cubit.state.effects.whereType<ShowSnackbarEffect>(),
+        isNotEmpty,
+        reason: 'an unresolved MAL list entry must surface an error instead of querying a foreign id',
       );
     });
   });

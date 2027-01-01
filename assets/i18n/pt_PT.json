@@ -135,6 +135,7 @@
   "error_generic_message": "Não funcionou. Tenta novamente.",
   "error_generic_title": "Algo correu mal",
   "error_list_not_updated": "Lista não atualizada",
+  "error_login_cancelled": "MyAnimeList login was cancelled.",
   "error_manga_reader_unavailable": "O leitor de manga ainda não está disponível.",
   "error_manga_unsupported": "O manga não está disponível com {provider}",
   "error_no_anime_selected": "Nenhum anime selecionado",

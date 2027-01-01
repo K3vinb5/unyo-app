@@ -135,6 +135,7 @@
   "error_generic_message": "Det fungerte ikke. Prøv igjen.",
   "error_generic_title": "Noe gikk galt",
   "error_list_not_updated": "Listen ble ikke oppdatert",
+  "error_login_cancelled": "MyAnimeList login was cancelled.",
   "error_manga_reader_unavailable": "Mangaleseren er ikke tilgjengelig ennå.",
   "error_manga_unsupported": "Manga er ikke tilgjengelig med {provider}",
   "error_no_anime_selected": "Ingen anime valgt",

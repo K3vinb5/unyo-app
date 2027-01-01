@@ -1,6 +1,9 @@
 // Internal dependencies
 import 'package:unyo/core/enums/service.dart';
 import 'package:unyo/data/models/anilist/media/anilist_anime_model.dart';
+import 'package:unyo/data/models/anilist/media/anilist_manga_model.dart';
+import 'package:unyo/data/models/mal/media/mal_anime_model.dart';
+import 'package:unyo/data/models/mal/media/mal_manga_model.dart';
 import 'package:unyo/data/models/shikimori/media/shikimori_anime_model.dart';
 import 'package:unyo/data/models/shikimori/media/shikimori_manga_model.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
@@ -23,6 +26,8 @@ class MediaProvenance {
     switch (anime) {
       case ShikimoriAnimeModel _:
         return Service.shikimori;
+      case MalAnimeModel _:
+        return Service.mal;
       default:
         // AnilistAnimeModel and the plain domain AnimeModel (built by the AniList
         // repositories) are both AniList-sourced.
@@ -34,6 +39,8 @@ class MediaProvenance {
     switch (manga) {
       case ShikimoriMangaModel _:
         return Service.shikimori;
+      case MalMangaModel _:
+        return Service.mal;
       default:
         return Service.anilist;
     }
@@ -73,10 +80,24 @@ class MediaFields {
     if (anime is AnimeModel) return anime.copyWith(id: nativeId);
     if (anime is ShikimoriAnimeModel) return anime.copyWith(id: nativeId);
     if (anime is AnilistAnimeModel) return anime.copyWith(id: nativeId);
+    if (anime is MalAnimeModel) return anime.copyWith(id: nativeId);
     return anime;
+  }
+
+  /// Manga counterpart of [withNativeId].
+  static Manga withNativeIdManga(Manga manga, int nativeId) {
+    if (manga is MangaModel) return manga.copyWith(id: nativeId);
+    if (manga is ShikimoriMangaModel) return manga.copyWith(id: nativeId);
+    if (manga is AnilistMangaModel) return manga.copyWith(id: nativeId);
+    if (manga is MalMangaModel) return manga.copyWith(id: nativeId);
+    return manga;
   }
 
   /// Title used by the heuristic title-search stage of the MAL-pivot chain.
   static String searchTitle(Anime anime) =>
       anime.title.userPreferred.isNotEmpty ? anime.title.userPreferred : anime.title.romaji;
+
+  /// Title used by the heuristic title-search stage for manga.
+  static String searchTitleManga(Manga manga) =>
+      manga.title.userPreferred.isNotEmpty ? manga.title.userPreferred : manga.title.romaji;
 }

@@ -135,6 +135,7 @@
   "error_generic_message": "ดำเนินการไม่สำเร็จ โปรดลองอีกครั้ง",
   "error_generic_title": "เกิดข้อผิดพลาดบางอย่าง",
   "error_list_not_updated": "รายการไม่ได้รับการอัปเดต",
+  "error_login_cancelled": "MyAnimeList login was cancelled.",
   "error_manga_reader_unavailable": "โปรแกรมอ่านมังงะยังไม่พร้อมใช้งาน",
   "error_manga_unsupported": "มังงะไม่พร้อมใช้งานกับ {provider}",
   "error_no_anime_selected": "ยังไม่ได้เลือกอนิเมะ",

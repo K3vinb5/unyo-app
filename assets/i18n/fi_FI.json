@@ -135,6 +135,7 @@
   "error_generic_message": "Se ei onnistunut. Yritä uudelleen.",
   "error_generic_title": "Jokin meni pieleen",
   "error_list_not_updated": "Listaa ei päivitetty",
+  "error_login_cancelled": "MyAnimeList login was cancelled.",
   "error_manga_reader_unavailable": "Mangalukija ei ole vielä saatavilla.",
   "error_manga_unsupported": "Manga ei ole saatavilla palvelulla {provider}",
   "error_no_anime_selected": "Animea ei valittu",

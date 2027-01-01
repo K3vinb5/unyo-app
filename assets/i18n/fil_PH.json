@@ -135,6 +135,7 @@
   "error_generic_message": "Hindi ito gumana. Pakisubukan muli.",
   "error_generic_title": "May nangyaring mali",
   "error_list_not_updated": "Hindi na-update ang listahan",
+  "error_login_cancelled": "MyAnimeList login was cancelled.",
   "error_manga_reader_unavailable": "Hindi pa available ang manga reader.",
   "error_manga_unsupported": "Hindi available ang manga sa {provider}",
   "error_no_anime_selected": "Walang Napiling Anime",

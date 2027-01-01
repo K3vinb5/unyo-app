@@ -8,6 +8,7 @@ import 'package:unyo/core/services/media/media_link_candidate.dart';
 import 'package:unyo/core/services/media/media_link_proposal.dart';
 import 'package:unyo/core/services/media/media_provenance.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
+import 'package:unyo/domain/entities/media/manga.dart';
 import 'package:unyo/domain/entities/user/user.dart';
 import 'package:unyo/domain/repositories/media_id_cache.dart';
 
@@ -224,6 +225,29 @@ class MediaIdService {
     return _usableNativeId(mapping.nativeId);
   }
 
+  /// [manga]'s native id on [target], or null when the chain cannot verify one.
+  /// Mirror of [userNativeIdFor] for manga records.
+  Future<int?> mangaNativeIdFor(Manga manga, Service target) async {
+    await _purgeLastSessionMisses();
+    final Service provenance = MediaProvenance.ofManga(manga);
+    if (provenance == target) return manga.id;
+
+    final _LinkResolution resolution = await _resolveTarget(
+      source: provenance,
+      nativeId: '${manga.id}',
+      target: target,
+      title: MediaFields.searchTitleManga(manga),
+      knownMalId: manga.idMal,
+    );
+    final IdMapping? mapping = resolution.mapping;
+    if (mapping == null || !mapping.isResolved || mapping.service != target) {
+      _logger.w("Cannot resolve ${provenance.name}:${manga.id} to ${target.name}");
+      return null;
+    }
+    _logger.i("Resolved ${provenance.name}:${manga.id} to ${target.name}:${mapping.nativeId}");
+    return _usableNativeId(mapping.nativeId);
+  }
+
   /// Caches the link the user confirmed in the dialog.
   ///
   /// A candidate whose native id is empty, non-numeric, `0` or negative
@@ -332,17 +356,25 @@ class MediaIdService {
     IdMapping? sourceMapping,
     int? knownMalId,
   ) async {
-    if (sourceMapping != null && sourceMapping.hasPivot) return sourceMapping.malId;
+    // The record's own positive `idMal`/`malId` field is authoritative and
+    // must always win over a cached row: an earlier cache write could have
+    // stored a foreign id (e.g. a MAL id under AniList provenance) and every
+    // later write would follow that poisoned pivot. Rewriting the row heals it.
     if (knownMalId != null && knownMalId > 0) {
-      await _cache.put(IdMapping(
-        service: source,
-        nativeId: nativeId,
-        malId: knownMalId,
-        state: IdMappingState.authoritative,
-        source: IdMappingSource.providerField,
-      ));
+      if (sourceMapping == null || sourceMapping.malId != knownMalId) {
+        await _cache.put(IdMapping(
+          service: source,
+          nativeId: nativeId,
+          malId: knownMalId,
+          state: IdMappingState.authoritative,
+          source: IdMappingSource.providerField,
+          linkedService: sourceMapping?.linkedService,
+          linkedNativeId: sourceMapping?.linkedNativeId,
+        ));
+      }
       return knownMalId;
     }
+    if (sourceMapping != null && sourceMapping.hasPivot) return sourceMapping.malId;
     return _pivotFromAniZip(source, nativeId);
   }
 

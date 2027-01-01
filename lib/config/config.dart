@@ -68,6 +68,11 @@ const String malOAuthScope = 'write:users';
 /// returned `expires_in` is trusted when present).
 const Duration malAccessTokenTtl = Duration(hours: 1);
 const Duration malAccessTokenExpiryMargin = Duration(minutes: 1);
+
+/// Hard ceiling for one MyAnimeList HTTP request, covering both sending the
+/// request and reading its body. Without it a dead host hangs the call for the
+/// OS SYN-retry window.
+const Duration malRequestTimeout = Duration(seconds: 15);
 // Anizip API configuration
 const String anizipBaseEndpoint = 'https://api.ani.zip';
 // Aniski API configuration

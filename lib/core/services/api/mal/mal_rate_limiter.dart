@@ -47,25 +47,53 @@ class MalRateLimiter {
   /// Width of the sliding window the cap applies to.
   static const Duration minuteWindow = Duration(minutes: 1);
 
-  /// Injectable clock and sleep so tests can prove the schedule without
-  /// spending real minutes (the limiter only ever asks "what time is it" and
-  /// "wait this long").
-  final DateTime Function() _clock;
+  /// Monotonic elapsed-time source. Wall-clock jumps (NTP, DST, manual clock
+  /// changes) must never move the budget window or make a grant look older
+  /// than it is, so production reads a [Stopwatch]; tests inject [clock].
+  final Stopwatch? _stopwatch;
+  final DateTime Function()? _clock;
   final Future<void> Function(Duration) _wait;
   final Logger _logger;
 
+  /// Monotonic elapsed time since the first clock read (wall-clock test clock
+  /// deltas are clamped so a backwards jump is ignored).
+  Duration _elapsed = Duration.zero;
+  DateTime? _lastRawClock;
+
   /// Grant timestamps, ascending, pruned to [minuteWindow].
-  final List<DateTime> _grants = <DateTime>[];
-  DateTime? _lastGrantAt;
+  final List<Duration> _grants = <Duration>[];
+  Duration? _lastGrantAt;
   int _totalGrants = 0;
 
   MalRateLimiter({
     DateTime Function()? clock,
     Future<void> Function(Duration)? wait,
     Logger? logger,
-  })  : _clock = clock ?? DateTime.now,
+  })  : _clock = clock,
+        _stopwatch = clock == null ? (Stopwatch()..start()) : null,
         _wait = wait ?? ((Duration duration) => Future<void>.delayed(duration)),
         _logger = logger ?? sl<Logger>();
+
+  Duration _now() {
+    final Stopwatch? stopwatch = _stopwatch;
+    if (stopwatch != null) return stopwatch.elapsed;
+    final DateTime raw = _clock!();
+    final DateTime? previous = _lastRawClock;
+    if (previous == null) {
+      _lastRawClock = raw;
+      return _elapsed;
+    }
+    final Duration delta = raw.difference(previous);
+    if (delta.isNegative) {
+      // Wall clock moved backwards: ignore the jump and re-baseline on the new
+      // reading so later forward time still advances monotonically.
+      _lastRawClock = raw;
+      return _elapsed;
+    }
+    _elapsed += delta;
+    _lastRawClock = raw;
+    return _elapsed;
+  }
 
   /// Grants taken since construction — the tests read this to prove that every
   /// request in a flow went through the budget.
@@ -75,9 +103,9 @@ class MalRateLimiter {
   /// the grant. [reason] only labels the DEBUG delay line so a runtime drive
   /// can attribute a stall to the endpoint that queued for it.
   Future<void> acquire({String reason = 'request'}) async {
-    final DateTime startedAt = _clock();
+    final Duration startedAt = _now();
     while (true) {
-      final DateTime now = _clock();
+      final Duration now = _now();
       _prune(now);
       final Duration waitFor = _waitFor(now);
       if (waitFor > Duration.zero) {
@@ -91,7 +119,7 @@ class MalRateLimiter {
       _lastGrantAt = now;
       _totalGrants++;
 
-      final Duration held = now.difference(startedAt);
+      final Duration held = now - startedAt;
       if (held > Duration.zero) {
         _logger.d(
           "MyAnimeList request delayed by ${held.inMilliseconds} ms "
@@ -104,21 +132,21 @@ class MalRateLimiter {
 
   /// How long [now] must wait for both constraints, or [Duration.zero] when the
   /// budget allows a grant right now.
-  Duration _waitFor(DateTime now) {
+  Duration _waitFor(Duration now) {
     Duration waitFor = Duration.zero;
     if (_grants.length >= perMinuteLimit) {
-      final Duration minuteWait = _grants.first.add(minuteWindow).difference(now);
+      final Duration minuteWait = _grants.first + minuteWindow - now;
       if (minuteWait > waitFor) waitFor = minuteWait;
     }
-    final DateTime? lastGrantAt = _lastGrantAt;
+    final Duration? lastGrantAt = _lastGrantAt;
     if (lastGrantAt != null) {
-      final Duration spacingWait = lastGrantAt.add(minSpacing).difference(now);
+      final Duration spacingWait = lastGrantAt + minSpacing - now;
       if (spacingWait > waitFor) waitFor = spacingWait;
     }
     return waitFor;
   }
 
-  void _prune(DateTime now) {
-    _grants.removeWhere((DateTime grant) => now.difference(grant) >= minuteWindow);
+  void _prune(Duration now) {
+    _grants.removeWhere((Duration grant) => now - grant >= minuteWindow);
   }
 }
