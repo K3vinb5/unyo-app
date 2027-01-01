@@ -12,11 +12,9 @@ import 'package:unyo/presentation/widgets/styled/light_unyo_button.dart';
 /// [bodyKey] are translation keys so the dialog is translated like the rest of
 /// the app, and neither is a free-form string at a call site.
 enum ComingSoonFeature {
-  malAccounts(titleKey: 'coming_soon_mal_accounts_title', bodyKey: 'coming_soon_mal_accounts_body'),
   localAccounts(titleKey: 'coming_soon_local_accounts_title', bodyKey: 'coming_soon_local_accounts_body'),
   mangaReader(titleKey: 'coming_soon_manga_reader_title', bodyKey: 'coming_soon_manga_reader_body'),
-  mangaReaderSettings(titleKey: 'coming_soon_reader_settings_title', bodyKey: 'coming_soon_reader_settings_body'),
-  mangaProviderMissing(titleKey: 'coming_soon_manga_provider_title', bodyKey: 'coming_soon_manga_provider_body');
+  mangaReaderSettings(titleKey: 'coming_soon_reader_settings_title', bodyKey: 'coming_soon_reader_settings_body');
 
   const ComingSoonFeature({required this.titleKey, required this.bodyKey});
 

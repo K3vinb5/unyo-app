@@ -20,7 +20,6 @@ import 'package:unyo/domain/entities/media/manga.dart';
 import 'package:unyo/domain/entities/user/settings.dart';
 import 'package:unyo/domain/entities/user/user.dart';
 import 'package:unyo/domain/repositories/manga_repository.dart';
-import 'package:unyo/presentation/dialogs/coming_soon_dialog.dart';
 
 class MockMangaRepository extends Mock implements MangaRepository {}
 
@@ -120,6 +119,11 @@ void main() {
       expect(cubit.state.trending.$2, isEmpty);
       verifyNever(() => mangaRepository.getTrendingMangas(any(), any(), ignoreCache: any(named: 'ignoreCache')));
       verifyNever(() => mangaRepository.getPopularMangas(any(), any(), ignoreCache: any(named: 'ignoreCache')));
+      expect(
+        cubit.state.effects.whereType<ShowWidgetDialogEffect>(),
+        isEmpty,
+        reason: 'the Manga screen renders the unsupported-provider message itself, so no dialog is queued',
+      );
     });
 
     test('a reload after switching back to AniList clears the unavailable state and fetches', () async {
@@ -177,26 +181,5 @@ void main() {
       verifyNever(() => mangaRepository.getPopularMangas(1, any(), ignoreCache: true));
     });
 
-    test('shows the coming-soon notice once for an unsupported provider', () async {
-      cubit = buildCubit();
-      userStreamController.add(userWith(Service.mal));
-      await pumpEventQueue();
-
-      List<ShowWidgetDialogEffect> dialogs() =>
-          cubit.state.effects.whereType<ShowWidgetDialogEffect>().toList();
-      expect(dialogs(), hasLength(1));
-      expect(
-        (dialogs().single.dialog as ComingSoonDialog).feature,
-        ComingSoonFeature.mangaProviderMissing,
-      );
-
-      reloadStreamController.add(ReloadType.newMetadataService);
-      await pumpEventQueue();
-      expect(
-        dialogs(),
-        hasLength(1),
-        reason: 'a provider-switch reload must not queue a second notice',
-      );
-    });
   });
 }
