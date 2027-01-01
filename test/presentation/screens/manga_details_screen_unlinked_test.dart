@@ -66,6 +66,6 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('Link metadata entry…'), findsOneWidget);
+    expect(find.text('No match found'), findsOneWidget);
   });
 }

@@ -318,6 +318,51 @@ void main() {
           reason: 'MAL compares this with the unchanged Repeating status and omits status/flag');
     });
 
+    test('a failed write does not claim the episode was marked complete', () async {
+      mediaListEntryNotifier.updateSelectedMediaListEntry(entry(progress: 0), entryRead: true);
+      when(() => animeRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+          .thenThrow(HttpServerException(500, 'boom'));
+      cubit.seed(videoState(entry: entry(progress: 0)));
+
+      await cubit.markEpisodeAsWatched();
+
+      final Iterable<String> titles =
+          cubit.state.effects.whereType<ShowSnackbarEffect>().map((ShowSnackbarEffect e) => e.titleKey);
+      expect(titles, isNotEmpty);
+      expect(titles, isNot(contains('common_episode_marked_complete')));
+      expect(mediaListEntryNotifier.currentMediaListEntry.progress, 0);
+    });
+
+    test('a saved episode is published for the details page', () async {
+      mediaListEntryNotifier.updateSelectedMediaListEntry(entry(progress: 0), entryRead: true);
+      when(() => animeRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+          .thenAnswer((Invocation invocation) async => invocation.positionalArguments.first as MediaListEntry);
+      cubit.seed(videoState(entry: entry(progress: 0)));
+
+      await cubit.markEpisodeAsWatched();
+
+      expect(mediaListEntryNotifier.currentMediaListEntry.progress, 1);
+      expect(mediaListEntryNotifier.currentEntryRead, isTrue);
+      verify(() => reloadNotifier.emitReload(ReloadType.videoMediaListEntryUpdated)).called(1);
+    });
+
+    test('closing the player during the write still reloads the pages', () async {
+      mediaListEntryNotifier.updateSelectedMediaListEntry(entry(progress: 0), entryRead: true);
+      final Completer<MediaListEntry> write = Completer<MediaListEntry>();
+      when(() => animeRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+          .thenAnswer((_) => write.future);
+      cubit.seed(videoState(entry: entry(progress: 0)));
+
+      final Future<void> pending = cubit.markEpisodeAsWatched();
+      await cubit.close();
+      write.complete(entry(progress: 1));
+      await pending;
+
+      verify(() => reloadNotifier.emitReload(ReloadType.videoMediaListEntryUpdated)).called(1);
+      expect(mediaListEntryNotifier.currentMediaListEntry.progress, 0,
+          reason: 'another title may own the notifier once the player is gone');
+    });
+
     test('a failed re-read does not downgrade a completed show', () async {
       when(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
           .thenThrow(HttpServerException(500));
