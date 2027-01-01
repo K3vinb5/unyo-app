@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:awesome_snackbar_content/awesome_snackbar_content.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:bloc/bloc.dart';
 import 'package:logger/logger.dart';
 import 'package:jwt_decoder/jwt_decoder.dart';
 
@@ -23,6 +22,7 @@ import 'package:unyo/data/repositories/repositories.dart';
 import 'package:unyo/application/effects/app_effects.dart';
 import 'package:unyo/domain/entities/user/user.dart';
 import 'package:unyo/presentation/dialogs/account_creation_dialog.dart';
+import 'package:unyo/presentation/dialogs/coming_soon_dialog.dart';
 
 class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
   // Repositories
@@ -237,6 +237,8 @@ class LoginCubit extends Cubit<LoginState> with EffectMixin<LoginState> {
         await _createMalUser();
       case LoginCardType.local:
         _logger.i("Attempting to create Local User");
+        ComingSoonDialog.show(context, ComingSoonFeature.localAccounts);
+        return;
     }
     if (context.mounted) closeDialogEffect(context);
   }
