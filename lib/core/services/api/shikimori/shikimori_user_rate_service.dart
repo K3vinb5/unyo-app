@@ -147,15 +147,30 @@ class ShikimoriUserRateService {
       _logger.i("Creating Shikimori rate for $targetId as $status");
       return _toEntry(await _create(user, targetId: targetId, target: target, entry: entry, status: status), target);
     }
+    final String effectiveStatus = _statusToWrite(existing.status, entry.status, status);
     if (_isPureProgressIncrement(existing, entry, target)) {
       _logger.i("Incrementing Shikimori rate ${existing.id} for $targetId");
       return _toEntry(await _increment(user, existing.id), target);
     }
     _logger.i("Updating Shikimori rate ${existing.id} for $targetId");
     return _toEntry(
-      await _update(user, existing.id, target: target, entry: entry, status: status),
+      await _update(user, existing.id, target: target, entry: entry, status: effectiveStatus),
       target,
     );
+  }
+
+  /// The status to send on an update. A rate whose stored status folds onto the
+  /// same unified status as the edit (e.g. `rewatching` and `watching` both
+  /// read as `CURRENT`) keeps its exact stored status, so a score or progress
+  /// edit never silently downgrades a rewatch to a first watch.
+  String _statusToWrite(String existingStatus, String requestedUnified, String mappedRequestStatus) {
+    final String normalizedNew = requestedUnified.trim().toUpperCase().replaceAll(' ', '_');
+    final String existingUnified = ShikimoriListStatusPolicy.toUnified(existingStatus)
+        .trim()
+        .toUpperCase()
+        .replaceAll(' ', '_');
+    if (existingUnified == normalizedNew) return existingStatus;
+    return mappedRequestStatus;
   }
 
   /// Refreshes the stored token first when it expired, then runs [call]. A `401`
@@ -338,7 +353,12 @@ class ShikimoriUserRateService {
     return entry.progress == stored + 1 &&
         entry.progressVolumes == storedVolumes &&
         entry.score.round() == existing.score &&
-        ShikimoriListStatusPolicy.toShikimori(entry.status) == existing.status &&
+        _statusToWrite(
+              existing.status,
+              entry.status,
+              ShikimoriListStatusPolicy.toShikimori(entry.status),
+            ) ==
+            existing.status &&
         ShikimoriListStatusPolicy.rewatchesFor(unifiedStatus: entry.status, repeat: entry.repeat) ==
             existing.rewatches;
   }
