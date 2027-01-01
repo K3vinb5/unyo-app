@@ -8,6 +8,7 @@ import 'package:shelf/shelf_io.dart' as shelfio;
 import 'package:url_launcher/url_launcher.dart';
 
 // Internal dependencies
+import 'package:meta/meta.dart';
 import 'package:unyo/config/config.dart' as config;
 import 'package:unyo/core/di/locator.dart';
 import 'package:unyo/core/enums/service.dart';
@@ -25,6 +26,7 @@ import 'package:unyo/data/models/shikimori/media/shikimori_list_status_policy.da
 import 'package:unyo/data/models/shikimori/media/shikimori_manga_model.dart';
 import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
 import 'package:unyo/data/repositories/repository_mixin.dart';
+import 'package:unyo/data/repositories/user_box_removal.dart';
 import 'package:unyo/data/repositories/user_provider_reconciliation.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
 import 'package:unyo/domain/entities/media/manga.dart';
@@ -111,23 +113,12 @@ class UserRepositoryShikimori with RepositoryMixin implements UserRepository {
   @override
   Future<void> removeUser(User user) async {
     _shikimoriUsersBox = await Hive.openBox<ShikimoriUserModel>(usersBoxName);
-    if (!_shikimoriUsersBox.containsKey(user.name)) {
-      _logger.w("User ${user.name} is not stored in the registered shikimori users, nothing to remove");
-      return;
-    }
-    await _shikimoriUsersBox.delete(user.name);
-    _logger.i("Removed user ${user.name} from the registered shikimori users");
-    // Hive keeps older frames in the file until compaction, including the
-    // deleted row's tokens; drop them without letting a failure fail the unlink.
-    try {
-      await _shikimoriUsersBox.compact();
-    } catch (e, stackTrace) {
-      _logger.e(
-        "Could not compact the shikimori users box after removing ${user.name}",
-        error: e,
-        stackTrace: stackTrace,
-      );
-    }
+    await UserBoxRemoval.remove<ShikimoriUserModel>(
+      box: _shikimoriUsersBox,
+      name: user.name,
+      boxLabel: 'registered shikimori users',
+      logger: _logger,
+    );
   }
 
   @override
@@ -319,7 +310,7 @@ class UserRepositoryShikimori with RepositoryMixin implements UserRepository {
           body: "Shikimori did not send an authorization code: ${request.requestedUri.query}",
         );
       }
-      await _createUser(code);
+      await createUserFromAccessCode(code);
       return shelf.Response.ok('Authorization successful. You can close this window.');
     } catch (e, stackTrace) {
       _logger.e("Error Handling login request: $e", stackTrace: stackTrace);
@@ -332,7 +323,10 @@ class UserRepositoryShikimori with RepositoryMixin implements UserRepository {
     }
   }
 
-  Future<void> _createUser(String accessCode) async {
+  /// Completes OAuth account creation from the redirect [accessCode]: exchanges
+  /// it for tokens, reads the viewer and saves the new row.
+  @visibleForTesting
+  Future<void> createUserFromAccessCode(String accessCode) async {
     _logger.i("Exchanging the Shikimori authorization code");
     final ShikimoriTokenEntity token = await _authService.exchangeAuthorizationCode(accessCode);
     final ShikimoriUserModel viewer = await _viewer(

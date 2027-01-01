@@ -19,6 +19,7 @@ import 'package:unyo/data/adapters/type_adapters/color_adapter.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/data/models/local/user/local_user_model.dart';
 import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
+import 'package:unyo/data/repositories/user_box_removal.dart';
 import 'package:unyo/data/repositories/user_repository_anilist.dart';
 import 'package:unyo/data/repositories/user_repository_local.dart';
 import 'package:unyo/data/repositories/user_repository_shikimori.dart';
@@ -35,6 +36,55 @@ class MockShikimoriAuthService extends Mock implements ShikimoriAuthService {}
 class MockUserNotifier extends Mock implements UserNotifier {}
 
 class _FakeUser extends Fake implements User {}
+
+/// A box whose delete and compact outcomes are scripted, so both the explicit
+/// and the automatic compaction failure shapes can be exercised without disk
+/// permissions.
+class _ScriptedBox implements Box<ShikimoriUserModel> {
+  _ScriptedBox({
+    Map<dynamic, ShikimoriUserModel>? entries,
+    this.deleteError,
+    this.compactError,
+    this.deleteCommits = true,
+  }) : _entries = entries ?? <dynamic, ShikimoriUserModel>{};
+
+  final Map<dynamic, ShikimoriUserModel> _entries;
+  final Object? deleteError;
+  final Object? compactError;
+  final bool deleteCommits;
+  int deleteCalls = 0;
+  int compactCalls = 0;
+
+  @override
+  bool containsKey(dynamic key) => _entries.containsKey(key);
+
+  @override
+  Future<void> delete(dynamic key) async {
+    deleteCalls++;
+    if (deleteError != null) {
+      if (deleteCommits) _entries.remove(key);
+      throw deleteError!;
+    }
+    _entries.remove(key);
+  }
+
+  @override
+  Future<void> compact() async {
+    compactCalls++;
+    if (compactError != null) throw compactError!;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Collects log events so a test can assert the failure was logged.
+class _RecordingLogOutput extends LogOutput {
+  final List<OutputEvent> events = <OutputEvent>[];
+
+  @override
+  void output(OutputEvent event) => events.add(event);
+}
 
 /// `removeUser` (WP #151) is the storage half of unlinking an account: the row
 /// has to leave the provider box it was written to, and nothing else may change.
@@ -149,6 +199,47 @@ void main() {
       expect(box.length, 1);
     });
 
+    test('an automatic compaction failure after delete still clears the tokens', () async {
+      int strategyThrows = 0;
+      final Box<AnilistUserModel> box = await Hive.openBox<AnilistUserModel>(
+        UserRepositoryAnilist.usersBoxName,
+        compactionStrategy: (int entries, int deletedEntries) {
+          if (deletedEntries > 60) {
+            strategyThrows++;
+            throw HiveError('automatic compaction failed');
+          }
+          return false;
+        },
+      );
+      await box.put('bob', anilistUser(name: 'bob', id: '2'));
+      for (int i = 0; i < 60; i++) {
+        await box.put('bob', anilistUser(name: 'bob', id: '2', accessToken: 'bob-$i'));
+      }
+      await box.put(
+        'alice',
+        anilistUser(
+          name: 'alice',
+          id: '1',
+          accessToken: 'alice-access-secret',
+          refreshToken: 'alice-refresh-secret',
+        ),
+      );
+      final UserRepositoryAnilist repository = UserRepositoryAnilist(
+        MockUserNotifier(),
+        loggedUserNotifier,
+      );
+
+      await expectLater(
+        repository.removeUser(anilistUser(name: 'alice', id: '1')),
+        completes,
+      );
+
+      expect(strategyThrows, 1);
+      expect(box.containsKey('alice'), isFalse);
+      expect(boxFileContains(box, 'alice-access-secret'), isFalse);
+      expect(boxFileContains(box, 'alice-refresh-secret'), isFalse);
+    });
+
     test('compaction drops the removed account tokens from the box file', () async {
       final Box<AnilistUserModel> box = await Hive.openBox<AnilistUserModel>(
         UserRepositoryAnilist.usersBoxName,
@@ -214,6 +305,33 @@ void main() {
       verifyNever(() => loggedUserNotifier.updateUser(any()));
     });
 
+    test('a retry with the row already missing still compacts leftover tokens', () async {
+      final Box<ShikimoriUserModel> box = await Hive.openBox<ShikimoriUserModel>(
+        UserRepositoryShikimori.usersBoxName,
+      );
+      await box.put(
+        'alice',
+        shikimoriUser(
+          name: 'alice',
+          id: '1',
+          accessToken: 'alice-access-secret',
+          refreshToken: 'alice-refresh-secret',
+        ),
+      );
+      await box.delete('alice');
+      expect(box.containsKey('alice'), isFalse);
+      expect(boxFileContains(box, 'alice-access-secret'), isTrue);
+      final UserRepositoryShikimori repository = UserRepositoryShikimori(
+        MockUserNotifier(),
+        loggedUserNotifier,
+      );
+
+      await repository.removeUser(shikimoriUser(name: 'alice', id: '1'));
+
+      expect(boxFileContains(box, 'alice-access-secret'), isFalse);
+      expect(boxFileContains(box, 'alice-refresh-secret'), isFalse);
+    });
+
     test('compaction drops the removed account tokens from the box file', () async {
       final Box<ShikimoriUserModel> box = await Hive.openBox<ShikimoriUserModel>(
         UserRepositoryShikimori.usersBoxName,
@@ -257,6 +375,83 @@ void main() {
       expect(box.containsKey('alice'), isFalse);
       expect(box, isEmpty);
       verifyNever(() => loggedUserNotifier.updateUser(any()));
+    });
+  });
+
+  group('shared box removal', () {
+    test('an explicit compact failure is logged and does not fail the removal', () async {
+      final _ScriptedBox box = _ScriptedBox(
+        entries: <dynamic, ShikimoriUserModel>{
+          'alice': shikimoriUser(name: 'alice', id: '1'),
+        },
+        compactError: HiveError('compact failed'),
+      );
+      final _RecordingLogOutput output = _RecordingLogOutput();
+      final Logger recordingLogger = Logger(output: output, level: Level.all);
+
+      await expectLater(
+        UserBoxRemoval.remove<ShikimoriUserModel>(
+          box: box,
+          name: 'alice',
+          boxLabel: 'registered shikimori users',
+          logger: recordingLogger,
+        ),
+        completes,
+      );
+
+      expect(box.containsKey('alice'), isFalse);
+      expect(box.deleteCalls, 1);
+      expect(box.compactCalls, 1);
+      expect(output.events.where((OutputEvent event) => event.level == Level.error), hasLength(1));
+    });
+
+    test('a delete error after the row was removed is logged and still compacts', () async {
+      final _ScriptedBox box = _ScriptedBox(
+        entries: <dynamic, ShikimoriUserModel>{
+          'alice': shikimoriUser(name: 'alice', id: '1'),
+        },
+        deleteError: HiveError('automatic compaction failed'),
+        deleteCommits: true,
+      );
+      final _RecordingLogOutput output = _RecordingLogOutput();
+      final Logger recordingLogger = Logger(output: output, level: Level.all);
+
+      await expectLater(
+        UserBoxRemoval.remove<ShikimoriUserModel>(
+          box: box,
+          name: 'alice',
+          boxLabel: 'registered shikimori users',
+          logger: recordingLogger,
+        ),
+        completes,
+      );
+
+      expect(box.containsKey('alice'), isFalse);
+      expect(box.compactCalls, 1);
+      expect(output.events.where((OutputEvent event) => event.level == Level.error), hasLength(1));
+    });
+
+    test('a delete that really failed still rethrows and skips compaction', () async {
+      final _ScriptedBox box = _ScriptedBox(
+        entries: <dynamic, ShikimoriUserModel>{
+          'alice': shikimoriUser(name: 'alice', id: '1'),
+        },
+        deleteError: HiveError('disk write failed'),
+        deleteCommits: false,
+      );
+
+      await expectLater(
+        UserBoxRemoval.remove<ShikimoriUserModel>(
+          box: box,
+          name: 'alice',
+          boxLabel: 'registered shikimori users',
+          logger: Logger(level: Level.off),
+        ),
+        throwsA(isA<HiveError>()),
+      );
+
+      expect(box.containsKey('alice'), isTrue);
+      expect(box.compactCalls, 0);
     });
   });
 

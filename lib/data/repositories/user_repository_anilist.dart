@@ -9,7 +9,9 @@ import 'package:unyo/core/services/api/dto/anilist/auth_token_dto.dart';
 import 'package:unyo/core/services/api/dto/anilist/media_collection_graphql_entity.dart';
 import 'package:unyo/data/models/anilist/media/anilist_anime_model.dart';
 import 'package:unyo/data/models/anilist/media/anilist_manga_model.dart';
+import 'package:meta/meta.dart';
 import 'package:unyo/data/repositories/repository_mixin.dart';
+import 'package:unyo/data/repositories/user_box_removal.dart';
 import 'package:unyo/data/repositories/user_provider_reconciliation.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
 import 'package:unyo/domain/entities/media/manga.dart';
@@ -97,23 +99,12 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
   @override
   Future<void> removeUser(User user) async {
     _anilistUsersBox = await Hive.openBox<AnilistUserModel>(usersBoxName);
-    if (!_anilistUsersBox.containsKey(user.name)) {
-      _logger.w("User ${user.name} is not stored in the registered anilist users, nothing to remove");
-      return;
-    }
-    await _anilistUsersBox.delete(user.name);
-    _logger.i("Removed user ${user.name} from the registered anilist users");
-    // Hive keeps older frames in the file until compaction, including the
-    // deleted row's tokens; drop them without letting a failure fail the unlink.
-    try {
-      await _anilistUsersBox.compact();
-    } catch (e, stackTrace) {
-      _logger.e(
-        "Could not compact the anilist users box after removing ${user.name}",
-        error: e,
-        stackTrace: stackTrace,
-      );
-    }
+    await UserBoxRemoval.remove<AnilistUserModel>(
+      box: _anilistUsersBox,
+      name: user.name,
+      boxLabel: 'registered anilist users',
+      logger: _logger,
+    );
   }
 
   @override
@@ -235,7 +226,7 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
     try {
       _logger.i("Handling login request from Anilist at ${request.requestedUri.path}");
       String accessCode = request.requestedUri.queryParameters['code']!;
-      await _createUser(accessCode);
+      await createUserFromAccessCode(accessCode);
       return shelf.Response.ok('Authorization successful. You can close this window.');
     } catch (e, stackTrace) {
       _logger.e("Error Handling login request: $e", stackTrace: stackTrace);
@@ -248,8 +239,10 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
     }
   }
 
-  Future<void> _createUser(String accessCode) async {
-    _anilistUsersBox = await Hive.openBox<AnilistUserModel>(usersBoxName);
+  /// Completes OAuth account creation from the redirect [accessCode]: exchanges
+  /// it for tokens, reads the viewer and saves the new row.
+  @visibleForTesting
+  Future<void> createUserFromAccessCode(String accessCode) async {
     ApiResponse<AuthTokenEntity> authToken = await getAuthToken(accessCode);
     Map<String, String> graphQlHeaders = {"Authorization": "Bearer ${authToken.data.accessToken}"};
     ApiGraphQLResponse<ViewerGraphqlEntity> viewerDto = await _anilistGraphQLService
@@ -271,6 +264,7 @@ class UserRepositoryAnilist with RepositoryMixin implements UserRepository {
     );
     // Account creation is the only path allowed to insert a row: a stale
     // in-flight update must never resurrect an unlinked account.
+    _anilistUsersBox = await Hive.openBox<AnilistUserModel>(usersBoxName);
     await _anilistUsersBox.put(newAnilistUser.name, newAnilistUser);
     _logger.i("Adding new user ${newAnilistUser.name} to the registered anilist users");
     _loggedUserNotifier.updateUser(newAnilistUser);
