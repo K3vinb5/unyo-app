@@ -20,15 +20,31 @@ const String loggedUserNotifier = 'loggedUserNotifier';
 const String newUserNotifier = 'newUserNotifier';
 // Anilist API configuration
 const String anilistOAuthEndpoint = 'https://anilist.co/api/v2/oauth/token';
-const String anilistAuthUrl =
-    'https://anilist.co/api/v2/oauth/authorize?client_id=$anilistClientId&redirect_uri=$anilistRedirectUri&response_type=code';
+const String anilistAuthorizeEndpoint = 'https://anilist.co/api/v2/oauth/authorize';
+/// Builds the authorization URL with a fresh per-attempt CSRF `state`.
+Uri anilistAuthorizationUri(String state) =>
+    Uri.parse(anilistAuthorizeEndpoint).replace(queryParameters: <String, String>{
+      'client_id': anilistClientId,
+      'redirect_uri': anilistRedirectUri,
+      'response_type': 'code',
+      'state': state,
+    });
 const String anilistRedirectUri = 'http://localhost:9999/auth';
 const String anilistClientId = '17550';
 const String anilistClientSecret = 'xI8KTZlKm2F3kHXLko1ArQ21bKap4MojgDTk6Ukx';
 const String anilistGraphQlService = 'anilistGraphQlService';
 const String anilistGraphQLEndpoint = 'https://graphql.anilist.co';
 // Shikimori API configuration
-const String shikimoriOAuthUrl ='https://shikimori.io/oauth/authorize?client_id=$shikimoriClientId&redirect_uri=$shikimoriRedirectUri&response_type=code&scope=user_rates';
+const String shikimoriAuthorizeEndpoint = 'https://shikimori.io/oauth/authorize';
+/// Builds the authorization URL with a fresh per-attempt CSRF `state`.
+Uri shikimoriAuthorizationUri(String state) =>
+    Uri.parse(shikimoriAuthorizeEndpoint).replace(queryParameters: <String, String>{
+      'client_id': shikimoriClientId,
+      'redirect_uri': shikimoriRedirectUri,
+      'response_type': 'code',
+      'scope': 'user_rates',
+      'state': state,
+    });
 const String shikimoriRedirectUri = 'http://localhost:9999/auth';
 const String shikimoriClientId = 'sIjHVKp4D3gusN53hob4tDnmvFYgySDiLpWJNTsfVcA';
 const String shikimoriClientSecret = '6y39AFgZ8Ww6cESH_BzyZqYjZRSCrTy9meoY1nm2Cj0';

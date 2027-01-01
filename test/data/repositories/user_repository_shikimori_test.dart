@@ -1,5 +1,6 @@
 // External dependencies
 import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -23,6 +24,7 @@ import 'package:unyo/core/services/api/http/http_service.dart';
 import 'package:unyo/core/services/api/shikimori/shikimori_auth_service.dart';
 import 'package:unyo/data/adapters/type_adapters/color_adapter.dart';
 import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
+import 'package:unyo/data/oauth/oauth_login_coordinator.dart';
 import 'package:unyo/data/repositories/user_repository_shikimori.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
 import 'package:unyo/domain/entities/media/manga.dart';
@@ -142,16 +144,33 @@ class FakeShikimoriAuthService extends ShikimoriAuthService {
 /// The login flow swaps the redirect code for a real token; the endpoint shape
 /// is `ShikimoriAuthService`'s own contract, so the double only pins the answer.
 class LoginShikimoriAuthService extends ShikimoriAuthService {
+  /// Number of exchanges that fail before answering success; lets a test prove
+  /// a failed exchange leaves the login open for a retry.
+  int failuresRemaining = 0;
   int exchanges = 0;
   final List<String> codes = <String>[];
+  String? delayedCode;
+  Completer<void>? exchangeGate;
+  Completer<void>? exchangeStarted;
 
   @override
   Future<ShikimoriTokenEntity> exchangeAuthorizationCode(String code) async {
     exchanges++;
     codes.add(code);
+    if (failuresRemaining > 0) {
+      failuresRemaining--;
+      throw StateError('Shikimori said no');
+    }
+    if (delayedCode != null && code == delayedCode) {
+      if (exchangeStarted != null && !exchangeStarted!.isCompleted) {
+        exchangeStarted!.complete();
+      }
+      await exchangeGate!.future;
+    }
+    final bool isNew = code == 'new-code';
     return ShikimoriTokenEntity()
-      ..accessToken = 'access-1'
-      ..refreshToken = 'refresh-1'
+      ..accessToken = isNew ? 'access-new' : 'access-1'
+      ..refreshToken = isNew ? 'refresh-new' : 'refresh-1'
       ..tokenType = 'Bearer'
       ..expiresIn = 3600;
   }
@@ -598,6 +617,8 @@ void main() {
   /// WP #163: the callback handler used to close the shared `:9999` server on
   /// the first request of any kind, so a favicon/probe/mistyped URL killed the
   /// in-flight OAuth redirect. These tests drive the real shelf server.
+  const String loginState = 'shikimori-test-state';
+
   group('login flow (shared shelf :9999)', () {
     late Directory tempDir;
     late ViewerHttpService viewer;
@@ -646,11 +667,16 @@ void main() {
     });
 
     Future<UserRepositoryShikimori> startLogin() async {
-      final UserRepositoryShikimori loginRepository =
-          UserRepositoryShikimori(UserNotifier(), UserNotifier());
+      final UserRepositoryShikimori loginRepository = UserRepositoryShikimori(
+        UserNotifier(),
+        UserNotifier(),
+        generateState: () => loginState,
+      );
       await bindLoginServer(loginRepository.attemptCreateUser);
       return loginRepository;
     }
+
+    Uri callbackUri(String query) => Uri.parse('${config.shikimoriRedirectUri}$query');
 
     /// Raw `dart:io` GET: the `package:http` prefix is shadowed by the
     /// `PagedUserRatesHttpService http` field declared at the top of `main`.
@@ -673,7 +699,7 @@ void main() {
       final Uri callback = Uri.parse(config.shikimoriRedirectUri);
       final (int first, String firstBody) = await getCallback(callback);
       expect(first, 400, reason: firstBody);
-      expect(firstBody, contains('authorization code'),
+      expect(firstBody, contains("This sign-in link didn't match"),
           reason: 'the repository handler answered, not an HTTP mock');
 
       final (int second, String secondBody) = await getCallback(callback);
@@ -681,11 +707,215 @@ void main() {
       expect(loginAuth.exchanges, 0);
     });
 
+    test('a stray request followed by a valid callback succeeds', () async {
+      final UserRepositoryShikimori loginRepository = await startLogin();
+      addTearDown(loginRepository.closeLoginServer);
+
+      final (int favicon, _) = await getCallback(Uri.parse('http://localhost:9999/favicon.ico'));
+      expect(favicon, 400);
+      final (int noState, _) = await getCallback(callbackUri('?code=the-code'));
+      expect(noState, 400);
+      expect(loginAuth.exchanges, 0);
+
+      final (int status, String body) = await getCallback(
+        callbackUri('?code=the-code&state=$loginState'),
+      );
+      expect(status, 200, reason: body);
+      expect(body, contains('<h1>Signed in to Shikimori</h1>'));
+      expect(loginAuth.exchanges, 1);
+    });
+
+    test('a wrong state is rejected and a later valid state still logs in', () async {
+      final UserRepositoryShikimori loginRepository = await startLogin();
+      addTearDown(loginRepository.closeLoginServer);
+
+      final (int wrong, String wrongBody) =
+          await getCallback(callbackUri('?code=the-code&state=wrong-state'));
+      expect(wrong, 400, reason: wrongBody);
+      expect(wrongBody, contains("This sign-in link didn't match"));
+      expect(loginAuth.exchanges, 0);
+
+      final (int status, String body) = await getCallback(
+        callbackUri('?code=the-code&state=$loginState'),
+      );
+      expect(status, 200, reason: body);
+      expect(loginAuth.exchanges, 1);
+    });
+
+    test('a denial ends the login with the cancelled page and tells the app', () async {
+      final UserRepositoryShikimori loginRepository = await startLogin();
+      addTearDown(loginRepository.closeLoginServer);
+
+      final Future<String> cancelled = loginRepository.loginCancellations!.first;
+      final (int status, String body) =
+          await getCallback(callbackUri('?state=$loginState&error=access_denied'));
+      expect(status, 200, reason: body);
+      expect(body, contains('<h1>Sign-in was cancelled</h1>'));
+      expect(await cancelled.timeout(const Duration(seconds: 2)), 'access_denied');
+      expect(loginAuth.exchanges, 0);
+      await expectLater(
+        getCallback(callbackUri('?code=the-code&state=$loginState')),
+        throwsA(isA<SocketException>()),
+      );
+    });
+
+    test('an injected script in error_description is escaped', () async {
+      final UserRepositoryShikimori loginRepository = await startLogin();
+      addTearDown(loginRepository.closeLoginServer);
+
+      final (int status, String body) = await getCallback(
+        callbackUri(
+          '?state=$loginState&error=access_denied'
+          '&error_description=%3Cscript%3Ealert(1)%3C%2Fscript%3E',
+        ),
+      );
+      expect(status, 200);
+      expect(body, isNot(contains('<script>')));
+      expect(body, isNot(contains('alert(1)')));
+    });
+
+    test('a failed token exchange shows the failure page and allows a retry', () async {
+      final UserRepositoryShikimori loginRepository = await startLogin();
+      addTearDown(loginRepository.closeLoginServer);
+      final List<OAuthLoginNotice> notices = <OAuthLoginNotice>[];
+      loginRepository.loginNotices!.listen(notices.add);
+      loginAuth.failuresRemaining = 1;
+
+      final (int first, String firstBody) =
+          await getCallback(callbackUri('?code=bad-code&state=$loginState'));
+      expect(first, 500, reason: firstBody);
+      expect(firstBody, contains("<h1>Sign-in to Shikimori didn't finish</h1>"));
+      expect(firstBody, contains('start the sign-in again from Unyo'));
+      expect(notices.any((OAuthLoginNotice n) =>
+          n.type == OAuthLoginNoticeType.failed && n.provider == 'Shikimori'), isTrue);
+      final Box<ShikimoriUserModel> box =
+          await Hive.openBox<ShikimoriUserModel>(UserRepositoryShikimori.usersBoxName);
+      expect(box.get('tester'), isNull);
+
+      final (int retry, String retryBody) =
+          await getCallback(callbackUri('?code=good-code&state=$loginState'));
+      expect(retry, 200, reason: retryBody);
+      expect(retryBody, contains('<h1>Signed in to Shikimori</h1>'));
+      expect(loginAuth.exchanges, 2);
+      expect(box.get('tester')?.name, 'tester');
+    });
+
+    test('a second callback after success does not add a second account', () async {
+      final UserRepositoryShikimori loginRepository = await startLogin();
+      addTearDown(loginRepository.closeLoginServer);
+
+      final (int status, String body) =
+          await getCallback(callbackUri('?code=the-code&state=$loginState'));
+      expect(status, 200, reason: body);
+
+      try {
+        final (int second, _) =
+            await getCallback(callbackUri('?code=the-code&state=$loginState'));
+        expect(second, isNot(200));
+      } catch (_) {
+        // The callback closed as soon as the login completed.
+      }
+      final Box<ShikimoriUserModel> box =
+          await Hive.openBox<ShikimoriUserModel>(UserRepositoryShikimori.usersBoxName);
+      expect(box.length, 1);
+      expect(loginAuth.exchanges, 1);
+    });
+
+    test('a superseded Shikimori exchange does not save or clear the new attempt', () async {
+      final List<String> states = <String>['state-old', 'state-new'];
+      final UserRepositoryShikimori repoTarget = UserRepositoryShikimori(
+        UserNotifier(),
+        UserNotifier(),
+        generateState: () => states.removeAt(0),
+      );
+      addTearDown(repoTarget.closeLoginServer);
+      await bindLoginServer(repoTarget.attemptCreateUser);
+      loginAuth
+        ..delayedCode = 'old-code'
+        ..exchangeGate = Completer<void>()
+        ..exchangeStarted = Completer<void>();
+
+      final Future<(int, String)?> oldRequest = getCallback(
+        callbackUri('?code=old-code&state=state-old'),
+      ).then<(int, String)?>((value) => value).catchError((Object _) => null);
+      await loginAuth.exchangeStarted!.future;
+
+      await bindLoginServer(repoTarget.attemptCreateUser);
+      loginAuth.exchangeGate!.complete();
+      final (int, String)? oldResponse = await oldRequest;
+      if (oldResponse != null) {
+        expect(oldResponse.$1, isNot(200));
+        expect(oldResponse.$2, isNot(contains('Signed in')));
+      }
+
+      final Box<ShikimoriUserModel> box =
+          await Hive.openBox<ShikimoriUserModel>(UserRepositoryShikimori.usersBoxName);
+      expect(box.get('tester'), isNull, reason: 'the superseded exchange must not save');
+
+      final (int status, String body) = await getCallback(
+        callbackUri('?code=new-code&state=state-new'),
+      );
+      expect(status, 200, reason: body);
+      expect(box.get('tester')?.accessToken, 'access-new',
+          reason: 'the old exchange must not clear the new attempt state or save over it');
+    });
+
+    test('an abandoned Shikimori login server is reaped by the timeout and reports it', () async {
+      final UserRepositoryShikimori loginRepository = UserRepositoryShikimori(
+        UserNotifier(),
+        UserNotifier(),
+        loginServerTimeout: const Duration(milliseconds: 100),
+        generateState: () => loginState,
+      );
+      addTearDown(loginRepository.closeLoginServer);
+      final List<OAuthLoginNotice> notices = <OAuthLoginNotice>[];
+      loginRepository.loginNotices!.listen(notices.add);
+      await bindLoginServer(loginRepository.attemptCreateUser);
+
+      Object? closedBy;
+      final DateTime deadline = DateTime.now().add(const Duration(seconds: 3));
+      while (DateTime.now().isBefore(deadline)) {
+        try {
+          await getCallback(callbackUri(''));
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        } catch (e) {
+          closedBy = e;
+          break;
+        }
+      }
+      expect(closedBy, isA<Object>(), reason: 'the timer must close a login nobody finishes');
+      expect(notices.any((OAuthLoginNotice n) =>
+          n.type == OAuthLoginNoticeType.timedOut && n.provider == 'Shikimori'), isTrue);
+    });
+
+    test('a failed bind throws without opening the browser', () async {
+      final List<String> channelCalls = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/url_launcher'),
+        (MethodCall call) async {
+          channelCalls.add(call.method);
+          return true;
+        },
+      );
+      final HttpServer blocker = await HttpServer.bind('localhost', 9999);
+      addTearDown(blocker.close);
+      final UserRepositoryShikimori repo = UserRepositoryShikimori(
+        UserNotifier(),
+        UserNotifier(),
+        generateState: () => loginState,
+      );
+      addTearDown(repo.closeLoginServer);
+
+      await expectLater(repo.attemptCreateUser(), throwsA(isA<SocketException>()));
+      expect(channelCalls, isEmpty, reason: 'no browser when the callback port is unavailable');
+    });
+
     test('a valid code reaches the viewer query, returns 200 and then closes the server', () async {
       final UserRepositoryShikimori loginRepository = await startLogin();
       addTearDown(loginRepository.closeLoginServer);
 
-      final Uri callback = Uri.parse('${config.shikimoriRedirectUri}?code=the-code');
+      final Uri callback =
+          Uri.parse('${config.shikimoriRedirectUri}?code=the-code&state=$loginState');
       final (int status, String body) = await getCallback(callback);
       expect(status, 200, reason: body);
 
