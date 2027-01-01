@@ -21,7 +21,7 @@ class MediaListEntryNotifier {
 
   bool get currentEntryRead => _entryReadSubject.value;
 
-  void updateSelectedMediaListEntry(MediaListEntry mediaListEntry, {bool entryRead = true}) {
+  void updateSelectedMediaListEntry(MediaListEntry mediaListEntry, {required bool entryRead}) {
     _logger.d("MediaListEntry notifier updated with: $mediaListEntry (read: $entryRead)");
     _mediaListEntrySubject.add(mediaListEntry);
     _entryReadSubject.add(entryRead);

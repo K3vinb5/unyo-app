@@ -349,8 +349,9 @@ void main() {
         'status': 'completed',
         'score': '10',
         'num_watched_episodes': '12',
+        'is_rewatching': 'false',
         'num_times_rewatched': '1',
-      }, reason: 'a non-current status write omits the rewatch flag so MAL keeps an existing rewatch marker');
+      }, reason: 'a new entry/unknown previous status sends both status and the explicit flag');
       expect(update.bodyFields.containsKey('num_episodes_watched'), isFalse,
           reason: 'the response key on a request is bad_request "extra fields"');
       expect(update.bodyFields.containsKey('num_volumes_read'), isFalse);
@@ -360,7 +361,7 @@ void main() {
     });
 
 
-    test('completed + is_rewatching reads as COMPLETED and a score edit omits the flag', () async {
+    test('completed + is_rewatching reads as REPEATING and a score edit sends neither status nor flag', () async {
       answers = <Object>[
         (
           200,
@@ -391,7 +392,7 @@ void main() {
         targetId: 15,
         target: MalListTarget.anime,
       );
-      expect(read.status, 'COMPLETED');
+      expect(read.status, 'REPEATING');
       expect(read.repeat, 2);
 
       await service.updateEntry(
@@ -399,16 +400,18 @@ void main() {
         targetId: 15,
         target: MalListTarget.anime,
         entry: (read as MediaListEntryModel).copyWith(score: 9),
+        previousStatus: read.status,
       );
 
       final Map<String, String> fields = requests[1].bodyFields;
-      expect(fields['status'], 'completed');
       expect(fields['score'], '9');
+      expect(fields.containsKey('status'), isFalse,
+          reason: 'an unchanged status is omitted');
       expect(fields.containsKey('is_rewatching'), isFalse,
-          reason: 'an unchanged non-current status must not clear the rewatch flag');
+          reason: 'an unchanged status must not clear the rewatch flag');
     });
 
-    test('completed manga + is_rereading reads as COMPLETED and a score edit omits is_rereading', () async {
+    test('completed manga + is_rereading reads as REPEATING and a score edit sends neither status nor is_rereading', () async {
       answers = <Object>[
         (
           200,
@@ -439,18 +442,112 @@ void main() {
         targetId: 105,
         target: MalListTarget.manga,
       );
-      expect(read.status, 'COMPLETED');
+      expect(read.status, 'REPEATING');
 
       await service.updateEntry(
         user: userWith(),
         targetId: 105,
         target: MalListTarget.manga,
         entry: (read as MediaListEntryModel).copyWith(score: 9),
+        previousStatus: read.status,
       );
 
       final Map<String, String> fields = requests[1].bodyFields;
-      expect(fields['status'], 'completed');
+      expect(fields['score'], '9');
+      expect(fields.containsKey('status'), isFalse);
       expect(fields.containsKey('is_rereading'), isFalse);
+    });
+
+    test('anime: changed statuses send the flag false, Completed to Repeating true, rewatch progress omits status/flag', () async {
+      final List<(String, String, String)> changed = <(String, String, String)>[
+        ('Completed', 'completed', 'false'),
+        ('Paused', 'on_hold', 'false'),
+        ('Dropped', 'dropped', 'false'),
+        ('Planning', 'plan_to_watch', 'false'),
+        ('Current', 'watching', 'false'),
+      ];
+      for (final (String unified, String wire, String flag) in changed) {
+        answers = <Object>[(200, jsonEncode(<String, dynamic>{'status': wire}))];
+        await service.updateEntry(
+          user: userWith(),
+          targetId: 15,
+          target: MalListTarget.anime,
+          entry: entry(status: unified),
+          previousStatus: 'REPEATING',
+        );
+        final Map<String, String> fields = requests.last.bodyFields;
+        expect(fields['status'], wire);
+        expect(fields['is_rewatching'], flag, reason: '$unified from REPEATING sends the flag explicitly');
+      }
+      answers = <Object>[(200, jsonEncode(<String, dynamic>{'status': 'watching'}))];
+      await service.updateEntry(
+        user: userWith(),
+        targetId: 15,
+        target: MalListTarget.anime,
+        entry: entry(status: 'Repeating'),
+        previousStatus: 'COMPLETED',
+      );
+      expect(requests.last.bodyFields['status'], 'watching');
+      expect(requests.last.bodyFields['is_rewatching'], 'true');
+
+      answers = <Object>[(200, jsonEncode(<String, dynamic>{'status': 'watching'}))];
+      await service.updateEntry(
+        user: userWith(),
+        targetId: 15,
+        target: MalListTarget.anime,
+        entry: entry(progress: 2, status: 'Repeating', repeat: -1),
+        previousStatus: 'REPEATING',
+      );
+      final Map<String, String> rewatchFields = requests.last.bodyFields;
+      expect(rewatchFields['num_watched_episodes'], '2');
+      expect(rewatchFields.containsKey('status'), isFalse);
+      expect(rewatchFields.containsKey('is_rewatching'), isFalse);
+    });
+
+    test('manga: changed statuses send the flag false, Completed to Repeating true, rewatch progress omits status/flag', () async {
+      final List<(String, String, String)> changed = <(String, String, String)>[
+        ('Completed', 'completed', 'false'),
+        ('Paused', 'on_hold', 'false'),
+        ('Dropped', 'dropped', 'false'),
+        ('Planning', 'plan_to_read', 'false'),
+        ('Current', 'reading', 'false'),
+      ];
+      for (final (String unified, String wire, String flag) in changed) {
+        answers = <Object>[(200, jsonEncode(<String, dynamic>{'status': wire}))];
+        await service.updateEntry(
+          user: userWith(),
+          targetId: 105,
+          target: MalListTarget.manga,
+          entry: entry(status: unified),
+          previousStatus: 'REPEATING',
+        );
+        final Map<String, String> fields = requests.last.bodyFields;
+        expect(fields['status'], wire);
+        expect(fields['is_rereading'], flag, reason: '$unified from REPEATING sends the flag explicitly');
+      }
+      answers = <Object>[(200, jsonEncode(<String, dynamic>{'status': 'reading'}))];
+      await service.updateEntry(
+        user: userWith(),
+        targetId: 105,
+        target: MalListTarget.manga,
+        entry: entry(status: 'Repeating'),
+        previousStatus: 'COMPLETED',
+      );
+      expect(requests.last.bodyFields['status'], 'reading');
+      expect(requests.last.bodyFields['is_rereading'], 'true');
+
+      answers = <Object>[(200, jsonEncode(<String, dynamic>{'status': 'reading'}))];
+      await service.updateEntry(
+        user: userWith(),
+        targetId: 105,
+        target: MalListTarget.manga,
+        entry: entry(progress: 2, status: 'Repeating', repeat: -1),
+        previousStatus: 'REPEATING',
+      );
+      final Map<String, String> rewatchFields = requests.last.bodyFields;
+      expect(rewatchFields['num_chapters_read'], '2');
+      expect(rewatchFields.containsKey('status'), isFalse);
+      expect(rewatchFields.containsKey('is_rereading'), isFalse);
     });
 
     test('a manga write sends the manga counters, including volumes', () async {

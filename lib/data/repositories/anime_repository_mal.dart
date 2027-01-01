@@ -47,8 +47,9 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
   Future<MediaListEntry> updateMediaListEntry(
     MediaListEntry newMediaListEntry,
     Anime selectedAnime,
-    User loggedUser,
-  ) async {
+    User loggedUser, {
+    String? previousStatus,
+  }) async {
     _logger.i("Updating Media List Entry to $newMediaListEntry on MyAnimeList");
     final MalUserModel? account = _malAccount(loggedUser);
     if (account == null) return MediaListEntryModel.empty();
@@ -57,6 +58,7 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
       targetId: selectedAnime.id,
       target: MalListTarget.anime,
       entry: newMediaListEntry,
+      previousStatus: previousStatus,
     );
   }
 
