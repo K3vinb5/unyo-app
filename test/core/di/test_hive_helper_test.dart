@@ -10,6 +10,7 @@ import '../../support/test_hive.dart';
 void main() {
   test('TestHive gives each test a scratch box and removes it afterwards', () async {
     final Directory dir = await TestHive.setUp();
+    addTearDown(() => TestHive.tearDown(dir));
     final Box<int> box = await Hive.openBox<int>('probe');
     await box.put('value', 42);
 
