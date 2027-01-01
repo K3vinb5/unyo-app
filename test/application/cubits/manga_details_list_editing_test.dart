@@ -649,5 +649,82 @@ void main() {
         expect(MediaListEntryModel.isNoStatus(cubit.state.newMediaListEntry.status), isFalse);
       });
     });
+
+    group('stale reads after a save or delete', () {
+      test('a slow first read that lands after a save is dropped', () async {
+        final Completer<MediaListEntry> slowRead = Completer<MediaListEntry>();
+        int reads = 0;
+        int writes = 0;
+        const MediaListEntry live = MediaListEntryModel(
+          progress: 11,
+          progressVolumes: 2,
+          score: 5,
+          repeat: 1,
+          status: 'PAUSED',
+          startedAt: <String>['1', '1', '2020'],
+          completedAt: <String>['2', '2', '2021'],
+        );
+        when(() => mangaRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+            .thenAnswer((_) async {
+          reads++;
+          if (reads == 1) return slowRead.future;
+          return live;
+        });
+        when(() => mangaRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+            .thenAnswer((Invocation invocation) async {
+          writes++;
+          return invocation.positionalArguments.first as MediaListEntry;
+        });
+        await startCubit(malUserWithMetadata(Service.anilist), firstManga);
+        await cubit.updateMediaListEntryStatus('Current');
+        await cubit.updateMediaListEntryScore(9);
+        await cubit.updateMediaListEntry(buildContext);
+        expect(writes, 1);
+        final int savedProgress = cubit.state.mediaListEntry.progress;
+
+        slowRead.complete(MediaListEntryModel.empty().copyWith(
+          progress: 1,
+          score: 1,
+          status: 'PLANNING',
+        ));
+        await pumpEventQueue();
+
+        expect(reads, greaterThanOrEqualTo(2));
+        expect(cubit.state.mediaListEntry.progress, savedProgress,
+            reason: 'the read started before the save must not bring old values back');
+        expect(cubit.state.newMediaListEntry.progress, savedProgress);
+      });
+
+      test('a slow first read that lands after a delete is dropped', () async {
+        final Completer<MediaListEntry> slowRead = Completer<MediaListEntry>();
+        int reads = 0;
+        int deletes = 0;
+        when(() => mangaRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+            .thenAnswer((_) async {
+          reads++;
+          if (reads == 1) return slowRead.future;
+          return MediaListEntryModel.empty();
+        });
+        when(() => mangaRepository.deleteMediaListEntry(any(), any())).thenAnswer((_) async {
+          deletes++;
+          return MediaListEntryModel.empty();
+        });
+        await startCubit(malUserWithMetadata(Service.anilist), firstManga);
+        await cubit.removeMediaListEntry(buildContext);
+        expect(deletes, 1);
+
+        slowRead.complete(MediaListEntryModel.empty().copyWith(
+          progress: 1,
+          score: 1,
+          status: 'PLANNING',
+        ));
+        await pumpEventQueue();
+
+        expect(reads, greaterThanOrEqualTo(2));
+        expect(MediaListEntryModel.isNoStatus(cubit.state.mediaListEntry.status), isTrue,
+            reason: 'the read started before the delete must not bring the old entry back');
+        expect(MediaListEntryModel.isNoStatus(cubit.state.newMediaListEntry.status), isTrue);
+      });
+    });
   });
 }

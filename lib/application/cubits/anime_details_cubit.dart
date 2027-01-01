@@ -130,6 +130,11 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
   /// in-flight save or delete) cannot land on the new title.
   int _titleGeneration = 0;
 
+  /// Read/write sequence counters: a read that started before the latest save
+  /// or delete must not overwrite the values that write produced.
+  int _listReadSequence = 0;
+  int _listWriteSequence = 0;
+
   // Logger
   final Logger _logger = sl<Logger>();
 
@@ -539,6 +544,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
 
   Future<void> updateMediaListEntry(BuildContext context) async {
     if (_isSaving) return;
+    _listWriteSequence++;
     const String operation = "Updating";
     final Anime savedAnime = state.selectedAnime;
     final int generation = _titleGeneration;
@@ -623,6 +629,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
   /// the only delete route the editor has.
   Future<void> removeMediaListEntry(BuildContext context) async {
     if (_isSaving) return;
+    _listWriteSequence++;
     const String operation = "Removing";
     final Anime savedAnime = state.selectedAnime;
     final int generation = _titleGeneration;
@@ -701,6 +708,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
   Future<bool> _ensureEntryReadForSave(Anime requestedAnime, int generation) async {
     if (_entryReadSucceeded) return true;
     if (requestedAnime.id <= 0) return false;
+    final int writeSequence = _listWriteSequence;
     try {
       _logger.i("List entry was not read; retrying the read before saving");
       final MediaListEntry read = await _animeRepository.getMediaListEntry(
@@ -708,7 +716,10 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
         state.loggedUser,
         ignoreCache: true,
       );
-      if (isClosed || generation != _titleGeneration || state.selectedAnime.id != requestedAnime.id) {
+      if (isClosed ||
+          generation != _titleGeneration ||
+          state.selectedAnime.id != requestedAnime.id ||
+          writeSequence != _listWriteSequence) {
         return false;
       }
       _entryReadSucceeded = true;
@@ -733,13 +744,19 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
     int generation, {
     bool expectNoEntry = false,
   }) async {
+    final int writeSequence = _listWriteSequence;
     try {
       final MediaListEntry fresh = await _animeRepository.getMediaListEntry(
         requestedAnime,
         state.loggedUser,
         ignoreCache: true,
       );
-      if (isClosed || generation != _titleGeneration || state.selectedAnime.id != requestedAnime.id) return;
+      if (isClosed ||
+          generation != _titleGeneration ||
+          state.selectedAnime.id != requestedAnime.id ||
+          writeSequence != _listWriteSequence) {
+        return;
+      }
       if (expectNoEntry && !MediaListEntryModel.isNoStatus(fresh.status)) return;
       _emitMediaListEntry(fresh);
     } catch (e, stackTrace) {
@@ -836,6 +853,8 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
 
   Future<void> _getUserMediaListEntry(User loggedUser, Anime selectedAnime, {bool ignoreCache = false}) async {
     final int requestedAnimeId = selectedAnime.id;
+    final int readSequence = ++_listReadSequence;
+    final int writeSequence = _listWriteSequence;
     try {
       _logger.i("Fetching User Media List Entry for ${logTitleFor(selectedAnime.title)}");
       MediaListEntry mediaListEntry = await _animeRepository.getMediaListEntry(
@@ -844,8 +863,12 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
         ignoreCache: ignoreCache,
       );
       // The page may have switched to another title while the read was in
-      // flight: that entry belongs to the previous title and must be dropped.
-      if (isClosed || state.selectedAnime.id != requestedAnimeId) {
+      // flight, or a save/delete (or a newer read) may have superseded it: that
+      // reply must not bring the old values back.
+      if (isClosed ||
+          state.selectedAnime.id != requestedAnimeId ||
+          readSequence != _listReadSequence ||
+          writeSequence != _listWriteSequence) {
         _logger.d("Discarding media list entry for anime $requestedAnimeId, the page moved on.");
         return;
       }

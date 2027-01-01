@@ -84,6 +84,11 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
   /// in-flight save or delete) cannot land on the new title.
   int _titleGeneration = 0;
 
+  /// Read/write sequence counters: a read that started before the latest save
+  /// or delete must not overwrite the values that write produced.
+  int _listReadSequence = 0;
+  int _listWriteSequence = 0;
+
   // Logger
   final Logger _logger = sl<Logger>();
 
@@ -409,6 +414,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
   /// Persists the editor's draft.
   Future<void> updateMediaListEntry(BuildContext context) async {
     if (_isSaving) return;
+    _listWriteSequence++;
     const String operation = "Updating";
     final Manga savedManga = state.selectedManga;
     final int generation = _titleGeneration;
@@ -479,6 +485,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
   /// the only delete route the editor has.
   Future<void> removeMediaListEntry(BuildContext context) async {
     if (_isSaving) return;
+    _listWriteSequence++;
     const String operation = "Removing";
     final Manga savedManga = state.selectedManga;
     final int generation = _titleGeneration;
@@ -552,6 +559,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
   Future<bool> _ensureEntryReadForSave(Manga requestedManga, int generation) async {
     if (_entryReadSucceeded) return true;
     if (requestedManga.id <= 0) return false;
+    final int writeSequence = _listWriteSequence;
     try {
       _logger.i("Manga list entry was not read; retrying the read before saving");
       final MediaListEntry read = await _mangaRepository.getMediaListEntry(
@@ -559,7 +567,10 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
         state.loggedUser,
         ignoreCache: true,
       );
-      if (isClosed || generation != _titleGeneration || state.selectedManga.id != requestedManga.id) {
+      if (isClosed ||
+          generation != _titleGeneration ||
+          state.selectedManga.id != requestedManga.id ||
+          writeSequence != _listWriteSequence) {
         return false;
       }
       _entryReadSucceeded = true;
@@ -583,13 +594,19 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
     int generation, {
     bool expectNoEntry = false,
   }) async {
+    final int writeSequence = _listWriteSequence;
     try {
       final MediaListEntry fresh = await _mangaRepository.getMediaListEntry(
         requestedManga,
         state.loggedUser,
         ignoreCache: true,
       );
-      if (isClosed || generation != _titleGeneration || state.selectedManga.id != requestedManga.id) return;
+      if (isClosed ||
+          generation != _titleGeneration ||
+          state.selectedManga.id != requestedManga.id ||
+          writeSequence != _listWriteSequence) {
+        return;
+      }
       if (expectNoEntry && !MediaListEntryModel.isNoStatus(fresh.status)) return;
       _emitMediaListEntry(fresh);
     } catch (e, stackTrace) {
@@ -609,10 +626,16 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
   Future<void> _getUserMediaListEntry(User loggedUser, Manga selectedManga) async {
     final int requestedMangaId = selectedManga.id;
     final int generation = _titleGeneration;
+    final int readSequence = ++_listReadSequence;
+    final int writeSequence = _listWriteSequence;
     try {
       _logger.i("Fetching User Media List Entry for ${selectedManga.title.userPreferred}");
       final MediaListEntry entry = await _mangaRepository.getMediaListEntry(selectedManga, loggedUser);
-      if (isClosed || generation != _titleGeneration || state.selectedManga.id != requestedMangaId) {
+      if (isClosed ||
+          generation != _titleGeneration ||
+          state.selectedManga.id != requestedMangaId ||
+          readSequence != _listReadSequence ||
+          writeSequence != _listWriteSequence) {
         _logger.d("Discarding manga list entry for $requestedMangaId, the page moved on.");
         return;
       }
