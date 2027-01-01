@@ -65,6 +65,18 @@ void main() {
           'TestDeps is missing mocks for types the locator registers: '
           '${missing.join(', ')}. Register one in _registerDefaults().',
     );
+
+    // The other direction: a registration lost in a merge leaves only the mock.
+    // `T` is the type parameter of the override helper.
+    final List<String> stale =
+        testTypes.difference(<String>{...locatorTypes, 'T'}).toList()..sort();
+    expect(
+      stale,
+      isEmpty,
+      reason:
+          'TestDeps mocks types the locator does not register: '
+          '${stale.join(', ')}. Restore the registration or drop the mock.',
+    );
   });
 
   test('TestDeps registers every named instance the locator registers', () {
