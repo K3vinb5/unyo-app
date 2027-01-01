@@ -41,6 +41,12 @@ class UserProviderReconciliation {
         continue;
       }
       final T corrected = withSettings(user, migrated);
+      // Another operation (an unlink) may have deleted the row while an earlier
+      // put in this loop was awaited; never write the snapshot row back.
+      if (!box.containsKey(entry.key)) {
+        logger.i("Skipping reconciliation of ${user.name}: the row was removed");
+        continue;
+      }
       logger.i("Corrected userService of ${user.name} to ${provider.name}");
       try {
         await box.put(entry.key, corrected);
