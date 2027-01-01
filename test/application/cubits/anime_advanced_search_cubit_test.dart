@@ -9,7 +9,6 @@ import 'package:mocktail/mocktail.dart';
 import 'package:unyo/application/cubits/anime_advanced_search_cubit.dart';
 import 'package:unyo/application/effects/app_effects.dart';
 import 'package:unyo/application/states/anime_advanced_search_state.dart';
-import 'package:unyo/core/notification/anime_genres_notifier.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
 import 'package:unyo/domain/entities/user/user.dart';
 
