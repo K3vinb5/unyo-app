@@ -64,7 +64,7 @@ abstract final class MalListStatusPolicy {
       case 'plan_to_read':
         return planning;
       case 'completed':
-        return completed;
+        return isRewatching ? repeating : completed;
       case 'dropped':
         return dropped;
       case 'on_hold':
@@ -72,6 +72,28 @@ abstract final class MalListStatusPolicy {
       default:
         return malStatus.toUpperCase().replaceAll('_', ' ');
     }
+  }
+
+  /// Normalizes a unified status for comparisons.
+  static String normalizeUnified(String unifiedStatus) =>
+      unifiedStatus.toUpperCase().replaceAll(' ', '_');
+
+  /// True when [previousStatus] is a known unified status equal to
+  /// [currentStatus]. Unknown/empty means "no previous entry", treated as
+  /// changed by the write path.
+  static bool isSameUnifiedStatus(String? previousStatus, String currentStatus) {
+    if (previousStatus == null || previousStatus.trim().isEmpty) return false;
+    final String previous = normalizeUnified(previousStatus);
+    const Set<String> known = <String>{
+      current,
+      planning,
+      completed,
+      dropped,
+      paused,
+      repeating,
+    };
+    if (!known.contains(previous)) return false;
+    return previous == normalizeUnified(currentStatus);
   }
 
   /// Unified status → MAL status, the write path. An empty result means

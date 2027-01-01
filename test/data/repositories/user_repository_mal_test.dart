@@ -16,6 +16,7 @@ import 'package:unyo/core/di/locator.dart' show sl;
 import 'package:unyo/core/enums/service.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/services/api/mal/mal_auth_service.dart';
+import 'package:unyo/core/services/api/http/http_exception.dart';
 import 'package:unyo/core/services/api/mal/mal_rate_limiter.dart';
 import 'package:unyo/core/services/media/media_id_service.dart';
 import 'package:unyo/core/services/media/media_provenance.dart';
@@ -969,6 +970,39 @@ void main() {
     });
   });
 
+
+  group('list read transport errors', () {
+    test('a socket error surfaces as HttpNetworkException like the rate service', () async {
+      final UserRepositoryMal repository = UserRepositoryMal(
+        UserNotifier(),
+        UserNotifier(),
+        client: MockClient((http.Request request) async {
+          throw const SocketException('connection refused');
+        }),
+      );
+
+      await expectLater(
+        repository.getUserWatchingList(account()),
+        throwsA(isA<HttpNetworkException>()),
+      );
+    });
+
+    test('a client error surfaces as HttpNetworkException', () async {
+      final UserRepositoryMal repository = UserRepositoryMal(
+        UserNotifier(),
+        UserNotifier(),
+        client: MockClient((http.Request request) async {
+          throw http.ClientException('connection closed');
+        }),
+      );
+
+      await expectLater(
+        repository.getUserWatchingList(account()),
+        throwsA(isA<HttpNetworkException>()),
+      );
+    });
+  });
+
   group('token refresh shared state', () {
     test('concurrent refreshes of one account make a single token request', () async {
       int tokenCalls = 0;
@@ -1053,6 +1087,75 @@ void main() {
       expect((stored.settings as SettingsModel).enableNsfwContent, isTrue,
           reason: 'the refresh must not overwrite settings changed while it was in flight');
       expect((refreshed.settings as SettingsModel).enableNsfwContent, isTrue);
+    });
+
+
+    test('a forced refresh returns a token that another path already replaced, without calling the token endpoint', () async {
+      int tokenCalls = 0;
+      final MalAuthService auth = MalAuthService(
+        client: MockClient((http.Request request) async {
+          tokenCalls++;
+          return http.Response('{}', 200);
+        }),
+      );
+      replaceAuth(auth);
+      final UserRepositoryMal repository = UserRepositoryMal(
+        UserNotifier(),
+        UserNotifier(),
+        client: MockClient((http.Request request) async => http.Response('{}', 200)),
+      );
+      final MalUserModel replaced = account(expiresAt: '2099-01-01T00:00:00.000').copyWith(
+        accessToken: 'replaced-access',
+        refreshToken: 'replaced-refresh',
+      );
+      await repository.updateUserInfo(replaced);
+      final MalUserModel rejected = account(expiresAt: '2000-01-01T00:00:00.000').copyWith(
+        accessToken: 'rejected-access',
+      );
+
+      final MalUserModel result = await repository.ensureFreshAccessToken(rejected, force: true);
+
+      expect(tokenCalls, 0);
+      expect(result.accessToken, 'replaced-access');
+      expect(result.refreshToken, 'replaced-refresh');
+    });
+
+    test('a forced caller does not join a non-forced call and get the rejected token back', () async {
+      int tokenCalls = 0;
+      final MalAuthService auth = MalAuthService(
+        client: MockClient((http.Request request) async {
+          tokenCalls++;
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'token_type': 'Bearer',
+              'expires_in': 3600,
+              'access_token': 'fresh-access',
+              'refresh_token': 'fresh-refresh',
+            }),
+            200,
+            headers: <String, String>{'content-type': 'application/json; charset=utf-8'},
+          );
+        }),
+      );
+      replaceAuth(auth);
+      final UserRepositoryMal repository = UserRepositoryMal(
+        UserNotifier(),
+        UserNotifier(),
+        client: MockClient((http.Request request) async => http.Response('{}', 200)),
+      );
+      final MalUserModel rejected = account(expiresAt: '2099-01-01T00:00:00.000').copyWith(
+        accessToken: 'rejected-access',
+      );
+      await repository.updateUserInfo(rejected);
+
+      final Future<MalUserModel> nonForced = repository.ensureFreshAccessToken(rejected);
+      final Future<MalUserModel> forced = repository.ensureFreshAccessToken(rejected, force: true);
+      final List<MalUserModel> results = await Future.wait(<Future<MalUserModel>>[nonForced, forced]);
+
+      expect(tokenCalls, 1);
+      expect(results[0].accessToken, 'rejected-access', reason: 'the non-forced caller had a valid stored row');
+      expect(results[1].accessToken, 'fresh-access',
+          reason: 'the forced caller must never receive the rejected token from the shared non-forced call');
     });
 
     test('a refresh does not resurrect an account removed while it was in flight', () async {

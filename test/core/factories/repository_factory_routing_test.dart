@@ -214,7 +214,7 @@ void main() {
     test('list entry reads and writes follow the user provider', () async {
       when(() => anilistAnime.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
           .thenAnswer((_) async => MediaListEntryModel.empty());
-      when(() => anilistAnime.updateMediaListEntry(any(), any(), any()))
+      when(() => anilistAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
           .thenAnswer((_) async => MediaListEntryModel.empty());
 
       // Shikimori supplies the details, AniList still owns the list.
@@ -223,9 +223,9 @@ void main() {
       await animeFactory.updateMediaListEntry(MediaListEntryModel.empty(), AnimeModel.empty(), user);
 
       verify(() => anilistAnime.getMediaListEntry(any(), any(), ignoreCache: false)).called(1);
-      verify(() => anilistAnime.updateMediaListEntry(any(), any(), any())).called(1);
+      verify(() => anilistAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus'))).called(1);
       verifyNever(() => shikimoriAnime.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')));
-      verifyNever(() => shikimoriAnime.updateMediaListEntry(any(), any(), any()));
+      verifyNever(() => shikimoriAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
     });
 
     test('account and metadata on the same provider takes the identity path', () async {
@@ -255,9 +255,7 @@ void main() {
       verifyNever(() => anilistManga.getMangaDetails(any(), any()));
     });
 
-    test('a MAL list entry under AniList metadata is re-addressed through its idMal pivot', () async {
-      when(() => anilistManga.getMangaDetails(any(), any()))
-          .thenAnswer((_) async => (true, MangaDetailsModel.empty()));
+    test('a MAL manga under AniList metadata resolves to the unlinked fallback without anime pivots', () async {
       mappingLookup.probeResult = const MediaLinkCandidate(
         service: Service.anilist,
         nativeId: '30002',
@@ -270,25 +268,21 @@ void main() {
         userWith(metadataService: Service.anilist),
       );
 
-      expect(ok, isTrue);
-      expect(details, isNotNull);
-      final Manga requested = verify(() => anilistManga.getMangaDetails(captureAny(), any())).captured.single as Manga;
-      expect(requested.id, 30002, reason: 'the AniList record is found by idMal, never by sending the MAL id');
-      expect(requested.id, isNot(105));
+      expect(ok, isFalse);
+      expect(details.mediaListEntry.status, MediaListEntryModel.empty().status);
+      expect(mappingLookup.probeCalls, 0, reason: 'manga resolution has no network pivot');
+      verifyNever(() => anilistManga.getMangaDetails(any(), any()));
     });
 
-    test('a MAL list entry with no verified AniList match throws instead of sending the MAL id', () async {
-      mappingLookup.probeResult = null;
-      mappingLookup.searchResults = <MediaLinkCandidate>[];
-
-      await expectLater(
-        mangaFactory.getMangaDetails(
-          malMangaRecord(id: 105),
-          userWith(metadataService: Service.anilist),
-        ),
-        throwsA(isA<MediaLinkUnresolvedException>()),
+    test('an AniList manga under Shikimori metadata is unlinked, never sent as a Shikimori id', () async {
+      final (bool ok, MangaDetails details) = await mangaFactory.getMangaDetails(
+        MangaModel.empty().copyWith(id: 30025, idMal: 25),
+        userWith(metadataService: Service.shikimori),
       );
-      verifyNever(() => anilistManga.getMangaDetails(any(), any()));
+
+      expect(ok, isFalse);
+      expect(details, isNotNull);
+      verifyNever(() => shikimoriManga.getMangaDetails(any(), any()));
     });
 
     test('browse reads and covers reach the Shikimori repository', () async {
@@ -420,7 +414,7 @@ void main() {
         );
 
     test('list entry writes reach the Shikimori repository instead of an empty stub', () async {
-      when(() => shikimoriAnime.updateMediaListEntry(any(), any(), any()))
+      when(() => shikimoriAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
           .thenAnswer((_) async => MediaListEntryModel.empty());
 
       await animeFactory.updateMediaListEntry(
@@ -429,8 +423,8 @@ void main() {
         shikimoriAccount(),
       );
 
-      verify(() => shikimoriAnime.updateMediaListEntry(any(), any(), any())).called(1);
-      verifyNever(() => anilistAnime.updateMediaListEntry(any(), any(), any()));
+      verify(() => shikimoriAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus'))).called(1);
+      verifyNever(() => anilistAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
     });
 
     test('list entry reads reach the Shikimori repository too', () async {
@@ -518,7 +512,7 @@ void main() {
 
     test('a metadata-provider record is re-addressed to the user provider before the write', () async {
       mappingLookup.probeResult = anilistCandidate;
-      when(() => anilistAnime.updateMediaListEntry(any(), any(), any()))
+      when(() => anilistAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
           .thenAnswer((_) async => MediaListEntryModel.empty());
 
       await animeFactory.updateMediaListEntry(
@@ -527,12 +521,12 @@ void main() {
         userWith(metadataService: Service.shikimori),
       );
 
-      final Anime written = verify(() => anilistAnime.updateMediaListEntry(any(), captureAny(), any())).captured.single as Anime;
+      final Anime written = verify(() => anilistAnime.updateMediaListEntry(any(), captureAny(), any(), previousStatus: any(named: 'previousStatus'))).captured.single as Anime;
       expect(written.id, 170942,
           reason: 'the AniList repository must receive the AniList id, never the Shikimori native id');
       expect(written.idMal, 58514);
       expect(mappingLookup.probeCalls, 1, reason: 'the MAL pivot is what translated the id');
-      verifyNever(() => shikimoriAnime.updateMediaListEntry(any(), any(), any()));
+      verifyNever(() => shikimoriAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
     });
 
     test('a metadata-provider record is re-addressed for entry reads too', () async {
@@ -554,7 +548,7 @@ void main() {
 
     test('a record already owned by the user provider is passed through untouched', () async {
       final Anime record = AnimeModel.empty().copyWith(id: 170942, idMal: 58514);
-      when(() => anilistAnime.updateMediaListEntry(any(), any(), any()))
+      when(() => anilistAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
           .thenAnswer((_) async => MediaListEntryModel.empty());
 
       await animeFactory.updateMediaListEntry(
@@ -563,7 +557,7 @@ void main() {
         userWith(metadataService: Service.shikimori),
       );
 
-      final Anime written = verify(() => anilistAnime.updateMediaListEntry(any(), captureAny(), any())).captured.single as Anime;
+      final Anime written = verify(() => anilistAnime.updateMediaListEntry(any(), captureAny(), any(), previousStatus: any(named: 'previousStatus'))).captured.single as Anime;
       expect(written, same(record), reason: 'the identity path must not re-address or copy the record');
       expect(mappingLookup.probeCalls, 0);
       expect(mappingLookup.searchCalls, 0);
@@ -579,8 +573,8 @@ void main() {
         throwsA(isA<MediaLinkUnresolvedException>()),
       );
 
-      verifyNever(() => anilistAnime.updateMediaListEntry(any(), any(), any()));
-      verifyNever(() => shikimoriAnime.updateMediaListEntry(any(), any(), any()));
+      verifyNever(() => anilistAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
+      verifyNever(() => shikimoriAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
     });
 
     test('an unverifiable record degrades an entry read to the empty entry', () async {
@@ -744,7 +738,7 @@ void main() {
 
     test('userService=mal with metadataService=anilist splits list ops to MAL and metadata to AniList', () async {
       mappingLookup.probeResult = malCandidate;
-      when(() => malAnime.updateMediaListEntry(any(), any(), any()))
+      when(() => malAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
           .thenAnswer((_) async => MediaListEntryModel.empty());
       when(() => malAnime.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
           .thenAnswer((_) async => MediaListEntryModel.empty());
@@ -766,14 +760,14 @@ void main() {
 
       expect(animeLists.keys, <String>['Watching']);
       final Anime written =
-          verify(() => malAnime.updateMediaListEntry(any(), captureAny(), any())).captured.single as Anime;
+          verify(() => malAnime.updateMediaListEntry(any(), captureAny(), any(), previousStatus: any(named: 'previousStatus'))).captured.single as Anime;
       expect(written.id, 58514,
           reason: 'the MAL repository must receive the MAL id, never the AniList native id');
       verify(() => malAnime.getMediaListEntry(any(), any(), ignoreCache: false)).called(1);
       verify(() => malUser.getUserAnimeLists(any())).called(1);
       verify(() => anilistAnime.getTrendingAnimes(1, any(), ignoreCache: false)).called(1);
       verify(() => anilistAnime.getAnimeDetails(any(), any())).called(1);
-      verifyNever(() => anilistAnime.updateMediaListEntry(any(), any(), any()));
+      verifyNever(() => anilistAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
       verifyNever(() => anilistAnime.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')));
       verifyNever(() => shikimoriAnime.getTrendingAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache')));
       verifyNever(() => shikimoriAnime.getAnimeDetails(any(), any()));
@@ -782,7 +776,7 @@ void main() {
     });
 
     test('userService=anilist with metadataService=shikimori keeps the pre-MAL split (regression)', () async {
-      when(() => anilistAnime.updateMediaListEntry(any(), any(), any()))
+      when(() => anilistAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
           .thenAnswer((_) async => MediaListEntryModel.empty());
       when(() => anilistAnime.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
           .thenAnswer((_) async => MediaListEntryModel.empty());
@@ -799,11 +793,11 @@ void main() {
       await userFactory.getUserMangaLists(user);
       await animeFactory.getAnimeDetails(record, user);
 
-      verify(() => anilistAnime.updateMediaListEntry(any(), any(), any())).called(1);
+      verify(() => anilistAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus'))).called(1);
       verify(() => anilistAnime.getMediaListEntry(any(), any(), ignoreCache: false)).called(1);
       verify(() => anilistUser.getUserMangaLists(any())).called(1);
       verify(() => shikimoriAnime.getAnimeDetails(any(), any())).called(1);
-      verifyNever(() => malAnime.updateMediaListEntry(any(), any(), any()));
+      verifyNever(() => malAnime.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
       verifyNever(() => malAnime.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')));
       verifyNever(() => malUser.getUserMangaLists(any()));
     });

@@ -5,7 +5,6 @@ import 'package:logger/logger.dart';
 import 'package:unyo/core/di/locator.dart';
 import 'package:unyo/core/enums/service.dart';
 import 'package:unyo/core/services/media/media_id_service.dart';
-import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/core/services/media/media_provenance.dart';
 import 'package:unyo/data/repositories/manga_repository_anilist.dart';
 import 'package:unyo/data/repositories/manga_repository_shikimori.dart';
@@ -177,16 +176,18 @@ class MangaRepositoryFactory implements MangaRepository {
     }
     // A record from another provider (e.g. a MAL list entry opened under
     // AniList metadata) carries that provider's native id, never the metadata
-    // provider's: translate it through the MAL-pivot chain and refuse the read
-    // when no verified match exists.
+    // provider's. Manga has no safe cross-provider pivot: only show metadata
+    // when the record itself carries the target id, else fall back to the
+    // record's own (unlinked) details instead of sending a foreign id.
     final Service provenance = MediaProvenance.ofManga(selectedManga);
     if (provenance != metadataService) {
       final int? nativeId = await _mediaIdService.mangaNativeIdFor(selectedManga, metadataService);
       if (nativeId == null) {
-        throw MediaLinkUnresolvedException(
-          "No verified ${metadataService.name} entry for ${selectedManga.title.userPreferred} "
-          "(${provenance.name}:${selectedManga.id}); refusing to send a foreign id as a ${metadataService.name} id",
+        _logger.i(
+          "Showing the unlinked details for ${selectedManga.title.userPreferred} "
+          "(${provenance.name}:${selectedManga.id} has no ${metadataService.name} id)",
         );
+        return (false, MangaDetailsModel.empty());
       }
       selectedManga = MediaFields.withNativeIdManga(selectedManga, nativeId);
     }

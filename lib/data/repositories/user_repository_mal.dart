@@ -109,7 +109,8 @@ class UserRepositoryMal implements UserRepository {
 
   /// One in-flight token refresh per account: every path (list reads, writes,
   /// login) shares it, so a rotated refresh token is never exchanged twice.
-  final Map<String, Future<MalUserModel>> _refreshesInFlight = <String, Future<MalUserModel>>{};
+  final Map<String, ({Future<MalUserModel> future, bool forced})> _refreshesInFlight =
+      <String, ({Future<MalUserModel> future, bool forced})>{};
 
   /// Reports a cancelled OAuth consent (`?error=...`) to the app. Nullable so
   /// mocks in tests that do not care about cancellation need no stubbing.
@@ -264,15 +265,24 @@ class UserRepositoryMal implements UserRepository {
   /// A usable token pair, refreshed once per account when the stored access
   /// token passed its lifetime. Every path (login, list reads, list writes)
   /// calls this, and concurrent callers share one in-flight refresh.
-  Future<MalUserModel> ensureFreshAccessToken(MalUserModel user, {bool force = false}) {
+  Future<MalUserModel> ensureFreshAccessToken(MalUserModel user, {bool force = false}) async {
     final String key = user.name;
-    final Future<MalUserModel>? inFlight = _refreshesInFlight[key];
-    if (inFlight != null) return inFlight;
+    final ({Future<MalUserModel> future, bool forced})? inFlight = _refreshesInFlight[key];
+    if (inFlight != null) {
+      if (!force || inFlight.forced) return inFlight.future;
+      // A forced caller (401 on a rejected token) must not receive the
+      // rejected token from a non-forced call that found the row "valid".
+      final MalUserModel waited = await inFlight.future;
+      if (waited.accessToken.isNotEmpty && waited.accessToken != user.accessToken) {
+        return waited;
+      }
+      return ensureFreshAccessToken(user, force: true);
+    }
     late final Future<MalUserModel> refresh;
     refresh = _refreshAccessToken(user, force: force).whenComplete(() {
-      if (identical(_refreshesInFlight[key], refresh)) _refreshesInFlight.remove(key);
+      if (identical(_refreshesInFlight[key]?.future, refresh)) _refreshesInFlight.remove(key);
     });
-    _refreshesInFlight[key] = refresh;
+    _refreshesInFlight[key] = (future: refresh, forced: force);
     return refresh;
   }
 
@@ -281,7 +291,14 @@ class UserRepositoryMal implements UserRepository {
     // pair while this caller held a stale copy in memory.
     _malUsersBox = await Hive.openBox<MalUserModel>(usersBoxName);
     final MalUserModel stored = _malUsersBox.get(user.name) ?? user;
-    if (!force && !_authService.isAccessTokenExpired(stored)) return stored;
+    if (force) {
+      // Another path may already have replaced the rejected access token.
+      if (stored.accessToken.isNotEmpty && stored.accessToken != user.accessToken) {
+        return stored;
+      }
+    } else if (!_authService.isAccessTokenExpired(stored)) {
+      return stored;
+    }
     if (stored.refreshToken.isEmpty) {
       _logger.w("MyAnimeList user ${stored.name} has no refresh token, keeping the stored token");
       return stored;
@@ -395,6 +412,12 @@ class UserRepositoryMal implements UserRepository {
     } on TimeoutException {
       _logger.e("GET $uri timed out after ${config.malRequestTimeout.inSeconds} s");
       throw HttpTimeoutException("GET $uri timed out after ${config.malRequestTimeout.inSeconds} s");
+    } on SocketException catch (e) {
+      _logger.e("GET $uri hit a socket error: $e");
+      throw HttpNetworkException("GET $uri failed: ${e.message}");
+    } on http.ClientException catch (e) {
+      _logger.e("GET $uri hit a client error: $e");
+      throw HttpNetworkException("GET $uri failed: ${e.message}");
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw HttpServerException(response.statusCode, response.body);
