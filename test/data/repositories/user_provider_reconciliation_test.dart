@@ -27,8 +27,42 @@ class _FailingPutBox implements Box<ShikimoriUserModel> {
   Map<dynamic, ShikimoriUserModel> toMap() => _values;
 
   @override
+  bool containsKey(dynamic key) => _values.containsKey(key);
+
+  @override
   Future<void> put(dynamic key, ShikimoriUserModel value) =>
       Future<void>.error(HiveError('disk full'));
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// A box whose snapshot is read before a concurrent delete changes its rows.
+class _SnapshotBox implements Box<ShikimoriUserModel> {
+  _SnapshotBox({
+    required Map<dynamic, ShikimoriUserModel> snapshot,
+    required Set<dynamic> remainingKeys,
+    required void Function(dynamic key) onPut,
+  })  : _snapshot = snapshot,
+        _remainingKeys = remainingKeys,
+        _onPut = onPut;
+
+  final Map<dynamic, ShikimoriUserModel> _snapshot;
+  final Set<dynamic> _remainingKeys;
+  final void Function(dynamic key) _onPut;
+  final List<dynamic> putKeys = <dynamic>[];
+
+  @override
+  Map<dynamic, ShikimoriUserModel> toMap() => _snapshot;
+
+  @override
+  bool containsKey(dynamic key) => _remainingKeys.contains(key);
+
+  @override
+  Future<void> put(dynamic key, ShikimoriUserModel value) async {
+    putKeys.add(key);
+    _onPut(key);
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -137,5 +171,28 @@ void main() {
     expect(users, hasLength(1));
     expect(users.single.settings.userService, Service.shikimori);
     expect(output.events.where((OutputEvent event) => event.level == Level.error), hasLength(1));
+  });
+
+  test('a row deleted while the loop awaits a put is skipped and not returned', () async {
+    final ShikimoriUserModel alice = user(name: 'alice', userService: Service.anilist);
+    final ShikimoriUserModel bob = user(name: 'bob', userService: Service.anilist);
+    final Set<dynamic> remaining = <dynamic>{'alice', 'bob'};
+    final _SnapshotBox snapshotBox = _SnapshotBox(
+      snapshot: <dynamic, ShikimoriUserModel>{'alice': alice, 'bob': bob},
+      remainingKeys: remaining,
+      onPut: (dynamic key) {
+        if (key == 'alice') remaining.remove('bob');
+      },
+    );
+
+    final List<User> users = await UserProviderReconciliation.reconcile<ShikimoriUserModel>(
+      box: snapshotBox,
+      provider: Service.shikimori,
+      logger: logger,
+      withSettings: (ShikimoriUserModel user, SettingsModel settings) => user.copyWith(settings: settings),
+    );
+
+    expect(snapshotBox.putKeys, <dynamic>['alice']);
+    expect(users.map((User user) => user.name), <String>['alice']);
   });
 }
