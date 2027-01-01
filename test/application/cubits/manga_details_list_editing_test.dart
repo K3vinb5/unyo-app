@@ -928,5 +928,39 @@ void main() {
         expect(writes.single.progress, 9);
       });
     });
+
+    test('closing during a save still refreshes the cache for a new cubit showing the title', () async {
+      final User user = malUserWithMetadata(Service.anilist);
+      MediaListEntry cached = entryWith(progress: 5, status: 'CURRENT');
+      MediaListEntry provider = entryWith(progress: 5, status: 'CURRENT');
+      when(() => mangaRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((Invocation invocation) async {
+        final bool ignoreCache = invocation.namedArguments[#ignoreCache] as bool? ?? false;
+        if (ignoreCache) cached = provider;
+        return cached;
+      });
+      final Completer<MediaListEntry> saveCompleter = Completer<MediaListEntry>();
+      when(() => mangaRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+          .thenAnswer((Invocation invocation) {
+        provider = invocation.positionalArguments.first as MediaListEntry;
+        return saveCompleter.future;
+      });
+      await startCubit(user, firstManga);
+      expect(cubit.state.mediaListEntry.progress, 5);
+      await cubit.updateMediaListEntryProgress(9);
+      final Future<void> save = cubit.updateMediaListEntry(buildContext);
+      await pumpEventQueue();
+      await cubit.close();
+      saveCompleter.complete(entryWith(progress: 9, status: 'CURRENT'));
+      await save;
+      await pumpEventQueue();
+
+      verify(() => reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated)).called(1);
+      verify(() => mangaRepository.getMediaListEntry(any(), any(), ignoreCache: true)).called(1);
+
+      await startCubit(user, firstManga);
+      expect(cubit.state.mediaListEntry.progress, 9);
+      expect(cubit.state.newMediaListEntry.progress, 9);
+    });
   });
 }
