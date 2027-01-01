@@ -3,18 +3,23 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart' show MethodCall, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:logger/logger.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:retry/retry.dart';
 
 // Internal dependencies
 import 'package:unyo/config/config.dart' as config;
 import 'package:unyo/core/di/locator.dart' show sl;
 import 'package:unyo/core/enums/service.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
+import 'package:unyo/core/services/api/graphql/graphql_service.dart';
+import 'package:unyo/core/services/api/http/api_response.dart';
+import 'package:unyo/core/services/api/http/http_service.dart';
 import 'package:unyo/core/services/api/mal/mal_auth_service.dart';
 import 'package:unyo/core/services/api/http/http_exception.dart';
 import 'package:unyo/core/services/api/mal/mal_rate_limiter.dart';
@@ -24,6 +29,8 @@ import 'package:unyo/data/adapters/type_adapters/color_adapter.dart';
 import 'package:unyo/data/models/mal/media/mal_anime_model.dart';
 import 'package:unyo/data/models/mal/media/mal_manga_model.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
+import 'package:unyo/data/oauth/oauth_login_coordinator.dart';
+import 'package:unyo/data/repositories/user_repository_anilist.dart';
 import 'package:unyo/data/repositories/user_repository_mal.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
 import 'package:unyo/domain/entities/media/manga.dart';
@@ -52,6 +59,92 @@ class FixedPkceMalAuthService extends MalAuthService {
   String generateState() => state;
 }
 
+
+class SequenceMalAuthService extends MalAuthService {
+  SequenceMalAuthService({
+    required super.client,
+    required List<String> states,
+    required List<String> verifiers,
+  })  : _states = List<String>.of(states),
+        _verifiers = List<String>.of(verifiers);
+
+  final List<String> _states;
+  final List<String> _verifiers;
+
+  @override
+  String generateCodeVerifier() => _verifiers.removeAt(0);
+
+  @override
+  String generateState() => _states.removeAt(0);
+}
+
+class UnusedHttpService implements HttpService {
+  @override
+  http.Client get client => throw UnimplementedError('AniList login listener is under test');
+
+  @override
+  Duration get timeout => const Duration(seconds: 10);
+
+  @override
+  RetryOptions get retryOptions => const RetryOptions(maxAttempts: 1);
+
+  @override
+  Duration get cacheTtl => const Duration(minutes: 20);
+
+  @override
+  Future<ApiResponse<T>> get<T>(String endpoint,
+      {Map<String, String>? headers,
+      bool ignoreCache = false,
+      required T Function(Map<String, dynamic>) fromJson}) {
+    throw UnimplementedError('the AniList listener is not a transport');
+  }
+
+  @override
+  Future<ApiResponse<T>> post<T>(String endpoint,
+      {Map<String, String>? headers,
+      Object? body,
+      bool ignoreCache = false,
+      required T Function(Map<String, dynamic>) fromJson}) {
+    throw UnimplementedError('the AniList listener is not a transport');
+  }
+
+  @override
+  Future<ApiResponse<T>> patch<T>(String endpoint,
+      {Map<String, String>? headers,
+      Object? body,
+      required T Function(Map<String, dynamic>) fromJson}) {
+    throw UnimplementedError('the AniList listener is not a transport');
+  }
+
+  @override
+  Future<ApiResponse<T>> put<T>(String endpoint,
+      {Map<String, String>? headers,
+      Object? body,
+      required T Function(Map<String, dynamic>) fromJson}) {
+    throw UnimplementedError('the AniList listener is not a transport');
+  }
+
+  @override
+  Future<ApiResponse<T>> delete<T>(String endpoint,
+      {Map<String, String>? headers,
+      required T Function(Map<String, dynamic>) fromJson}) {
+    throw UnimplementedError('the AniList listener is not a transport');
+  }
+}
+
+/// Serializes tests that bind the shared :9999 AniList/Shikimori callback.
+Future<RandomAccessFile> lockCallbackPort() async {
+  final File file = File('${Directory.systemTemp.path}/unyo_oauth_callback_9999.lock');
+  final RandomAccessFile handle = await file.open(mode: FileMode.write);
+  while (true) {
+    try {
+      await handle.lock(FileLock.exclusive);
+      return handle;
+    } on FileSystemException {
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+    }
+  }
+}
 
 class FixedAniZipMalLookup implements AniZipIdLookup {
   FixedAniZipMalLookup(this.anilistId);
@@ -94,6 +187,8 @@ class CapturingLogger extends Logger {
 /// persistence keyed by user name, and the `@me` list fetches mapped onto the
 /// same `Anime`/`Manga` shapes the Shikimori repository produces.
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  HttpOverrides.global = null;
   late Directory tempDir;
   bool adaptersRegistered = false;
 
@@ -120,6 +215,10 @@ void main() {
   setUp(() async {
     await sl.reset();
     sl.registerSingleton<Logger>(MockLogger());
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/url_launcher'),
+      (MethodCall call) async => call.method != 'canLaunch',
+    );
     final FakeRateLimiterClock clock = FakeRateLimiterClock();
     sl.registerLazySingleton<MalRateLimiter>(
       () => MalRateLimiter(clock: clock.now, wait: clock.wait),
@@ -141,6 +240,8 @@ void main() {
   });
 
   tearDown(() async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/url_launcher'), null);
     await Hive.close();
     if (tempDir.existsSync()) await tempDir.delete(recursive: true);
   });
@@ -463,6 +564,133 @@ void main() {
       expect((await http.get(Uri.parse('http://localhost:9998/mal-auth'))).statusCode, 400);
     });
 
+    test('starting MAL after AniList closes the AniList listener and binds :9998', () async {
+      final RandomAccessFile lock = await lockCallbackPort();
+      addTearDown(() async {
+        await lock.unlock();
+        await lock.close();
+      });
+      sl.registerSingleton<HttpService>(UnusedHttpService());
+      sl.registerLazySingleton<GraphQLService>(
+        () => GraphQLService(
+          httpService: sl<HttpService>(),
+          endpoint: config.anilistGraphQLEndpoint,
+        ),
+        instanceName: config.anilistGraphQlService,
+      );
+      final UserRepositoryAnilist anilistRepo =
+          UserRepositoryAnilist(UserNotifier(), UserNotifier());
+      addTearDown(anilistRepo.closeLoginServer);
+
+      final MalAuthService auth = FixedPkceMalAuthService(
+        client: MockClient((http.Request request) async => http.Response(
+          jsonEncode(<String, dynamic>{
+            'token_type': 'Bearer',
+            'expires_in': 3600,
+            'access_token': 'access-1',
+            'refresh_token': 'refresh-1',
+          }),
+          200,
+          headers: <String, String>{'content-type': 'application/json; charset=utf-8'},
+        )),
+      );
+      replaceAuth(auth);
+      final UserRepositoryMal malRepo = UserRepositoryMal(
+        UserNotifier(),
+        UserNotifier(),
+        client: MockClient((http.Request request) async => http.Response(
+          jsonEncode(<String, dynamic>{'id': 56789, 'name': 'tester', 'picture': ''}),
+          200,
+          headers: <String, String>{'content-type': 'application/json; charset=utf-8'},
+        )),
+      );
+      addTearDown(malRepo.closeLoginServer);
+
+      await anilistRepo.attemptCreateUser();
+      await malRepo.attemptCreateUser();
+
+      await expectLater(
+        http.get(Uri.parse(config.anilistRedirectUri)),
+        throwsA(anyOf(isA<http.ClientException>(), isA<SocketException>())),
+        reason: 'the abandoned AniList :9999 listener must be closed before MAL binds',
+      );
+      final http.Response redirect = await http.get(
+        Uri.parse('http://localhost:9998/mal-auth?code=the-code&state=${FixedPkceMalAuthService.state}'),
+      );
+      expect(redirect.statusCode, 200, reason: redirect.body);
+      expect(redirect.body, contains('<h1>Signed in to MyAnimeList</h1>'));
+      final Box<MalUserModel> box = await Hive.openBox<MalUserModel>(UserRepositoryMal.usersBoxName);
+      expect(box.get('tester')?.name, 'tester');
+    });
+
+    test('a superseded MyAnimeList exchange does not save or clear the new attempt', () async {
+      final Completer<void> gate = Completer<void>();
+      final Completer<void> started = Completer<void>();
+      final List<String> tokenVerifiers = <String>[];
+      final MalAuthService auth = SequenceMalAuthService(
+        states: <String>['state-old', 'state-new'],
+        verifiers: <String>['verifier-old', 'verifier-new'],
+        client: MockClient((http.Request request) async {
+          final Map<String, String> fields = request.bodyFields;
+          final String code = fields['code'] ?? '';
+          tokenVerifiers.add(fields['code_verifier'] ?? '');
+          if (code == 'old-code') {
+            started.complete();
+            await gate.future;
+          }
+          final bool isNew = code == 'new-code';
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'token_type': 'Bearer',
+              'expires_in': 3600,
+              'access_token': isNew ? 'access-new' : 'access-old',
+              'refresh_token': isNew ? 'refresh-new' : 'refresh-old',
+            }),
+            200,
+            headers: <String, String>{'content-type': 'application/json; charset=utf-8'},
+          );
+        }),
+      );
+      replaceAuth(auth);
+      final UserRepositoryMal repository = UserRepositoryMal(
+        UserNotifier(),
+        UserNotifier(),
+        client: MockClient((http.Request request) async => http.Response(
+          jsonEncode(<String, dynamic>{'id': 56789, 'name': 'tester', 'picture': ''}),
+          200,
+          headers: <String, String>{'content-type': 'application/json; charset=utf-8'},
+        )),
+      );
+      addTearDown(repository.closeLoginServer);
+      await repository.attemptCreateUser();
+
+      final Future<http.Response?> oldRequest = http
+          .get(Uri.parse('http://localhost:9998/mal-auth?code=old-code&state=state-old'))
+          .then<http.Response?>((http.Response response) => response)
+          .catchError((Object _) => null);
+      await started.future;
+
+      await repository.attemptCreateUser();
+      gate.complete();
+      final http.Response? oldResponse = await oldRequest;
+      if (oldResponse != null) {
+        expect(oldResponse.statusCode, isNot(200));
+        expect(oldResponse.body, isNot(contains('Signed in')));
+      }
+
+      final Box<MalUserModel> box = await Hive.openBox<MalUserModel>(UserRepositoryMal.usersBoxName);
+      expect(box.get('tester'), isNull, reason: 'the superseded exchange must not save');
+
+      final http.Response fresh = await http.get(
+        Uri.parse('http://localhost:9998/mal-auth?code=new-code&state=state-new'),
+      );
+      expect(fresh.statusCode, 200, reason: fresh.body);
+      expect(box.get('tester')?.accessToken, 'access-new',
+          reason: 'the old exchange must not clear the new attempt state or save over it');
+      expect(tokenVerifiers, containsAll(<String>['verifier-old', 'verifier-new']),
+          reason: 'each attempt exchanges with its own PKCE verifier');
+    });
+
     test('an abandoned login server is reaped by the timeout', () async {
       final MalAuthService auth = FixedPkceMalAuthService(
         client: MockClient((http.Request request) async => http.Response('{}', 200, headers: <String, String>{'content-type': 'application/json; charset=utf-8'})),
@@ -475,6 +703,8 @@ void main() {
         client: MockClient((http.Request request) async => http.Response('{}', 200, headers: <String, String>{'content-type': 'application/json; charset=utf-8'})),
       );
       addTearDown(repository.closeLoginServer);
+      final List<OAuthLoginNotice> notices = <OAuthLoginNotice>[];
+      repository.loginNotices!.listen(notices.add);
 
       await repository.attemptCreateUser();
       final Uri callback = Uri.parse('http://localhost:9998/mal-auth');
@@ -493,6 +723,8 @@ void main() {
       }
       expect(closedBy, isA<Object>(), reason: 'the timer must close a login nobody finishes');
       expect(closedBy, anyOf(isA<http.ClientException>(), isA<SocketException>()));
+      expect(notices.any((OAuthLoginNotice n) =>
+          n.type == OAuthLoginNoticeType.timedOut && n.provider == 'MyAnimeList'), isTrue);
     });
 
     test('a wrong state is rejected and a later valid state still logs in', () async {
@@ -576,6 +808,8 @@ void main() {
         }),
       );
       addTearDown(repository.closeLoginServer);
+      final List<OAuthLoginNotice> notices = <OAuthLoginNotice>[];
+      repository.loginNotices!.listen(notices.add);
 
       await repository.attemptCreateUser();
       final http.Response first = await http.get(
@@ -583,6 +817,9 @@ void main() {
       );
       expect(first.statusCode, 500);
       expect(first.body, contains("<h1>Sign-in to MyAnimeList didn't finish</h1>"));
+      expect(first.body, contains('start the sign-in again from Unyo'));
+      expect(notices.any((OAuthLoginNotice n) =>
+          n.type == OAuthLoginNoticeType.failed && n.provider == 'MyAnimeList'), isTrue);
 
       final http.Response retry = await http.get(
         Uri.parse('http://localhost:9998/mal-auth?code=good-code&state=${FixedPkceMalAuthService.state}'),
