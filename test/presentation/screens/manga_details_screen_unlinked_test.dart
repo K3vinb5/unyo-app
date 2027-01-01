@@ -30,6 +30,7 @@ MangaDetailsState unlinkedState() => MangaDetailsState(
         title: const TitleModel(romaji: 'Manga', english: 'Manga', nativeTitle: '', userPreferred: 'Manga'),
       ),
       mediaListEntry: MediaListEntryModel.empty(),
+      newMediaListEntry: MediaListEntryModel.empty(),
       characters: (false, []),
       recommendations: (false, []),
       banners: [],

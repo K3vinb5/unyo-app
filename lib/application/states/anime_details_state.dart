@@ -43,6 +43,7 @@ abstract class AnimeDetailsState with _$AnimeDetailsState implements HasEffects{
     /// provider, so the page shows user-provider details and offers the manual
     /// relink action.
     @Default(false) bool mediaLinkUnresolved,
+    @Default(false) bool isSaving,
     @Default(<AppEffect>[]) List<AppEffect> effects,
   }) = _AnimeDetailsState;
 

@@ -70,8 +70,9 @@ void main() {
       );
     });
 
-    test('renders 0 when no count is resolvable', () {
-      expect(EpisodeCount.progressForControl(progress: 5, episodeCount: 0), 0);
+    test('keeps the stored value when no count is resolvable', () {
+      expect(EpisodeCount.progressForControl(progress: 5, episodeCount: 0), 5);
+      expect(EpisodeCount.progressForControl(progress: 5, episodeCount: -1), 5);
     });
   });
 

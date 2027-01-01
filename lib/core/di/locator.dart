@@ -314,6 +314,7 @@ void setupLocator() async{
       sl<MediaListNotifier>(),
       sl<ExtensionRepositoryAniyomi>(),
       sl<UserRepository>(),
+      reloadNotifier: sl<ReloadNotifier>(),
     ),
   );
   sl.registerFactory<SettingsCubit>(

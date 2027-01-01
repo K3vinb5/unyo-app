@@ -396,6 +396,13 @@ class AnimeRepositoryShikimori with RepositoryMixin implements AnimeRepository {
     User loggedUser, {
     String? previousStatus,
   }) async {
+    // The rate service refuses a statusless save too; keeping the guard here
+    // makes the repository contract explicit (WP #167 review).
+    if (MediaListEntryModel.isNoStatus(newMediaListEntry.status)) {
+      throw StateError(
+        'Refusing to save a Shikimori rate with no status: a save never deletes, use deleteMediaListEntry().',
+      );
+    }
     _logger.i("Updating Media List Entry to $newMediaListEntry on Shikimori");
     final ShikimoriUserModel? account = _shikimoriAccount(loggedUser);
     if (account == null) return MediaListEntryModel.empty();
@@ -404,6 +411,20 @@ class AnimeRepositoryShikimori with RepositoryMixin implements AnimeRepository {
       targetId: selectedAnime.id,
       target: ShikimoriUserRateTarget.anime,
       entry: newMediaListEntry,
+    );
+  }
+
+  /// The explicit delete route (WP #167): delegates to the rate service's
+  /// deleteEntry; the save path refuses an empty status instead of deleting.
+  @override
+  Future<MediaListEntry> deleteMediaListEntry(Anime selectedAnime, User loggedUser) async {
+    _logger.i("Removing Media List Entry of ${selectedAnime.title.userPreferred} on Shikimori");
+    final ShikimoriUserModel? account = _shikimoriAccount(loggedUser);
+    if (account == null) return MediaListEntryModel.empty();
+    return _userRateService.deleteEntry(
+      user: account,
+      targetId: selectedAnime.id,
+      target: ShikimoriUserRateTarget.anime,
     );
   }
 

@@ -62,6 +62,18 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
     );
   }
 
+  @override
+  Future<MediaListEntry> deleteMediaListEntry(Anime selectedAnime, User loggedUser) async {
+    _logger.i("Removing Media List Entry of ${selectedAnime.title.userPreferred} on MyAnimeList");
+    final MalUserModel? account = _malAccount(loggedUser);
+    if (account == null) return MediaListEntryModel.empty();
+    return _userRateService.deleteEntry(
+      user: account,
+      targetId: selectedAnime.id,
+      target: MalListTarget.anime,
+    );
+  }
+
   /// The reader is `GET /anime/{id}?fields=my_list_status`: MAL has no
   /// dedicated entry endpoint, and a title the user has no status for (or a
   /// 404 media id) reads as the empty entry.
