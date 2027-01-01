@@ -12,7 +12,7 @@ class TorrentFileStat {
   factory TorrentFileStat.fromJson(Map<String, dynamic> json) {
     return TorrentFileStat(
       id: json['id'] as int,
-      length: json['length'] as int,
+      length: json['length'] as int? ?? 0,
       path: json['path'] as String,
     );
   }
