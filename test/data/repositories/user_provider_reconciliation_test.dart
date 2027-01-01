@@ -17,6 +17,31 @@ import 'package:unyo/hive_registrar.g.dart';
 /// Hive's adapter registry is process-global; register the real adapters once.
 bool _adaptersRegistered = false;
 
+/// A box whose reads work but whose writes fail.
+class _FailingPutBox implements Box<ShikimoriUserModel> {
+  _FailingPutBox(this._values);
+
+  final Map<dynamic, ShikimoriUserModel> _values;
+
+  @override
+  Map<dynamic, ShikimoriUserModel> toMap() => _values;
+
+  @override
+  Future<void> put(dynamic key, ShikimoriUserModel value) =>
+      Future<void>.error(HiveError('disk full'));
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Collects log events so a test can assert the failure was logged.
+class _RecordingLogOutput extends LogOutput {
+  final List<OutputEvent> events = <OutputEvent>[];
+
+  @override
+  void output(OutputEvent event) => events.add(event);
+}
+
 /// WP #123: legacy rows carry the pre-split AniList default even when the
 /// account is Shikimori-backed; the account record is the source of truth.
 void main() {
@@ -94,5 +119,23 @@ void main() {
 
     expect(second, hasLength(1));
     expect(identical(second.single, first.single), isTrue);
+  });
+
+  test('a failed write still returns the corrected user in memory and logs the error', () async {
+    final ShikimoriUserModel legacy = user(name: 'Kiwib5', userService: Service.anilist);
+    final _FailingPutBox failingBox = _FailingPutBox(<dynamic, ShikimoriUserModel>{'Kiwib5': legacy});
+    final _RecordingLogOutput output = _RecordingLogOutput();
+    final Logger recordingLogger = Logger(output: output, level: Level.all);
+
+    final List<User> users = await UserProviderReconciliation.reconcile<ShikimoriUserModel>(
+      box: failingBox,
+      provider: Service.shikimori,
+      logger: recordingLogger,
+      withSettings: (ShikimoriUserModel user, SettingsModel settings) => user.copyWith(settings: settings),
+    );
+
+    expect(users, hasLength(1));
+    expect(users.single.settings.userService, Service.shikimori);
+    expect(output.events.where((OutputEvent event) => event.level == Level.error), hasLength(1));
   });
 }

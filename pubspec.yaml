@@ -64,7 +64,7 @@ dependencies:
   shelf: ^1.4.2
   # Storage
   path_provider: ^2.1.5
-  hive_ce: ^2.16.0
+  hive_ce: ^2.28.1
   path: ^1.9.1
   crypto: ^3.0.7
   # Utilities
