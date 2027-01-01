@@ -9,6 +9,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:unyo/application/cubits/anime_advanced_search_cubit.dart';
 import 'package:unyo/application/effects/app_effects.dart';
 import 'package:unyo/application/states/anime_advanced_search_state.dart';
+import 'package:unyo/core/notification/anime_genres_notifier.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
 import 'package:unyo/domain/entities/user/user.dart';
 
@@ -137,12 +138,148 @@ void main() {
     },
   );
 
-  test('updating a filter emits it before the next search', () async {
+  test('updating genres emits them and searches with the new selection', () async {
     final AnimeAdvancedSearchCubit cubit = deps.cubit<AnimeAdvancedSearchCubit>();
     addTearDown(cubit.close);
+    await signIn(cubit);
+    clearInteractions(animeRepository);
 
     cubit.updateGenres(<String>['Comedy']);
+    await pumpEventQueue();
 
     expect(cubit.state.selectedGenres, <String>['Comedy']);
+    verify(
+      () => animeRepository.performAnimeAdvancedSearch(
+        any(),
+        <String>['Comedy'],
+        any(),
+        any(),
+        any(),
+        any(),
+        any(),
+        any(),
+        any(),
+      ),
+    ).called(1);
+  });
+
+  test('maps the sort option and order into the API sort string', () async {
+    final AnimeAdvancedSearchCubit cubit = deps.cubit<AnimeAdvancedSearchCubit>();
+    addTearDown(cubit.close);
+    await signIn(cubit);
+
+    cubit.updateSearchSortOption('Score');
+    await pumpEventQueue();
+    clearInteractions(animeRepository);
+    cubit.updateSearchSortOrder('Asc');
+    await pumpEventQueue();
+
+    expect(cubit.state.selectedSearchSortOption, 'Score');
+    expect(cubit.state.selectedSearchOrder, 'Asc');
+    verify(
+      () => animeRepository.performAnimeAdvancedSearch(
+        any(),
+        any(),
+        any(),
+        any(),
+        any(),
+        any(),
+        'SCORE_ASC',
+        1,
+        any(),
+      ),
+    ).called(1);
+  });
+
+  test('maps year, season, format and airing status into the search', () async {
+    final AnimeAdvancedSearchCubit cubit = deps.cubit<AnimeAdvancedSearchCubit>();
+    addTearDown(cubit.close);
+    await signIn(cubit);
+    clearInteractions(animeRepository);
+
+    await cubit.updateSelectedYear('2024');
+    await pumpEventQueue();
+    await cubit.updateSelectedSeason('WINTER');
+    await pumpEventQueue();
+    await cubit.updateSelectedFormat('TV');
+    await pumpEventQueue();
+    await cubit.updateSelectedAiringStatus('RELEASING');
+    await pumpEventQueue();
+
+    verify(
+      () => animeRepository.performAnimeAdvancedSearch(
+        any(),
+        any(),
+        'WINTER',
+        'TV',
+        2024,
+        'RELEASING',
+        any(),
+        any(),
+        any(),
+      ),
+    ).called(1);
+  });
+
+  test('the genre stream selects the genre and searches', () async {
+    final StreamController<String> genres = StreamController<String>.broadcast();
+    addTearDown(genres.close);
+    deps.animeGenresNotifier = MockAnimeGenresNotifier();
+    when(
+      () => deps.animeGenresNotifier.animeGenreStream,
+    ).thenAnswer((_) => genres.stream);
+    final AnimeAdvancedSearchCubit cubit = deps.cubit<AnimeAdvancedSearchCubit>();
+    addTearDown(cubit.close);
+    await signIn(cubit);
+    clearInteractions(animeRepository);
+
+    genres.add('Comedy');
+    await pumpEventQueue();
+
+    expect(cubit.state.selectedGenres, <String>['Comedy']);
+    verify(
+      () => animeRepository.performAnimeAdvancedSearch(
+        any(),
+        <String>['Comedy'],
+        any(),
+        any(),
+        any(),
+        any(),
+        any(),
+        any(),
+        any(),
+      ),
+    ).called(1);
+  });
+
+  test('the genre stream ignores empty strings', () async {
+    final StreamController<String> genres = StreamController<String>.broadcast();
+    addTearDown(genres.close);
+    deps.animeGenresNotifier = MockAnimeGenresNotifier();
+    when(
+      () => deps.animeGenresNotifier.animeGenreStream,
+    ).thenAnswer((_) => genres.stream);
+    final AnimeAdvancedSearchCubit cubit = deps.cubit<AnimeAdvancedSearchCubit>();
+    addTearDown(cubit.close);
+    await signIn(cubit);
+    clearInteractions(animeRepository);
+
+    genres.add('');
+    await pumpEventQueue();
+
+    expect(cubit.state.selectedGenres, isEmpty);
+    verifyNever(
+      () => animeRepository.performAnimeAdvancedSearch(
+        any(),
+        any(),
+        any(),
+        any(),
+        any(),
+        any(),
+        any(),
+        any(),
+        any(),
+      ),
+    );
   });
 }
