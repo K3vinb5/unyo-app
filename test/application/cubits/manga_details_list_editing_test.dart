@@ -18,6 +18,7 @@ import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/services/api/http/http_exception.dart';
 import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
+import 'package:unyo/data/models/mal/media/mal_manga_model.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
 import 'package:unyo/data/repositories/extension_repository_aniyomi.dart';
@@ -405,10 +406,38 @@ void main() {
       expect(written.status, 'CURRENT');
     });
 
-    test('an unlinked manga gets no write and no delete', () async {
+    test('a MAL account with AniList metadata saves and deletes a MAL manga that has no AniList id', () async {
+      final MalUserModel user = malUserWithMetadata(Service.anilist);
+      final MalMangaModel malManga = MalMangaModel(
+        id: 105,
+        idMal: 105,
+        title: const TitleModel(
+          romaji: 'MAL Manga',
+          english: 'MAL Manga',
+          nativeTitle: '',
+          userPreferred: 'MAL Manga',
+        ),
+        averageScore: 0,
+        bannerImage: '',
+        chapters: 12,
+        countryOfOrigin: 'JP',
+        coverImage: '',
+        description: '',
+        endDate: '',
+        startDate: '',
+        genres: const <String>[],
+        format: 'MANGA',
+        isAdult: false,
+        popularity: 0,
+        meanScore: 0,
+        status: '',
+        isFavourite: false,
+      );
       when(() => mangaRepository.getMangaDetails(any(), any(), service: any(named: 'service')))
-          .thenThrow(const MediaLinkUnresolvedException('no verified mapping'));
-      await startCubit(anilistUser, firstManga);
+          .thenThrow(const MediaLinkUnresolvedException('no verified AniList mapping'));
+      when(() => mangaRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => entryWith(progress: 2, status: 'CURRENT'));
+      await startCubit(user, malManga);
       expect(cubit.state.mediaLinkUnresolved, isTrue);
 
       await cubit.updateMediaListEntryStatus('Current');
@@ -416,8 +445,51 @@ void main() {
       await cubit.updateMediaListEntry(buildContext);
       await cubit.removeMediaListEntry(buildContext);
 
-      verifyNever(() => mangaRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
-      verifyNever(() => mangaRepository.deleteMediaListEntry(any(), any()));
+      verify(() => mangaRepository.updateMediaListEntry(
+            any(),
+            malManga,
+            user,
+            previousStatus: any(named: 'previousStatus'),
+          )).called(1);
+      verify(() => mangaRepository.deleteMediaListEntry(malManga, user)).called(1);
+      final List<ShowSnackbarEffect> notices = cubit.state.effects
+          .whereType<ShowSnackbarEffect>()
+          .where((ShowSnackbarEffect effect) => effect.titleKey == 'error_list_not_updated')
+          .toList();
+      expect(notices, isEmpty);
+    });
+
+    test('a title without an id at the user\'s provider sends nothing and shows the notice', () async {
+      when(() => mangaRepository.getMangaDetails(any(), any(), service: any(named: 'service')))
+          .thenThrow(const MediaLinkUnresolvedException('no verified mapping'));
+      when(() => mangaRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+          .thenThrow(const MediaLinkUnresolvedException('no verified user-provider id'));
+      when(() => mangaRepository.deleteMediaListEntry(any(), any()))
+          .thenThrow(const MediaLinkUnresolvedException('no verified user-provider id'));
+      await startCubit(anilistUser, firstManga);
+      expect(cubit.state.mediaLinkUnresolved, isTrue);
+
+      await cubit.updateMediaListEntryStatus('Current');
+      clearInteractions(mangaRepository);
+      clearInteractions(reloadNotifier);
+      await cubit.updateMediaListEntry(buildContext);
+      await cubit.removeMediaListEntry(buildContext);
+
+      verify(() => mangaRepository.updateMediaListEntry(
+            any(),
+            any(),
+            any(),
+            previousStatus: any(named: 'previousStatus'),
+          )).called(1);
+      verify(() => mangaRepository.deleteMediaListEntry(any(), any())).called(1);
+      verifyNever(() => reloadNotifier.emitReload(any()));
+      final List<ShowSnackbarEffect> notices = cubit.state.effects
+          .whereType<ShowSnackbarEffect>()
+          .where((ShowSnackbarEffect effect) =>
+              effect.titleKey == 'error_list_not_updated' &&
+              effect.messageKey == 'error_entry_not_matched_account')
+          .toList();
+      expect(notices, hasLength(2));
     });
 
     test('opening the editor resets the draft to the current entry', () async {

@@ -539,10 +539,6 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
 
   Future<void> updateMediaListEntry(BuildContext context) async {
     if (_isSaving) return;
-    if (state.mediaLinkUnresolved) {
-      _refuseUnlinkedChange();
-      return;
-    }
     const String operation = "Updating";
     final Anime savedAnime = state.selectedAnime;
     final int generation = _titleGeneration;
@@ -626,10 +622,6 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
   /// the only delete route the editor has.
   Future<void> removeMediaListEntry(BuildContext context) async {
     if (_isSaving) return;
-    if (state.mediaLinkUnresolved) {
-      _refuseUnlinkedChange();
-      return;
-    }
     const String operation = "Removing";
     final Anime savedAnime = state.selectedAnime;
     final int generation = _titleGeneration;
@@ -679,18 +671,6 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeD
       "Skipped the anime list $operation, no verified user-provider entry: $error",
       stackTrace: stackTrace,
     );
-    showSnackBarEffect(
-      'error_list_not_updated',
-      messageKey: 'error_entry_not_matched_account',
-      messageArgs: <String, String>{
-        'service': TextUtils.capitalize(state.loggedUser.settings.userService.name),
-      },
-      contentType: ContentType.warning,
-    );
-  }
-
-  void _refuseUnlinkedChange() {
-    _logger.w("Refused an anime list change while the record is unlinked");
     showSnackBarEffect(
       'error_list_not_updated',
       messageKey: 'error_entry_not_matched_account',

@@ -409,10 +409,6 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
   /// Persists the editor's draft.
   Future<void> updateMediaListEntry(BuildContext context) async {
     if (_isSaving) return;
-    if (state.mediaLinkUnresolved) {
-      _refuseUnlinkedChange();
-      return;
-    }
     const String operation = "Updating";
     final Manga savedManga = state.selectedManga;
     final int generation = _titleGeneration;
@@ -483,10 +479,6 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
   /// the only delete route the editor has.
   Future<void> removeMediaListEntry(BuildContext context) async {
     if (_isSaving) return;
-    if (state.mediaLinkUnresolved) {
-      _refuseUnlinkedChange();
-      return;
-    }
     const String operation = "Removing";
     final Manga savedManga = state.selectedManga;
     final int generation = _titleGeneration;
@@ -538,18 +530,6 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
       "Skipped the manga list $operation, no verified user-provider entry: $error",
       stackTrace: stackTrace,
     );
-    showSnackBarEffect(
-      'error_list_not_updated',
-      messageKey: 'error_entry_not_matched_account',
-      messageArgs: <String, String>{
-        'service': TextUtils.capitalize(state.loggedUser.settings.userService.name),
-      },
-      contentType: ContentType.warning,
-    );
-  }
-
-  void _refuseUnlinkedChange() {
-    _logger.w("Refused a manga list change while the record is unlinked");
     showSnackBarEffect(
       'error_list_not_updated',
       messageKey: 'error_entry_not_matched_account',

@@ -22,6 +22,7 @@ import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/notification/video_info_notifier.dart';
 import 'package:unyo/core/services/api/http/http_exception.dart';
 import 'package:unyo/core/services/media/media_id_service.dart';
+import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/data/repositories/extension_repository_aniyomi.dart';
@@ -406,7 +407,7 @@ void main() {
       verifyNever(() => reloadNotifier.emitReload(any()));
     });
 
-    test('an unlinked anime gets no write and no delete', () async {
+    test('an AniList account with Shikimori metadata still saves a title without a metadata link', () async {
       final AnilistUserModel user = anilistUser.copyWith(
         settings: const SettingsModel(userService: Service.anilist, metadataService: Service.shikimori),
       );
@@ -416,10 +417,48 @@ void main() {
       await cubit.updateMediaListEntryStatus('Current');
       clearInteractions(animeRepository);
       await cubit.updateMediaListEntry(buildContext);
+
+      verify(() => animeRepository.updateMediaListEntry(
+            any(),
+            firstAnime,
+            user,
+            previousStatus: any(named: 'previousStatus'),
+          )).called(1);
+      verify(() => reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated)).called(1);
+    });
+
+    test('a title without an id at the user\'s provider sends nothing and shows the notice', () async {
+      final AnilistUserModel user = anilistUser.copyWith(
+        settings: const SettingsModel(userService: Service.anilist, metadataService: Service.shikimori),
+      );
+      when(() => animeRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+          .thenThrow(const MediaLinkUnresolvedException('no verified user-provider id'));
+      when(() => animeRepository.deleteMediaListEntry(any(), any()))
+          .thenThrow(const MediaLinkUnresolvedException('no verified user-provider id'));
+      await startCubit(user, firstAnime);
+      expect(cubit.state.mediaLinkUnresolved, isTrue);
+
+      await cubit.updateMediaListEntryStatus('Current');
+      clearInteractions(animeRepository);
+      clearInteractions(reloadNotifier);
+      await cubit.updateMediaListEntry(buildContext);
       await cubit.removeMediaListEntry(buildContext);
 
-      verifyNever(() => animeRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
-      verifyNever(() => animeRepository.deleteMediaListEntry(any(), any()));
+      verify(() => animeRepository.updateMediaListEntry(
+            any(),
+            any(),
+            any(),
+            previousStatus: any(named: 'previousStatus'),
+          )).called(1);
+      verify(() => animeRepository.deleteMediaListEntry(any(), any())).called(1);
+      verifyNever(() => reloadNotifier.emitReload(any()));
+      final List<ShowSnackbarEffect> notices = cubit.state.effects
+          .whereType<ShowSnackbarEffect>()
+          .where((ShowSnackbarEffect effect) =>
+              effect.titleKey == 'error_list_not_updated' &&
+              effect.messageKey == 'error_entry_not_matched_account')
+          .toList();
+      expect(notices, hasLength(2));
     });
 
     test('opening the editor resets the draft to the current entry', () async {
