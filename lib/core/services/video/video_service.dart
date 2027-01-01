@@ -87,6 +87,8 @@ class VideoService implements VideoPlaybackCommands {
   bool _isDisposed = false;
   StreamSubscription<({mdk.MediaStatus oldValue, mdk.MediaStatus newValue})>?
   _mediaStatusSubscription;
+  StreamSubscription<({mdk.PlaybackState oldValue, mdk.PlaybackState newValue})>? _playbackStateSubscription;
+
   /// Playback transitions for the OS media session. Broadcasts on
   /// play/pause/seek/speed/buffer changes only — never per tick.
   final StreamController<PlaybackSnapshot> _playbackEvents =
@@ -145,6 +147,12 @@ class VideoService implements VideoPlaybackCommands {
     _mediaStatusSubscription = _player.onMediaStatus.listen(
       (event) => _onMediaStatusInit(event.oldValue, event.newValue),
     );
+    // While a media starts, the player goes playing, paused, playing. The last
+    // step can come after the last media status, and without it the controls
+    // would take the video for paused and stop updating.
+    _playbackStateSubscription = _player.onStateChanged.listen((_) {
+      if (!_isDisposed) _emitPlaybackState();
+    });
   }
 
   bool _isStale(int generation) => _isDisposed || generation != _requestGeneration;
@@ -630,6 +638,7 @@ class VideoService implements VideoPlaybackCommands {
     _playbackEvents.close();
     playing.dispose();
     _mediaStatusSubscription?.cancel();
+    _playbackStateSubscription?.cancel();
     setFullscreen(_initialFullscreen);
     final Future<void>? creation = _textureCreation;
     if (creation == null) {
