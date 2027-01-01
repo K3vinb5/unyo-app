@@ -32,11 +32,10 @@ Thank you for your interest in contributing to **Unyo**! This guide covers every
 
 | Tool | Version | Notes |
 |------|---------|-------|
-| Flutter | **3.38.1** | Pinned via `.fvmrc`. Use `fvm flutter` if you manage multiple versions. |
+| Flutter | **3.47.7** | Pinned via `.fvmrc`. Use `fvm flutter` if you manage multiple versions. |
 | Dart | Bundled with Flutter | |
 | Java | **17+** | Required for local Aniyomi/Tachiyomi extensions. |
 | Maven | 3.x | Required to build `unyo-core`. |
-| Go | 1.21+ | Required to build the torrent server binding. |
 
 ### Repository Layout
 
@@ -359,9 +358,9 @@ Output: `aniyomi-bridge/target/aniyomiBridge-1.0.0.jar`
 
 After building, copy the JAR to `unyo_lib/assets/unyo-core.jar` so the Flutter app picks it up.
 
-### Go Binding (Torrent Server)
+### Torrent Server
 
-The torrent server (`libmtorrentserver`) lives in a separate Go module (`go/binding/desktop/`). It must be compiled per-platform as a c-shared library. The CI handles this during releases.
+Prebuilt TorrServer programs for each platform are in `assets/services/torrserver/`. The app starts the right one itself, so there is nothing to build.
 
 ---
 

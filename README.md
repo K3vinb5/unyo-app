@@ -91,7 +91,7 @@ Every release ships a `SHA256SUMS` file listing the checksums of the assets, plu
 
 **A note on OS warnings.** Unyo releases are unsigned at the OS level, so your system may warn you. The GPG signature only covers the checksum file, not the OS code-signing chain. As a result:
 
-- **macOS Gatekeeper** will refuse to open the app on first launch. Open it from Finder by **right-clicking the app → Open**, then confirm. You only need to do this once.
+- **macOS Gatekeeper** will refuse to open the app on first launch. Try to open it once, then go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. On macOS 14 and older you can also **right-click the app → Open**. You only need to do this once.
 - **Windows SmartScreen** may show "Windows protected your PC". Click **More info → Run anyway**.
 
 If the signature verifies and the checksums match, those prompts are expected for an unsigned build.
