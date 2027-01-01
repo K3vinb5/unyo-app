@@ -104,13 +104,20 @@ class MalMetadataService {
       'id,title,main_picture,alternative_titles,start_date,end_date,synopsis,mean,rank,popularity,'
       'media_type,status,genres,nsfw,rating,num_episodes,start_season,average_episode_duration,broadcast';
 
+  /// Subfields a relation node needs so a related-title card has its title,
+  /// cover and type. MAL's default relation node is reduced to id/title/
+  /// main_picture, and nested fields (`related_anime{…}`) ride the same
+  /// details request, so this costs no extra call or rate-limit grant.
+  static const String relatedNodeFields = 'id,title,main_picture,media_type';
+
   /// Details fields: the list set plus `my_list_status`, relations and studios
   /// (the official sample field list).
   static const String animeDetailsFields =
       'id,title,main_picture,alternative_titles,start_date,end_date,synopsis,mean,rank,popularity,'
       'num_list_users,num_scoring_users,nsfw,created_at,updated_at,media_type,status,genres,'
       'my_list_status,num_episodes,start_season,broadcast,source,average_episode_duration,rating,'
-      'pictures,background,related_anime,related_manga,recommendations,studios,statistics';
+      'pictures,background,related_anime{$relatedNodeFields},related_manga{$relatedNodeFields},'
+      'recommendations,studios,statistics';
 
   /// Manga carousel/search node fields (no season/broadcast, chapter counters).
   ///
@@ -121,12 +128,14 @@ class MalMetadataService {
       'id,title,main_picture,alternative_titles,start_date,end_date,synopsis,mean,rank,popularity,'
       'media_type,status,genres,nsfw,num_volumes,num_chapters';
 
-  /// Manga details fields: the list set plus `my_list_status` and relations.
+  /// Manga details fields: the list set plus `my_list_status` and relations
+  /// (with the relation subfields a related-title card draws).
   static const String mangaDetailsFields =
       'id,title,main_picture,alternative_titles,start_date,end_date,synopsis,mean,rank,popularity,'
       'num_list_users,num_scoring_users,nsfw,created_at,updated_at,media_type,status,genres,'
       'my_list_status,num_volumes,num_chapters,authors{first_name,last_name},pictures,background,'
-      'related_anime,related_manga,recommendations,serialization{name}';
+      'related_anime{$relatedNodeFields},related_manga{$relatedNodeFields},recommendations,'
+      'serialization{name}';
 
   final http.Client _client;
 

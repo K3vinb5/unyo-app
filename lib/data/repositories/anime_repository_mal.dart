@@ -440,9 +440,17 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
           dated.add((day: day, time: entry.broadcast.time.trim(), anime: _calendarAnime(entry)));
         }
       } on HttpServerException catch (e) {
-        _logger.w("Jikan schedules for $weekday failed (${e.statusCode}); keeping the rest of the week");
+        _logger.w(
+          "Jikan schedules for $weekday failed (${e.statusCode}); stopping at the first failure and keeping "
+          "${dated.length} entries from the days already fetched",
+        );
+        break;
       } on HttpException catch (e) {
-        _logger.w("Jikan schedules for $weekday failed (${e.message}); keeping the rest of the week");
+        _logger.w(
+          "Jikan schedules for $weekday failed (${e.message}); stopping at the first failure and keeping "
+          "${dated.length} entries from the days already fetched",
+        );
+        break;
       }
     }
     return _groupByWeekday(dated, loggedUser);

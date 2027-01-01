@@ -21,7 +21,6 @@ import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/services/api/http/http_exception.dart';
 import 'package:unyo/core/services/extensions/extension_identity.dart';
 import 'package:unyo/core/services/media/media_link_exception.dart';
-import 'package:unyo/core/services/media/media_provenance.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/data/models/local/user/local_user_model.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
@@ -291,18 +290,21 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
   Future<void> _getMangaDetails(User loggedUser, Manga selectedManga) async {
     try {
       _logger.i("Fetching Manga Details for ${state.selectedManga.title.userPreferred}");
-      // Route by the record's own provenance, exactly like AnimeDetailsCubit's
-      // details read: a Shikimori-sourced record rendered while MAL is the
-      // configured metadata service still carries a Shikimori native id, and the
-      // factory would otherwise send it to MAL as a MAL id (wrong entry).
       (bool, MangaDetails) mangaDetails = await _mangaRepository.getMangaDetails(
         selectedManga,
         loggedUser,
-        service: MediaProvenance.ofManga(selectedManga),
       );
+      // A details reply's list entry belongs to the logged-in user only when
+      // the reply came from the user's own provider (the repository routes by
+      // the metadata provider / record provenance): a MAL details record must
+      // never seed an AniList or Shikimori account's entry and the other way
+      // round. A failed read (`$1 == false`) never seeds an empty entry either.
+      final bool entryBelongsToUser =
+          mangaDetails.$1 && loggedUser.settings.metadataService == loggedUser.settings.userService;
       emit(
         state.copyWith(
-          mediaListEntry: mangaDetails.$2.mediaListEntry,
+          mediaListEntry:
+              entryBelongsToUser ? mangaDetails.$2.mediaListEntry : MediaListEntryModel.empty(),
           characters: (mangaDetails.$2.characters.isNotEmpty, mangaDetails.$2.characters),
           recommendations: (
             mangaDetails.$2.recommendedMangas.isNotEmpty,

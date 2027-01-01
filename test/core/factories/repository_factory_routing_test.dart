@@ -851,12 +851,11 @@ void main() {
       verify(() => malUser.removeUser(user)).called(1);
       verifyNever(() => anilistUser.removeUser(any()));
       verifyNever(() => shikimoriUser.removeUser(any()));
+    });
   });
 
   group('MyAnimeList as the metadata provider (WP #166)', () {
     Anime malRecord({int id = 58514}) => AnimeModel.empty().copyWith(id: id, idMal: id);
-
-    Manga malMangaRecord({int id = 58514}) => MangaModel.empty().copyWith(id: id);
 
     test('every anime browse read, the calendar and the covers reach the MyAnimeList repository', () async {
       when(() => malAnime.getRecentlyReleasedAnimes(any(), any(), ignoreCache: any(named: 'ignoreCache')))

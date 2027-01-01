@@ -275,7 +275,7 @@ void main() {
       expect(fmab.startDate, '5/4/2009');
       expect(fmab.endDate, '4/7/2010');
       expect(fmab.genres, <String>['Action', 'Fantasy']);
-      expect(fmab.isAdult, isFalse, reason: 'rating=r is R-17+, not MAL adult (rx/r+)');
+      expect(fmab.isAdult, isFalse, reason: 'rating=r is R-17+, not MAL adult (only rx)');
     });
 
     test('popular asks ranking_type=bypopularity and keeps adult titles when NSFW is on', () async {
@@ -411,7 +411,18 @@ void main() {
       expect(details.recommendedAnimes, hasLength(1), reason: 'related_manga must not become a phantom anime');
       expect(details.recommendedAnimes.single.id, 61000);
       expect(details.recommendedAnimes.single.title.romaji, 'Kusuriya no Hitorigoto 2nd Season');
+      expect(
+        details.recommendedAnimes.single.coverImage,
+        'https://cdn.myanimelist.net/images/anime/2/2l.jpg',
+        reason: 'the card cover comes from the related node main_picture subfield',
+      );
+      expect(
+        details.recommendedAnimes.single.format,
+        'TV',
+        reason: 'the card type comes from the related node media_type subfield',
+      );
       expect(details.characters, isEmpty, reason: 'MAL v2 serves no characters');
+      expect(wire.requests, hasLength(1), reason: 'related details ride the same request, within the rate limit');
     });
 
     test('a non-MAL account reads details anonymously and gets the empty entry', () async {
@@ -507,13 +518,14 @@ void main() {
       expect(query.containsKey('sfw'), isFalse, reason: 'Jikan includes adult entries unless sfw=true');
     });
 
-    test('the screen\'s default Popularity/Desc sort becomes order_by=popularity&sort=desc', () async {
+    test('the screen\'s default Popularity/Desc sort becomes order_by=members&sort=desc', () async {
       wire.answers = <Object>[(200, jsonEncode(fixture('jikan_anime.json')))];
 
       await repository.performAnimeAdvancedSearch('', <String>[], null, null, null, null, 'POPULARITY_DESC', 1, malUser());
 
       final Map<String, String> query = wire.requests.single.url.queryParameters;
-      expect(query['order_by'], 'popularity');
+      expect(query['order_by'], 'members',
+          reason: 'Jikan popularity is a rank; ordering it desc is inverted, so use members desc');
       expect(query['sort'], 'desc');
     });
 

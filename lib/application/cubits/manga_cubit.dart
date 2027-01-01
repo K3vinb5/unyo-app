@@ -159,8 +159,36 @@ class MangaCubit extends Cubit<MangaState> with EffectMixin<MangaState> {
         popular: (false, []),
         upcoming: (false, []),
         banners: [],
+        trendingFailed: false,
+        recentlyCompletedFailed: false,
+        popularFailed: false,
+        upcomingFailed: false,
       ),
     );
+  }
+
+  Future<void> retryTrending() async {
+    final User loggedUser = state.loggedUser;
+    emit(state.copyWith(trendingFailed: false));
+    await _fetchTrending(1, loggedUser, ignoreCache: true);
+  }
+
+  Future<void> retryRecentlyCompleted() async {
+    final User loggedUser = state.loggedUser;
+    emit(state.copyWith(recentlyCompletedFailed: false));
+    await _fetchRecentlyCompleted(1, loggedUser, ignoreCache: true);
+  }
+
+  Future<void> retryPopular() async {
+    final User loggedUser = state.loggedUser;
+    emit(state.copyWith(popularFailed: false));
+    await _fetchPopular(1, loggedUser, ignoreCache: true);
+  }
+
+  Future<void> retryUpcoming() async {
+    final User loggedUser = state.loggedUser;
+    emit(state.copyWith(upcomingFailed: false));
+    await _fetchUpcoming(1, loggedUser, ignoreCache: true);
   }
 
   void navigateToAdvancedSearch(BuildContext context) {
@@ -181,26 +209,23 @@ class MangaCubit extends Cubit<MangaState> with EffectMixin<MangaState> {
       _logger.i("Fetching trending manga");
       (bool, List<Manga>) trending = await _mangaRepository
           .getTrendingMangas(page, loggedUser, ignoreCache: ignoreCache);
-      emit(state.copyWith(trending: trending));
-      if (page == 1) {
-        emit(
-          state.copyWith(
-            // Hero art means "a banner, or a cover when the provider ships no
-            // banner" (MAL/Jikan v4: `bannerImage` is always ''). Keeping only
-            // banners left MAL with an empty banner slot (WP #166 evidence §1
-            // 3a); the carousel paints the cover in that case.
-            banners:
-                trending.$2
-                    .where(
-                      (manga) =>
-                          manga.bannerImage.isNotEmpty ||
-                          manga.coverImage.isNotEmpty,
-                    )
-                    .toList(),
-          ),
-        );
-      }
+      if (isClosed) return;
+      // The home carousel prefers titles that ship a real banner: a cover is
+      // only the fallback when the provider has no banners at all (MAL/Jikan
+      // v4 always answers `bannerImage: ''`), and the carousel paints that
+      // fallback as a contained poster, never a stretched banner.
+      final List<Manga> withBanners =
+          trending.$2.where((Manga manga) => manga.bannerImage.isNotEmpty).toList();
+      final List<Manga> heroCandidates = withBanners.isNotEmpty
+          ? withBanners
+          : trending.$2.where((Manga manga) => manga.coverImage.isNotEmpty).toList();
+      emit(state.copyWith(
+        trending: trending,
+        trendingFailed: !trending.$1,
+        banners: page == 1 && trending.$1 ? heroCandidates : state.banners,
+      ));
     } catch (e, stackTrace) {
+      if (!isClosed) emit(state.copyWith(trendingFailed: true));
       handleError("Failed to fetch trending manga $e", stackTrace: stackTrace);
     }
   }
@@ -210,8 +235,10 @@ class MangaCubit extends Cubit<MangaState> with EffectMixin<MangaState> {
       _logger.i("Fetching popular manga");
       (bool, List<Manga>) popular = await _mangaRepository
           .getPopularMangas(page, loggedUser, ignoreCache: ignoreCache);
-      emit(state.copyWith(popular: popular));
+      if (isClosed) return;
+      emit(state.copyWith(popular: popular, popularFailed: !popular.$1));
     } catch (e, stackTrace) {
+      if (!isClosed) emit(state.copyWith(popularFailed: true));
       handleError("Failed to fetch popular manga $e", stackTrace: stackTrace);
     }
   }
@@ -221,8 +248,13 @@ class MangaCubit extends Cubit<MangaState> with EffectMixin<MangaState> {
       _logger.i("Fetching recently completed manga");
       (bool, List<Manga>) recentlyCompleted = await _mangaRepository
           .getRecentlyCompletedMangas(page, loggedUser, ignoreCache: ignoreCache);
-      emit(state.copyWith(recentlyCompleted: recentlyCompleted));
+      if (isClosed) return;
+      emit(state.copyWith(
+        recentlyCompleted: recentlyCompleted,
+        recentlyCompletedFailed: !recentlyCompleted.$1,
+      ));
     } catch (e, stackTrace) {
+      if (!isClosed) emit(state.copyWith(recentlyCompletedFailed: true));
       handleError(
         "Failed to fetch recently completed manga $e",
         stackTrace: stackTrace,
@@ -235,8 +267,10 @@ class MangaCubit extends Cubit<MangaState> with EffectMixin<MangaState> {
       _logger.i("Fetching upcoming manga");
       (bool, List<Manga>) upcoming = await _mangaRepository
           .getUpcomingMangas(page, loggedUser, ignoreCache: ignoreCache);
-      emit(state.copyWith(upcoming: upcoming));
+      if (isClosed) return;
+      emit(state.copyWith(upcoming: upcoming, upcomingFailed: !upcoming.$1));
     } catch (e, stackTrace) {
+      if (!isClosed) emit(state.copyWith(upcomingFailed: true));
       handleError("Failed to fetch upcoming manga $e", stackTrace: stackTrace);
     }
   }

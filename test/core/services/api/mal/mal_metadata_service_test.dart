@@ -475,6 +475,13 @@ void main() {
         expect(fields, contains(required), reason: 'details fields must request $required');
       }
       expect(node.id, 5114);
+      expect(
+        fields,
+        contains('related_anime{id,title,main_picture,media_type}'),
+        reason: 'the relation subfields fill title/cover/type for the related card in the same request',
+      );
+      expect(fields, contains('related_manga{id,title,main_picture,media_type}'));
+      expect(requests, hasLength(1), reason: 'nested fields cost no extra request or rate-limit grant');
       expect(limiter.acquires, 1);
     });
 
@@ -520,7 +527,11 @@ void main() {
       expect(request.url.path, '/v2/manga/2');
       final String fields = request.url.queryParameters['fields']!;
       expect(fields, contains('my_list_status'));
-      expect(fields, contains('related_manga'));
+      expect(
+        fields,
+        contains('related_manga{id,title,main_picture,media_type}'),
+        reason: 'the relation subfields fill title/cover/type for the related card in the same request',
+      );
       expect(fields, contains('num_volumes'));
       expect(fields, contains('num_chapters'));
       expect(limiter.acquires, 1);

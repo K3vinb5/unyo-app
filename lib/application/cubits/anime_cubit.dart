@@ -149,8 +149,43 @@ class AnimeCubit extends Cubit<AnimeState> with EffectMixin<AnimeState> {
         popular: (false, []),
         upcoming: (false, []),
         banners: [],
+        recentlyReleasedFailed: false,
+        trendingFailed: false,
+        recentlyCompletedFailed: false,
+        popularFailed: false,
+        upcomingFailed: false,
       ),
     );
+  }
+
+  Future<void> retryRecentlyReleased() async {
+    final User loggedUser = state.loggedUser;
+    emit(state.copyWith(recentlyReleasedFailed: false));
+    await _fetchRecentlyReleased(1, loggedUser, ignoreCache: true);
+  }
+
+  Future<void> retryTrending() async {
+    final User loggedUser = state.loggedUser;
+    emit(state.copyWith(trendingFailed: false));
+    await _fetchTrending(1, loggedUser, ignoreCache: true);
+  }
+
+  Future<void> retryRecentlyCompleted() async {
+    final User loggedUser = state.loggedUser;
+    emit(state.copyWith(recentlyCompletedFailed: false));
+    await _fetchRecentlyCompleted(1, loggedUser, ignoreCache: true);
+  }
+
+  Future<void> retryPopular() async {
+    final User loggedUser = state.loggedUser;
+    emit(state.copyWith(popularFailed: false));
+    await _fetchPopular(1, loggedUser, ignoreCache: true);
+  }
+
+  Future<void> retryUpcoming() async {
+    final User loggedUser = state.loggedUser;
+    emit(state.copyWith(upcomingFailed: false));
+    await _fetchUpcoming(1, loggedUser, ignoreCache: true);
   }
 
   void navigateToCalendar(BuildContext context) {
@@ -176,14 +211,20 @@ class AnimeCubit extends Cubit<AnimeState> with EffectMixin<AnimeState> {
       _logger.i("Fetching recently released anime");
       (bool, List<Anime>) recentlyReleased = await _animeRepository
           .getRecentlyReleasedAnimes(page, loggedUser, ignoreCache: ignoreCache);
-      emit(state.copyWith(recentlyReleased: recentlyReleased));
+      if (isClosed) return;
+      emit(state.copyWith(
+        recentlyReleased: recentlyReleased,
+        recentlyReleasedFailed: !recentlyReleased.$1,
+      ));
     } on HttpServerException catch (e, stackTrace) {
+      if (!isClosed) emit(state.copyWith(recentlyReleasedFailed: true));
       handleError(
         "Failed to fetch recently released anime:",
         responseBody: e.message,
         stackTrace: stackTrace,
       );
     } catch (e, stackTrace) {
+      if (!isClosed) emit(state.copyWith(recentlyReleasedFailed: true));
       handleError(
         "Failed to fetch recently released anime $e",
         stackTrace: stackTrace,
@@ -196,36 +237,34 @@ class AnimeCubit extends Cubit<AnimeState> with EffectMixin<AnimeState> {
       _logger.i("Fetching trending anime");
       (bool, List<Anime>) trending = await _animeRepository
           .getTrendingAnimes(page, loggedUser, ignoreCache: ignoreCache);
-      emit(state.copyWith(trending: trending));
-      if (page == 1) {
-        // Hero art means "a banner, or a cover when the provider ships no
-        // banner" (MAL/Jikan v4: `bannerImage` is always ''). Keeping only
-        // banners left MAL with an empty list and an empty banner slot
-        // (WP #166 evidence §1 3a); the carousel paints the cover in that case.
-        List<Anime> banners =
-            trending.$2
-                .where(
-                  (anime) =>
-                      anime.bannerImage.isNotEmpty ||
-                      anime.coverImage.isNotEmpty,
-                )
-                .toList();
-        emit(
-          state.copyWith(
-            banners: banners.sublist(
-              0,
-              banners.length > 20 ? 20 : banners.length,
-            ),
-          ),
-        );
-      }
+      if (isClosed) return;
+      // The home carousel prefers titles that ship a real banner: a cover is
+      // only the fallback when the provider has no banners at all (MAL/Jikan
+      // v4 always answers `bannerImage: ''`), and the carousel paints that
+      // fallback as a contained poster, never a stretched banner.
+      final List<Anime> withBanners =
+          trending.$2.where((Anime anime) => anime.bannerImage.isNotEmpty).toList();
+      final List<Anime> heroCandidates = withBanners.isNotEmpty
+          ? withBanners
+          : trending.$2.where((Anime anime) => anime.coverImage.isNotEmpty).toList();
+      final List<Anime> banners = heroCandidates.sublist(
+        0,
+        heroCandidates.length > 20 ? 20 : heroCandidates.length,
+      );
+      emit(state.copyWith(
+        trending: trending,
+        trendingFailed: !trending.$1,
+        banners: page == 1 && trending.$1 ? banners : state.banners,
+      ));
     } on HttpServerException catch (e, stackTrace) {
+      if (!isClosed) emit(state.copyWith(trendingFailed: true));
       handleError(
         "Failed to fetch trending anime:",
         responseBody: e.message,
         stackTrace: stackTrace,
       );
     } catch (e, stackTrace) {
+      if (!isClosed) emit(state.copyWith(trendingFailed: true));
       handleError("Failed to fetch trending anime $e", stackTrace: stackTrace);
     }
   }
@@ -235,14 +274,17 @@ class AnimeCubit extends Cubit<AnimeState> with EffectMixin<AnimeState> {
       _logger.i("Fetching popular anime");
       (bool, List<Anime>) popular = await _animeRepository
           .getPopularAnimes(page, loggedUser, ignoreCache: ignoreCache);
-      emit(state.copyWith(popular: popular));
+      if (isClosed) return;
+      emit(state.copyWith(popular: popular, popularFailed: !popular.$1));
     } on HttpServerException catch (e, stackTrace) {
+      if (!isClosed) emit(state.copyWith(popularFailed: true));
       handleError(
         "Failed to fetch popular anime:",
         responseBody: e.message,
         stackTrace: stackTrace,
       );
     } catch (e, stackTrace) {
+      if (!isClosed) emit(state.copyWith(popularFailed: true));
       handleError("Failed to fetch popular anime $e", stackTrace: stackTrace);
     }
   }
@@ -252,14 +294,20 @@ class AnimeCubit extends Cubit<AnimeState> with EffectMixin<AnimeState> {
       _logger.i("Fetching recently completed anime");
       (bool, List<Anime>) recentlyCompleted = await _animeRepository
           .getRecentlyCompletedAnimes(page, loggedUser, ignoreCache: ignoreCache);
-      emit(state.copyWith(recentlyCompleted: recentlyCompleted));
+      if (isClosed) return;
+      emit(state.copyWith(
+        recentlyCompleted: recentlyCompleted,
+        recentlyCompletedFailed: !recentlyCompleted.$1,
+      ));
     } on HttpServerException catch (e, stackTrace) {
+      if (!isClosed) emit(state.copyWith(recentlyCompletedFailed: true));
       handleError(
         "Failed to fetch recently completed anime:",
         responseBody: e.message,
         stackTrace: stackTrace,
       );
     } catch (e, stackTrace) {
+      if (!isClosed) emit(state.copyWith(recentlyCompletedFailed: true));
       handleError(
         "Failed to fetch recently completed anime $e",
         stackTrace: stackTrace,
@@ -272,14 +320,17 @@ class AnimeCubit extends Cubit<AnimeState> with EffectMixin<AnimeState> {
       _logger.i("Fetching upcoming anime");
       (bool, List<Anime>) upcoming = await _animeRepository
           .getUpcomingAnimes(page, loggedUser, ignoreCache: ignoreCache);
-      emit(state.copyWith(upcoming: upcoming));
+      if (isClosed) return;
+      emit(state.copyWith(upcoming: upcoming, upcomingFailed: !upcoming.$1));
     } on HttpServerException catch (e, stackTrace) {
+      if (!isClosed) emit(state.copyWith(upcomingFailed: true));
       handleError(
         "Failed to fetch upcoming anime:",
         responseBody: e.message,
         stackTrace: stackTrace,
       );
     } catch (e, stackTrace) {
+      if (!isClosed) emit(state.copyWith(upcomingFailed: true));
       handleError("Failed to fetch upcoming anime $e", stackTrace: stackTrace);
     }
   }

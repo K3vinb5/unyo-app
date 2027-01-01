@@ -90,7 +90,11 @@ void main() {
 
     test('marks adult titles from rating and nsfw', () {
       expect(MalAnimeModel.fromNode(animeNode(rating: 'rx')).isAdult, isTrue);
-      expect(MalAnimeModel.fromNode(animeNode(rating: 'r+')).isAdult, isTrue);
+      expect(
+        MalAnimeModel.fromNode(animeNode(rating: 'r+')).isAdult,
+        isFalse,
+        reason: 'r+ is mild nudity, not adult; only rx is',
+      );
       expect(MalAnimeModel.fromNode(animeNode(nsfw: 'black')).isAdult, isTrue);
       expect(MalAnimeModel.fromNode(animeNode(rating: 'r')).isAdult, isFalse);
     });

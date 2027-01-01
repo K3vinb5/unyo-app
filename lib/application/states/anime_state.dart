@@ -19,6 +19,11 @@ abstract class AnimeState with _$AnimeState implements HasEffects{
     required bool isLoading,
     required bool selectionDialogLoading,
     required bool userLoaded,
+    @Default(false) bool recentlyReleasedFailed,
+    @Default(false) bool trendingFailed,
+    @Default(false) bool recentlyCompletedFailed,
+    @Default(false) bool popularFailed,
+    @Default(false) bool upcomingFailed,
     @Default(<AppEffect>[]) List<AppEffect> effects,
   }) = _AnimeState;
 

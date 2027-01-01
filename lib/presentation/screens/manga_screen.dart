@@ -12,6 +12,7 @@ import 'package:unyo/core/di/locator.dart';
 import 'package:unyo/core/services/effects/app_effect_handler.dart';
 import 'package:unyo/presentation/widgets/skeleton/skeletons.dart';
 import 'package:unyo/presentation/widgets/styled/card_row_frame.dart';
+import 'package:unyo/presentation/widgets/styled/catalogue_error_retry.dart';
 import 'package:unyo/presentation/widgets/styled/manga_card_list.dart';
 import 'package:unyo/presentation/widgets/styled/media_button.dart';
 import 'package:unyo/presentation/widgets/styled/media_hero_art.dart';
@@ -145,7 +146,7 @@ class _MangaViewState extends State<_MangaView> {
               ),
               const SizedBox(height: 40),
               state.trending.$1
-                  ? CardRowFrame.browse(
+                ? CardRowFrame.browse(
                     child: MangaCardList(
                       listTitle: context.tr('common_trending_mangas'),
                       mangaList: state.trending.$2,
@@ -154,10 +155,16 @@ class _MangaViewState extends State<_MangaView> {
                       loadMore: false,
                     ),
                   )
-                  : const CardRowFrame.browse(child: CardRowSkeleton()),
+                : state.trendingFailed
+                    ? CardRowFrame.browse(
+                      child: CatalogueErrorRetry(
+                        onRetry: () => context.read<MangaCubit>().retryTrending(),
+                      ),
+                    )
+                    : const CardRowFrame.browse(child: CardRowSkeleton()),
               const SizedBox(height: 30),
               state.recentlyCompleted.$1
-                  ? CardRowFrame.browse(
+                ? CardRowFrame.browse(
                     child: MangaCardList(
                       listTitle: context.tr('common_recently_completed_mangas'),
                       mangaList: state.recentlyCompleted.$2,
@@ -166,10 +173,16 @@ class _MangaViewState extends State<_MangaView> {
                       loadMore: false,
                     ),
                   )
-                  : const CardRowFrame.browse(child: CardRowSkeleton()),
+                : state.recentlyCompletedFailed
+                    ? CardRowFrame.browse(
+                      child: CatalogueErrorRetry(
+                        onRetry: () => context.read<MangaCubit>().retryRecentlyCompleted(),
+                      ),
+                    )
+                    : const CardRowFrame.browse(child: CardRowSkeleton()),
               const SizedBox(height: 30),
               state.popular.$1
-                  ? CardRowFrame.browse(
+                ? CardRowFrame.browse(
                     child: MangaCardList(
                       listTitle: context.tr('common_popular_mangas'),
                       mangaList: state.popular.$2,
@@ -178,10 +191,16 @@ class _MangaViewState extends State<_MangaView> {
                       loadMore: false,
                     ),
                   )
-                  : const CardRowFrame.browse(child: CardRowSkeleton()),
+                : state.popularFailed
+                    ? CardRowFrame.browse(
+                      child: CatalogueErrorRetry(
+                        onRetry: () => context.read<MangaCubit>().retryPopular(),
+                      ),
+                    )
+                    : const CardRowFrame.browse(child: CardRowSkeleton()),
               const SizedBox(height: 30),
               state.upcoming.$1
-                  ? CardRowFrame.browse(
+                ? CardRowFrame.browse(
                     child: MangaCardList(
                       listTitle: context.tr('common_upcoming_mangas'),
                       mangaList: state.upcoming.$2,
@@ -190,7 +209,13 @@ class _MangaViewState extends State<_MangaView> {
                       loadMore: false,
                     ),
                   )
-                  : const CardRowFrame.browse(child: CardRowSkeleton()),
+                : state.upcomingFailed
+                    ? CardRowFrame.browse(
+                      child: CatalogueErrorRetry(
+                        onRetry: () => context.read<MangaCubit>().retryUpcoming(),
+                      ),
+                    )
+                    : const CardRowFrame.browse(child: CardRowSkeleton()),
             ],
           ),
         );

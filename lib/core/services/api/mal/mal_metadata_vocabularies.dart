@@ -16,11 +16,9 @@ import 'package:collection/collection.dart';
 /// does not define is never sent.
 ///
 /// Sources:
-/// * genre ids/names: MAL's official genre list (the ids are stable and shared
-///   by the anime and manga spaces for the classic 44 entries; Jikan's
-///   `genres` filter takes the same ids — spot-checked against live genre links
-///   on `myanimelist.net` — Action 1, Adventure 2, Drama 8, Fantasy 10,
-///   Shounen 27, Military 38).
+/// * genre ids/names: `/v4/genres/anime` and `/v4/genres/manga` (Tenrai/Jikan).
+///   The two tables are separate because MAL numbers some genres differently
+///   in each space (manga Seinen 41, Josei 42, Suspense 45; anime 42, 43, 41).
 /// * filter enums: `app/Enums/*Enum.php` of the Jikan reference implementation
 ///   (`AnimeStatusEnum`, `MangaStatusEnum`, `AnimeTypeEnum`, `MangaTypeEnum`,
 ///   `AnimeOrderByEnum`/`MangaOrderByEnum`, `SortDirection`), i.e. the exact
@@ -31,24 +29,26 @@ import 'package:collection/collection.dart';
 abstract final class MalMetadataVocabularies {
   // ---------------------------------------------------------------- genres
 
-  /// Anime genre **name** → MAL genre id (Jikan's `genres` filter takes ids).
+  /// Anime genre **name** → MAL genre id, taken from `/v4/genres/anime`
+  /// (Jikan/Tenrai). Anime and manga do **not** share one table: MAL numbers
+  /// some genres differently per space (Seinen is 42 in anime but 41 in manga,
+  /// Josei 43 vs 42, Suspense 41 vs 45).
   static const Map<String, int> animeGenreIdsByName = <String, int>{
     'Action': 1,
     'Adventure': 2,
-    'Cars': 3,
+    'Racing': 3,
     'Comedy': 4,
-    'Dementia': 5,
-    'Demons': 6,
+    'Avant Garde': 5,
+    'Mythology': 6,
     'Mystery': 7,
     'Drama': 8,
     'Ecchi': 9,
     'Fantasy': 10,
-    'Game': 11,
+    'Strategy Game': 11,
     'Hentai': 12,
     'Historical': 13,
     'Horror': 14,
     'Kids': 15,
-    'Magic': 16,
     'Martial Arts': 17,
     'Mecha': 18,
     'Music': 19,
@@ -58,31 +58,146 @@ abstract final class MalMetadataVocabularies {
     'School': 23,
     'Sci-Fi': 24,
     'Shoujo': 25,
-    'Shoujo Ai': 26,
+    'Girls Love': 26,
     'Shounen': 27,
-    'Shounen Ai': 28,
+    'Boys Love': 28,
     'Space': 29,
     'Sports': 30,
     'Super Power': 31,
     'Vampire': 32,
-    'Yaoi': 33,
-    'Yuri': 34,
     'Harem': 35,
     'Slice of Life': 36,
     'Supernatural': 37,
     'Military': 38,
-    'Police': 39,
+    'Detective': 39,
     'Psychological': 40,
-    'Thriller': 41,
+    'Suspense': 41,
     'Seinen': 42,
     'Josei': 43,
-    'Gender Bender': 44,
+    'Award Winning': 46,
+    'Gourmet': 47,
+    'Workplace': 48,
+    'Erotica': 49,
+    'Adult Cast': 50,
+    'Anthropomorphic': 51,
+    'CGDCT': 52,
+    'Childcare': 53,
+    'Combat Sports': 54,
+    'Delinquents': 55,
+    'Educational': 56,
+    'Gag Humor': 57,
+    'Gore': 58,
+    'High Stakes Game': 59,
+    'Idols (Female)': 60,
+    'Idols (Male)': 61,
+    'Isekai': 62,
+    'Iyashikei': 63,
+    'Love Polygon': 64,
+    'Magical Sex Shift': 65,
+    'Mahou Shoujo': 66,
+    'Medical': 67,
+    'Organized Crime': 68,
+    'Otaku Culture': 69,
+    'Performing Arts': 70,
+    'Pets': 71,
+    'Reincarnation': 72,
+    'Reverse Harem': 73,
+    'Love Status Quo': 74,
+    'Showbiz': 75,
+    'Survival': 76,
+    'Team Sports': 77,
+    'Time Travel': 78,
+    'Video Game': 79,
+    'Visual Arts': 80,
+    'Crossdressing': 81,
+    'Urban Fantasy': 82,
+    'Villainess': 83,
   };
 
-  /// Manga genre **name** → MAL genre id. MAL (and therefore Jikan) reuses the
-  /// anime numbering for the shared genres, so the same 44-entry table applies
-  /// (a label unknown to MAL is simply not sent — see [genreIdsFor]).
-  static const Map<String, int> mangaGenreIdsByName = animeGenreIdsByName;
+  /// Manga genre **name** → MAL genre id, taken from `/v4/genres/manga`.
+  /// Kept separate from [animeGenreIdsByName] because MAL's manga numbering
+  /// differs (see the table above).
+  static const Map<String, int> mangaGenreIdsByName = <String, int>{
+    'Action': 1,
+    'Adventure': 2,
+    'Racing': 3,
+    'Comedy': 4,
+    'Avant Garde': 5,
+    'Mythology': 6,
+    'Mystery': 7,
+    'Drama': 8,
+    'Ecchi': 9,
+    'Fantasy': 10,
+    'Strategy Game': 11,
+    'Hentai': 12,
+    'Historical': 13,
+    'Horror': 14,
+    'Kids': 15,
+    'Martial Arts': 17,
+    'Mecha': 18,
+    'Music': 19,
+    'Parody': 20,
+    'Samurai': 21,
+    'Romance': 22,
+    'School': 23,
+    'Sci-Fi': 24,
+    'Shoujo': 25,
+    'Girls Love': 26,
+    'Shounen': 27,
+    'Boys Love': 28,
+    'Space': 29,
+    'Sports': 30,
+    'Super Power': 31,
+    'Vampire': 32,
+    'Harem': 35,
+    'Slice of Life': 36,
+    'Supernatural': 37,
+    'Military': 38,
+    'Detective': 39,
+    'Psychological': 40,
+    'Seinen': 41,
+    'Josei': 42,
+    'Crossdressing': 44,
+    'Suspense': 45,
+    'Award Winning': 46,
+    'Gourmet': 47,
+    'Workplace': 48,
+    'Erotica': 49,
+    'Adult Cast': 50,
+    'Anthropomorphic': 51,
+    'CGDCT': 52,
+    'Childcare': 53,
+    'Combat Sports': 54,
+    'Delinquents': 55,
+    'Educational': 56,
+    'Gag Humor': 57,
+    'Gore': 58,
+    'High Stakes Game': 59,
+    'Idols (Female)': 60,
+    'Idols (Male)': 61,
+    'Isekai': 62,
+    'Iyashikei': 63,
+    'Love Polygon': 64,
+    'Magical Sex Shift': 65,
+    'Mahou Shoujo': 66,
+    'Medical': 67,
+    'Memoir': 68,
+    'Organized Crime': 69,
+    'Otaku Culture': 70,
+    'Performing Arts': 71,
+    'Pets': 72,
+    'Reincarnation': 73,
+    'Reverse Harem': 74,
+    'Love Status Quo': 75,
+    'Showbiz': 76,
+    'Survival': 77,
+    'Team Sports': 78,
+    'Time Travel': 79,
+    'Video Game': 80,
+    'Villainess': 81,
+    'Visual Arts': 82,
+    'Urban Fantasy': 83,
+  };
 
   /// Genre labels for the dropdown, sorted by name.
   static List<String> get animeGenreNames => animeGenreIdsByName.keys.toList()..sort();
@@ -154,7 +269,10 @@ abstract final class MalMetadataVocabularies {
   /// `start_date`, `end_date`), not MAL's `anime_score`/`manga_score`; direction
   /// is a separate `sort=asc|desc` parameter, so there is no second list.
   static const Map<String, String> animeSortLabels = <String, String>{
-    'Popularity': 'popularity',
+    // `popularity` on Jikan is a rank (1 = most popular), so ordering it
+    // descending would surface the least popular titles first. The popularity
+    // sort therefore uses `members` descending (see [orderFor]).
+    'Popularity': 'members',
     'Score': 'score',
     'Members': 'members',
     'Start Date': 'start_date',
@@ -172,6 +290,10 @@ abstract final class MalMetadataVocabularies {
     final bool descending = normalized.endsWith('_desc');
     final String base = normalized.replaceAll(RegExp(r'_(asc|desc)$'), '');
     if (base.isEmpty) return null;
+    // Jikan's `popularity` column is a rank (1 = most popular), so a descending
+    // order would put the least popular titles first. Until the UI has a rank
+    // sort, "Popularity" means most members, always descending.
+    if (base == 'popularity') return (orderBy: 'members', direction: 'desc');
     for (final MapEntry<String, String> entry in animeSortLabels.entries) {
       final String label = entry.key.toLowerCase().replaceAll(RegExp(r'[\s-]+'), '_');
       if (label == base || entry.value == base) {
