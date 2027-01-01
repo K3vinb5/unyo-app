@@ -154,6 +154,8 @@
   "error_connectivity_message": "O servidor não respondeu a essa solicitação. Verifique sua conexão e tente novamente.",
   "error_connectivity_title": "Não é possível acessar o servidor",
   "error_entry_not_matched_account": "Esta entrada ainda não está vinculada à sua conta {service}, então nada foi salvo.",
+  "error_extension_check_message": "Este site solicita uma verificação que o aplicativo não consegue concluir. Escolha outra extensão.",
+  "error_extension_check_title": "Verificação do site necessária",
   "error_extension_error_title": "Erro de {extension}",
   "error_extension_no_results_try_again": "A extensão não retornou resultados. Tente novamente.",
   "error_extension_not_found": "Extensão não encontrada",
