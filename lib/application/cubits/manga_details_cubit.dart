@@ -15,8 +15,11 @@ import 'package:unyo/core/di/locator.dart';
 import 'package:unyo/core/notification/manga_genres_notifier.dart';
 import 'package:unyo/core/notification/manga_notifier.dart';
 import 'package:unyo/core/notification/media_list_notifier.dart';
+import 'package:unyo/core/notification/reload/reload_notifier.dart';
+import 'package:unyo/core/notification/reload/reload_type.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/services/api/http/http_exception.dart';
+import 'package:unyo/core/services/extensions/extension_identity.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/data/models/local/user/local_user_model.dart';
 import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
@@ -44,9 +47,11 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
   final MangaGenresNotifier _selectedMangaAdvancedSearchGenresFilters;
   final UserNotifier _loggedUserNotifier;
   final MediaListNotifier _selectedMediaListNotifier;
+  final ReloadNotifier? _reloadNotifier;
   late StreamSubscription<Manga> _selectedMangaSubscription;
   late StreamSubscription<User> _loggedUserSubscription;
   late StreamSubscription<MediaList> _selectedMediaListSubscription;
+  StreamSubscription<ReloadType>? _reloadSubscription;
 
   /// Extension the page was showing when a switch arrived before
   /// [MangaDetailsState.installedExtensions] had loaded. The load callback
@@ -67,8 +72,11 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
     this._selectedMangaAdvancedSearchGenresFilters,
     this._selectedMediaListNotifier,
     this._extensionRepositoryAniyomi,
-    this._userRepository,
-  ) : super(
+    this._userRepository, {
+    ReloadNotifier? reloadNotifier,
+  }) : _reloadNotifier =
+           reloadNotifier ?? (sl.isRegistered<ReloadNotifier>() ? sl<ReloadNotifier>() : null),
+       super(
         MangaDetailsState(
           loggedUser: UserModel.empty(),
           selectedMediaList: MediaListModel.empty(),
@@ -99,6 +107,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
     _loggedUserSubscription.cancel();
     _selectedMangaSubscription.cancel();
     _selectedMediaListSubscription.cancel();
+    _reloadSubscription?.cancel();
     return super.close();
   }
 
@@ -125,6 +134,15 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
     _selectedMediaListSubscription = _selectedMediaListNotifier.mediaListStream.listen((mediaList) {
       emit(state.copyWith(selectedMediaList: mediaList));
     });
+    final ReloadNotifier? reloadNotifier = _reloadNotifier;
+    if (reloadNotifier != null) {
+      _reloadSubscription = reloadNotifier.reloadStream.listen((ReloadType reloadType) {
+        if (reloadType == ReloadType.installedExtensionsChanged) {
+          _logger.i("Reloading installed manga extensions after repository relink");
+          _refreshInstalledExtensions();
+        }
+      });
+    }
     _loadInstalledExtensions();
   }
 
@@ -169,10 +187,10 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
       _logger.d("Extensions are not loaded yet, leaving the resolution of manga ${manga.id} to the initial load.");
       return;
     }
-    Extension? carriedExtension = previousExtension != null &&
-            state.installedExtensions.any((extension) => extension.name == previousExtension.name)
-        ? previousExtension
-        : null;
+    final Extension? carriedExtension = ExtensionIdentity.resolveChoice(
+      state.installedExtensions,
+      previousExtension,
+    );
     await _setSelectedExtension(
       state.loggedUser,
       manga,
@@ -201,44 +219,12 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
   }
 
   Future<void> selectMangaExtension(String? selectedMangaExtensionName) async {
-    Extension? selectedExtension =
-        state.installedExtensions
-            .where((extension) => selectedMangaExtensionName == extension.name)
-            .firstOrNull;
+    final Extension? selectedExtension = ExtensionIdentity.resolveSelection(
+      state.installedExtensions,
+      selectedMangaExtensionName,
+    );
     if (selectedExtension != null) {
-      emit(state.copyWith(selectedExtension: selectedExtension));
-      switch (state.loggedUser) {
-        case AnilistUserModel anilistUserModel:
-          // Persisting the choice must never block fetching from the extension.
-          try {
-            SettingsModel userSettings = anilistUserModel.settings as SettingsModel;
-            Map<String, Extension> mediaExtensionsConfigUpdated = Map.from(userSettings.mediaExtensionConfigs);
-            mediaExtensionsConfigUpdated.addAll({state.selectedManga.id.toString(): selectedExtension});
-            await _userRepository.updateUserInfo(
-              anilistUserModel.copyWith(
-                settings: userSettings.copyWith(mediaExtensionConfigs: mediaExtensionsConfigUpdated),
-              ),
-            );
-          } catch (e, stackTrace) {
-            _logger.w("Failed to persist the selected extension: $e", stackTrace: stackTrace);
-          }
-        case ShikimoriUserModel shikimoriUserModel:
-          try {
-            SettingsModel userSettings = shikimoriUserModel.settings as SettingsModel;
-            Map<String, Extension> mediaExtensionsConfigUpdated = Map.from(userSettings.mediaExtensionConfigs);
-            mediaExtensionsConfigUpdated.addAll({state.selectedManga.id.toString(): selectedExtension});
-            await _userRepository.updateUserInfo(
-              shikimoriUserModel.copyWith(
-                settings: userSettings.copyWith(mediaExtensionConfigs: mediaExtensionsConfigUpdated),
-              ),
-            );
-          } catch (e, stackTrace) {
-            _logger.w("Failed to persist the selected extension: $e", stackTrace: stackTrace);
-          }
-        case LocalUserModel _:
-      }
-      if (isClosed) return;
-      await _getMangaInfoFromSelectedExtension(selectedExtension);
+      await _selectMangaExtension(selectedExtension);
     } else {
       _logger.w("Selected extension $selectedMangaExtensionName not found among installed extensions.");
       showSnackBarEffect(
@@ -247,6 +233,42 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
         contentType: ContentType.warning,
       );
     }
+  }
+
+  Future<void> _selectMangaExtension(Extension selectedExtension) async {
+    emit(state.copyWith(selectedExtension: selectedExtension));
+    switch (state.loggedUser) {
+      case AnilistUserModel anilistUserModel:
+        // Persisting the choice must never block fetching from the extension.
+        try {
+          SettingsModel userSettings = anilistUserModel.settings as SettingsModel;
+          Map<String, Extension> mediaExtensionsConfigUpdated = Map.from(userSettings.mediaExtensionConfigs);
+          mediaExtensionsConfigUpdated.addAll({state.selectedManga.id.toString(): selectedExtension});
+          await _userRepository.updateUserInfo(
+            anilistUserModel.copyWith(
+              settings: userSettings.copyWith(mediaExtensionConfigs: mediaExtensionsConfigUpdated),
+            ),
+          );
+        } catch (e, stackTrace) {
+          _logger.w("Failed to persist the selected extension: $e", stackTrace: stackTrace);
+        }
+      case ShikimoriUserModel shikimoriUserModel:
+        try {
+          SettingsModel userSettings = shikimoriUserModel.settings as SettingsModel;
+          Map<String, Extension> mediaExtensionsConfigUpdated = Map.from(userSettings.mediaExtensionConfigs);
+          mediaExtensionsConfigUpdated.addAll({state.selectedManga.id.toString(): selectedExtension});
+          await _userRepository.updateUserInfo(
+            shikimoriUserModel.copyWith(
+              settings: userSettings.copyWith(mediaExtensionConfigs: mediaExtensionsConfigUpdated),
+            ),
+          );
+        } catch (e, stackTrace) {
+          _logger.w("Failed to persist the selected extension: $e", stackTrace: stackTrace);
+        }
+      case LocalUserModel _:
+    }
+    if (isClosed) return;
+    await _getMangaInfoFromSelectedExtension(selectedExtension);
   }
 
   Future<void> _getMangaDetails(User loggedUser, Manga selectedManga) async {
@@ -274,6 +296,24 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
       handleError("Error fetching Manga details:", responseBody: e.message, stackTrace: stackTrace);
     } catch (e, stackTrace) {
       handleError("Error fetching Manga Details: $e", stackTrace: stackTrace);
+    }
+  }
+
+  Future<void> _refreshInstalledExtensions() async {
+    try {
+      final Set<Extension> installedExtensions = await _extensionRepositoryAniyomi
+          .getInstalledMangaExtensions(state.loggedUser);
+      if (isClosed) return;
+      emit(state.copyWith(installedExtensions: installedExtensions));
+      final Extension? current = state.selectedExtension;
+      if (current != null) {
+        final Extension? updated = ExtensionIdentity.resolveChoice(installedExtensions, current);
+        if (updated != null && updated != current) {
+          emit(state.copyWith(selectedExtension: updated));
+        }
+      }
+    } catch (e, stackTrace) {
+      handleError("Failed to reload installed extensions $e", stackTrace: stackTrace);
     }
   }
 
@@ -425,10 +465,22 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
           savedExtension = userSettings.mediaExtensionConfigs[selectedManga.id.toString()];
         case LocalUserModel _:
       }
-      if (savedExtension != null) {
-        await selectMangaExtension(savedExtension.name);
+      final Extension? resolvedSaved = ExtensionIdentity.resolveChoice(
+        state.installedExtensions,
+        savedExtension,
+      );
+      if (savedExtension != null && resolvedSaved == null) {
+        _logger.w(
+          "Saved extension ${savedExtension.name} (${savedExtension.pkg}, ${savedExtension.lang}) no longer matches an installed extension; leaving the saved choice untouched",
+        );
+      }
+      if (resolvedSaved != null) {
+        await _selectMangaExtension(resolvedSaved);
         return;
       }
+      // An unresolved saved choice is ignored without persisting a fallback:
+      // valid installed entries below are selected/auto-selected as if nothing
+      // had been saved.
       if (carriedExtension != null) {
         // Switching titles from a loaded screen implies the user is already in
         // that extension, so the choice is carried over instead of prompting.

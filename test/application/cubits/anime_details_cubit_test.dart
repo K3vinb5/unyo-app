@@ -919,6 +919,7 @@ void main() {
     Future<void> startDetailsPage(
       Map<String, Extension> savedMappings, {
       Completer<Set<Extension>>? pendingExtensions,
+      Set<Extension>? installedExtensions,
     }) async {
       animeStreamController = StreamController<Anime>.broadcast();
       addTearDown(animeStreamController.close);
@@ -943,7 +944,7 @@ void main() {
       when(() => episodesNotifier.updateSelectedJSEpisodes(any())).thenReturn(null);
       when(() => userRepository.updateUserInfo(any())).thenAnswer((_) async {});
       when(() => extensionRepository.getInstalledAnimeExtensions(any())).thenAnswer(
-        (_) => pendingExtensions?.future ?? Future.value(<Extension>{testExtension}),
+        (_) => pendingExtensions?.future ?? Future.value(installedExtensions ?? <Extension>{testExtension}),
       );
       when(() => extensionRepository.getAnimeSearchResults(any(), any())).thenAnswer((invocation) async {
         final String query = invocation.positionalArguments.first as String;
@@ -1144,6 +1145,92 @@ void main() {
         isEmpty,
         reason: 'a discarded fetch must not snackbar a result the page does not show',
       );
+    });
+
+    test('a saved choice picks the matching package among same-name language editions', () async {
+      const ExtensionModel arEdition = ExtensionModel(
+        name: 'MangaCloud',
+        pkg: 'eu.kanade.tachiyomi.extension.ar.mangacloud',
+        apk: 'ar.apk',
+        icon: 'ar.png',
+        lang: 'ar',
+        version: '1.6.4',
+        nsfw: 0,
+        type: 'aniyomi',
+        repositoryUrl: 'https://dead.test/index.min.json',
+      );
+      const ExtensionModel enEdition = ExtensionModel(
+        name: 'MangaCloud',
+        pkg: 'eu.kanade.tachiyomi.extension.en.mangacloud',
+        apk: 'en.apk',
+        icon: 'en.png',
+        lang: 'en',
+        version: '1.6.4',
+        nsfw: 0,
+        type: 'aniyomi',
+        repositoryUrl: 'https://live.test/index.json',
+      );
+      const ExtensionModel savedOldEn = ExtensionModel(
+        name: 'MangaCloud',
+        pkg: 'eu.kanade.tachiyomi.extension.en.mangacloud',
+        apk: 'old-en.apk',
+        icon: 'en.png',
+        lang: 'en',
+        version: '1.6.3',
+        nsfw: 0,
+        type: 'aniyomi',
+        repositoryUrl: 'https://dead.test/index.min.json',
+      );
+      await startDetailsPage(
+        <String, Extension>{firstAnime.id.toString(): savedOldEn},
+        installedExtensions: <Extension>{arEdition, enEdition},
+      );
+      animeStreamController.add(firstAnime);
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedExtension, same(enEdition));
+      expect(searchQueries.last, firstTitle.userPreferred);
+    });
+
+    test('a saved choice stored only by name still resolves after the relink', () async {
+      const ExtensionModel savedByName = ExtensionModel(
+        name: 'TestExtension',
+        pkg: '',
+        apk: 'old.apk',
+        icon: 'icon.png',
+        lang: 'en',
+        version: '0.1.0',
+        nsfw: 0,
+        type: 'aniyomi',
+        repositoryUrl: 'https://dead.test/index.min.json',
+      );
+      await startDetailsPage(<String, Extension>{firstAnime.id.toString(): savedByName});
+      animeStreamController.add(firstAnime);
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedExtension, same(testExtension));
+      expect(searchQueries.last, firstTitle.userPreferred);
+    });
+
+    test('an unresolvable saved choice is treated as unsaved and never overwritten', () async {
+      const ExtensionModel savedWrongLanguage = ExtensionModel(
+        name: 'TestExtension',
+        pkg: 'other.pkg',
+        apk: 'old.apk',
+        icon: 'icon.png',
+        lang: 'ja',
+        version: '0.1.0',
+        nsfw: 0,
+        type: 'aniyomi',
+        repositoryUrl: 'https://dead.test/index.min.json',
+      );
+      await startDetailsPage(<String, Extension>{firstAnime.id.toString(): savedWrongLanguage});
+      animeStreamController.add(firstAnime);
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedExtension, isNull);
+      expect(searchQueries, isEmpty);
+      verifyNever(() => userRepository.updateUserInfo(any()));
     });
   });
 
