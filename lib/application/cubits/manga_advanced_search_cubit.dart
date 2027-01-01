@@ -28,8 +28,7 @@ class MangaAdvancedSearchCubit extends Cubit<MangaAdvancedSearchState>
   final MangaGenresNotifier _selectedMangaAdvancedSearchGenresFilters;
   final MediaListNotifier _selectedMediaListNotifier;
   late final StreamSubscription<User> _loggedUserSubscription;
-  late final StreamSubscription<String>
-  _selectedMangaAdvancedSearchGenresFiltersSubscription;
+  late final StreamSubscription<String> _selectedMangaAdvancedSearchGenresFiltersSubscription;
 
   // Repositories
   final MangaRepository _mangaRepository;
@@ -48,10 +47,7 @@ class MangaAdvancedSearchCubit extends Cubit<MangaAdvancedSearchState>
   }
 
   @override
-  MangaAdvancedSearchState copyStateWithEffects(
-    MangaAdvancedSearchState state,
-    List<AppEffect> effects,
-  ) {
+  MangaAdvancedSearchState copyStateWithEffects(MangaAdvancedSearchState state, List<AppEffect> effects) {
     return state.copyWith(effects: effects);
   }
 
@@ -66,33 +62,26 @@ class MangaAdvancedSearchCubit extends Cubit<MangaAdvancedSearchState>
   Logger get logger => _logger;
 
   void _init() async {
-    _loggedUserSubscription = _loggedUserNotifier.userStream.listen((
-      loggedUser,
-    ) {
+    _loggedUserSubscription = _loggedUserNotifier.userStream.listen((loggedUser) {
       emit(state.copyWith(loggedUser: loggedUser));
       _getLoggedUserServiceFilters(loggedUser);
       _performMangaAdvancedSearch();
     });
-    _selectedMangaAdvancedSearchGenresFiltersSubscription =
-        _selectedMangaAdvancedSearchGenresFilters.mangaGenreStream.listen((
-          newMangaGenre,
-        ) {
+    _selectedMangaAdvancedSearchGenresFiltersSubscription = _selectedMangaAdvancedSearchGenresFilters
+        .mangaGenreStream
+        .listen((newMangaGenre) {
           if (newMangaGenre == "") return;
           updateGenres([newMangaGenre]);
         });
   }
 
-  void navigateToMangaDetails(
-    BuildContext context,
-    Manga manga,
-    MediaList mediaList,
-  ) {
+  void navigateToMangaDetails(BuildContext context, Manga manga, MediaList mediaList) {
     _logger.i("Navigating to Manga Details of ${manga.title.userPreferred}");
     _selectedMangaNotifier.updateSelectedManga(manga);
     _selectedMediaListNotifier.updateSelectedMediaList(mediaList);
-    bool hasMangaDetailsInStack = AutoRouter.of(
-      context,
-    ).stackData.any((route) => route.name == "MangaDetailsRoute");
+    bool hasMangaDetailsInStack = AutoRouter.of(context).stackData.any(
+          (route) => route.name == "MangaDetailsRoute",
+    );
     if (hasMangaDetailsInStack) {
       popRouteEffect(context);
     } else {
@@ -144,7 +133,6 @@ class MangaAdvancedSearchCubit extends Cubit<MangaAdvancedSearchState>
       handleError("Error updating search sortOrder", stackTrace: stackTrace);
     }
   }
-
   Future<void> updateSelectedFormat(String? format) async {
     emit(state.copyWith(selectedFormat: format));
     try {
@@ -177,46 +165,23 @@ class MangaAdvancedSearchCubit extends Cubit<MangaAdvancedSearchState>
 
   Future<void> _getLoggedUserServiceFilters(User loggedUser) async {
     try {
-      final filters = await _mangaRepository.getUserMangaAdvancedSearchFilters(
-        loggedUser,
-      );
+      final filters = await _mangaRepository.getUserMangaAdvancedSearchFilters(loggedUser);
       emit(
         state.copyWith(
-          genresFilters: (
-            filters['genres']?.$1 ?? false,
-            filters['genres']?.$2 ?? [],
-          ),
-          formatFilters: (
-            filters['formats']?.$1 ?? false,
-            filters['formats']?.$2 ?? [],
-          ),
-          countryFilters: (
-            filters['countries']?.$1 ?? false,
-            filters['countries']?.$2 ?? [],
-          ),
+          genresFilters: (filters['genres']?.$1 ?? false, filters['genres']?.$2 ?? []),
+          formatFilters: (filters['formats']?.$1 ?? false, filters['formats']?.$2 ?? []),
+          countryFilters: (filters['countries']?.$1 ?? false, filters['countries']?.$2 ?? []),
           airingStatusFilters: (
             filters['airingStatuses']?.$1 ?? false,
             filters['airingStatuses']?.$2 ?? [],
           ),
-          searchSortOptions: (
-            filters['sortOptions']?.$1 ?? false,
-            filters['sortOptions']?.$2 ?? [],
-          ),
-          searchSortOrder: (
-            filters['sortOrders']?.$1 ?? false,
-            filters['sortOrders']?.$2 ?? [],
-          ),
+          searchSortOptions: (filters['sortOptions']?.$1 ?? false, filters['sortOptions']?.$2 ?? []),
+          searchSortOrder: (filters['sortOrders']?.$1 ?? false, filters['sortOrders']?.$2 ?? []),
         ),
       );
     } catch (e, stackTrace) {
-      _logger.e(
-        "Error getting logged user service filters $e",
-        stackTrace: stackTrace,
-      );
-      handleError(
-        "Error getting logged user service filters",
-        stackTrace: stackTrace,
-      );
+      _logger.e("Error getting logged user service filters $e", stackTrace: stackTrace);
+      handleError("Error getting logged user service filters", stackTrace: stackTrace);
     }
   }
 
@@ -227,8 +192,7 @@ class MangaAdvancedSearchCubit extends Cubit<MangaAdvancedSearchState>
     final int generation = ++_searchRequestGeneration;
     emit(state.copyWith(isSearching: true, searchFailed: false));
     try {
-      List<Manga>
-      searchResults = await _mangaRepository.performMangaAdvancedSearch(
+      List<Manga> searchResults = await _mangaRepository.performMangaAdvancedSearch(
         state.searchQuery,
         state.selectedGenres,
         state.selectedFormat,
@@ -236,16 +200,10 @@ class MangaAdvancedSearchCubit extends Cubit<MangaAdvancedSearchState>
         state.selectedAiringStatus,
         "${state.selectedSearchSortOption.toUpperCase().replaceAll(" ", "_")}_${state.selectedSearchOrder.toUpperCase()}",
         1,
-        state.loggedUser,
+        state.loggedUser
       );
       if (isClosed || generation != _searchRequestGeneration) return;
-      emit(
-        state.copyWith(
-          searchResults: searchResults,
-          isSearching: false,
-          searchFailed: false,
-        ),
-      );
+      emit(state.copyWith(searchResults: searchResults, isSearching: false, searchFailed: false));
     } catch (e, stackTrace) {
       if (isClosed || generation != _searchRequestGeneration) return;
       _logger.w("Advanced search failed: $e", error: e, stackTrace: stackTrace);

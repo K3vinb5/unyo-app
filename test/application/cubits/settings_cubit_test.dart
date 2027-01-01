@@ -88,18 +88,11 @@ void main() {
     refreshToken: 'refresh-token',
   );
 
-  LocalUserModel localUser() => LocalUserModel(
-    id: '',
-    name: 'alice',
-    settings: SettingsModel.empty(),
-    avatarImage: '',
-    bannerImage: '',
-  );
+  LocalUserModel localUser() =>
+      LocalUserModel(id: '', name: 'alice', settings: SettingsModel.empty(), avatarImage: '', bannerImage: '');
 
   setUpAll(() {
-    registerFallbackValue(
-      const NetworkImage('https://example.test/fallback.png'),
-    );
+    registerFallbackValue(const NetworkImage('https://example.test/fallback.png'));
     registerFallbackValue(UserModel.empty());
   });
 
@@ -116,9 +109,7 @@ void main() {
     themeService = MockThemeService();
     colorImageService = MockColorImageService();
     when(() => userRepository.updateUserInfo(any())).thenAnswer((_) async {});
-    when(
-      () => userRepositoryLocal.updateUserInfo(any()),
-    ).thenAnswer((_) async {});
+    when(() => userRepositoryLocal.updateUserInfo(any())).thenAnswer((_) async {});
 
     users = StreamController<User>.broadcast();
     addTearDown(users.close);
@@ -139,25 +130,28 @@ void main() {
   });
 
   group('SettingsCubit.enableUseWallpaperAsThemeColor', () {
-    test('keeps the toggle and falls back to the account colour when there is no '
-        'wallpaper to sample', () async {
-      final ShikimoriUserModel user = shikimoriUser();
-      users.add(user);
-      await pumpEventQueue();
+    test(
+      'keeps the toggle and falls back to the account colour when there is no '
+      'wallpaper to sample',
+      () async {
+        final ShikimoriUserModel user = shikimoriUser();
+        users.add(user);
+        await pumpEventQueue();
 
-      await cubit.enableUseWallpaperAsThemeColor(true);
+        await cubit.enableUseWallpaperAsThemeColor(true);
 
-      verify(
-        () => themeService.updateThemeFromColors(
-          loggedUser: user,
-          useWallpaperAsThemeColor: true,
-          primary: user.settings.themeColor,
-        ),
-      ).called(1);
-      verifyNever(() => colorImageService.getColorsFromPalleteGenerator(any()));
-      // The old code threw a RangeError here and swallowed it as an error effect.
-      expect(cubit.state.effects, isEmpty);
-    });
+        verify(
+          () => themeService.updateThemeFromColors(
+            loggedUser: user,
+            useWallpaperAsThemeColor: true,
+            primary: user.settings.themeColor,
+          ),
+        ).called(1);
+        verifyNever(() => colorImageService.getColorsFromPalleteGenerator(any()));
+        // The old code threw a RangeError here and swallowed it as an error effect.
+        expect(cubit.state.effects, isEmpty);
+      },
+    );
 
     test(
       'keeps the toggle for a MyAnimeList account, which carries no banner',
@@ -175,63 +169,45 @@ void main() {
             primary: user.settings.themeColor,
           ),
         ).called(1);
-        verifyNever(
-          () => colorImageService.getColorsFromPalleteGenerator(any()),
-        );
+        verifyNever(() => colorImageService.getColorsFromPalleteGenerator(any()));
         expect(cubit.state.effects, isEmpty);
       },
     );
   });
 
   group('SettingsCubit settings persistence', () {
-    test(
-      'a MalUserModel setting change is saved through the user repository',
-      () async {
-        users.add(malUser());
-        await pumpEventQueue();
+    test('a MalUserModel setting change is saved through the user repository', () async {
+      users.add(malUser());
+      await pumpEventQueue();
 
-        await cubit.enableOpenSubtitlesIntegration(true);
-        await pumpEventQueue();
+      await cubit.enableOpenSubtitlesIntegration(true);
+      await pumpEventQueue();
 
-        final User saved =
-            verify(
-                  () => userRepository.updateUserInfo(captureAny()),
-                ).captured.single
-                as User;
-        expect(saved, isA<MalUserModel>());
-        expect(saved.settings.enableOpenSubtitlesIntegration, isTrue);
-        verifyNever(() => userRepositoryLocal.updateUserInfo(any()));
-      },
-    );
+      final User saved = verify(() => userRepository.updateUserInfo(captureAny())).captured.single as User;
+      expect(saved, isA<MalUserModel>());
+      expect(saved.settings.enableOpenSubtitlesIntegration, isTrue);
+      verifyNever(() => userRepositoryLocal.updateUserInfo(any()));
+    });
 
-    test(
-      'a LocalUserModel setting change still goes to the local repository',
-      () async {
-        users.add(localUser());
-        await pumpEventQueue();
+    test('a LocalUserModel setting change still goes to the local repository', () async {
+      users.add(localUser());
+      await pumpEventQueue();
 
-        await cubit.enableOpenSubtitlesIntegration(true);
-        await pumpEventQueue();
+      await cubit.enableOpenSubtitlesIntegration(true);
+      await pumpEventQueue();
 
-        final User saved =
-            verify(
-                  () => userRepositoryLocal.updateUserInfo(captureAny()),
-                ).captured.single
-                as User;
-        expect(saved, isA<LocalUserModel>());
-        expect(saved.settings.enableOpenSubtitlesIntegration, isTrue);
-        verifyNever(() => userRepository.updateUserInfo(any()));
-      },
-    );
+      final User saved = verify(() => userRepositoryLocal.updateUserInfo(captureAny())).captured.single as User;
+      expect(saved, isA<LocalUserModel>());
+      expect(saved.settings.enableOpenSubtitlesIntegration, isTrue);
+      verifyNever(() => userRepository.updateUserInfo(any()));
+    });
   });
 
   test('an index.pb repository URL is stored as index.json', () async {
     final StreamController<User> users = StreamController<User>.broadcast();
     addTearDown(users.close);
     when(() => loggedUserNotifier.userStream).thenAnswer((_) => users.stream);
-    when(
-      () => userRepositoryLocal.updateUserInfo(any()),
-    ).thenAnswer((_) async {});
+    when(() => userRepositoryLocal.updateUserInfo(any())).thenAnswer((_) async {});
 
     final SettingsCubit cubit = SettingsCubit(
       userRepository,
@@ -260,20 +236,17 @@ void main() {
     );
 
     cubit.openAniyomiExtensionsDialog();
-    final ExtensionsSettingsDialog dialog =
-        cubit.state.effects.whereType<ShowWidgetDialogEffect>().single.dialog
-            as ExtensionsSettingsDialog;
+    final ExtensionsSettingsDialog dialog = cubit.state.effects
+        .whereType<ShowWidgetDialogEffect>()
+        .single
+        .dialog as ExtensionsSettingsDialog;
     dialog.onSubmitted(<String>[
       'https://github.com/keiyoushi/extensions/raw/repo/index.pb',
       'not-a-url',
     ]);
     await pumpEventQueue();
 
-    final User saved =
-        verify(
-              () => userRepositoryLocal.updateUserInfo(captureAny()),
-            ).captured.single
-            as User;
+    final User saved = verify(() => userRepositoryLocal.updateUserInfo(captureAny())).captured.single as User;
     expect(
       (saved.settings as SettingsModel).aniyomiExtensionsRepositories,
       <String>['https://github.com/keiyoushi/extensions/raw/repo/index.json'],
@@ -281,8 +254,7 @@ void main() {
     expect(
       cubit.state.effects.any(
         (AppEffect effect) =>
-            effect is ShowSnackbarEffect &&
-            effect.titleKey == 'ext_repositories_partial_title',
+            effect is ShowSnackbarEffect && effect.titleKey == 'ext_repositories_partial_title',
       ),
       isTrue,
       reason: 'skipping an invalid entry must be reported',
@@ -293,9 +265,7 @@ void main() {
     final StreamController<User> users = StreamController<User>.broadcast();
     addTearDown(users.close);
     when(() => loggedUserNotifier.userStream).thenAnswer((_) => users.stream);
-    when(
-      () => userRepositoryLocal.updateUserInfo(any()),
-    ).thenAnswer((_) async {});
+    when(() => userRepositoryLocal.updateUserInfo(any())).thenAnswer((_) async {});
     final SettingsCubit cubit = SettingsCubit(
       userRepository,
       userRepositoryLocal,
@@ -323,102 +293,83 @@ void main() {
     );
 
     cubit.openTachiyomiExtensionsDialog();
-    final ExtensionsSettingsDialog dialog =
-        cubit.state.effects.whereType<ShowWidgetDialogEffect>().single.dialog
-            as ExtensionsSettingsDialog;
+    final ExtensionsSettingsDialog dialog = cubit.state.effects
+        .whereType<ShowWidgetDialogEffect>()
+        .single
+        .dialog as ExtensionsSettingsDialog;
     dialog.onSubmitted(<String>[
       'https://github.com/keiyoushi/extensions/raw/repo/index.pb',
       'https://github.com/keiyoushi/extensions/raw/repo/index.json',
     ]);
     await pumpEventQueue();
 
-    final User saved =
-        verify(
-              () => userRepositoryLocal.updateUserInfo(captureAny()),
-            ).captured.single
-            as User;
+    final User saved = verify(() => userRepositoryLocal.updateUserInfo(captureAny())).captured.single as User;
     expect(
       (saved.settings as SettingsModel).tachiyomiExtensionsRepositories,
       <String>['https://github.com/keiyoushi/extensions/raw/repo/index.json'],
     );
     expect(
-      cubit.state.effects.any(
-        (AppEffect effect) => effect is ShowSnackbarEffect,
-      ),
+      cubit.state.effects.any((AppEffect effect) => effect is ShowSnackbarEffect),
       isFalse,
       reason: 'duplicates are not invalid entries',
     );
   });
 
-  test(
-    'repository dialog keeps the old list and errors when nothing is valid',
-    () async {
-      final StreamController<User> users = StreamController<User>.broadcast();
-      addTearDown(users.close);
-      when(() => loggedUserNotifier.userStream).thenAnswer((_) => users.stream);
-      when(
-        () => userRepositoryLocal.updateUserInfo(any()),
-      ).thenAnswer((_) async {});
-      final SettingsModel original = SettingsModel.empty().copyWith(
-        aniyomiExtensionsRepositories: <String>[
-          'https://example.test/keep/index.json',
-        ],
-      );
-      final SettingsCubit cubit = SettingsCubit(
-        userRepository,
-        userRepositoryLocal,
-        loggedUserNotifier,
-        reloadNotifier,
-        themeService,
-        colorImageService,
-      );
-      addTearDown(cubit.close);
-      users.add(
-        LocalUserModel(
-          id: '1',
-          name: 'local',
-          settings: original,
-          avatarImage: '',
-          bannerImage: '',
-        ),
-      );
-      await pumpEventQueue();
-      ScreenUtil.configure(
-        data: const MediaQueryData(size: Size(1920, 1080)),
-        designSize: const Size(1920, 1080),
-        splitScreenMode: false,
-        minTextAdapt: false,
-      );
+  test('repository dialog keeps the old list and errors when nothing is valid', () async {
+    final StreamController<User> users = StreamController<User>.broadcast();
+    addTearDown(users.close);
+    when(() => loggedUserNotifier.userStream).thenAnswer((_) => users.stream);
+    when(() => userRepositoryLocal.updateUserInfo(any())).thenAnswer((_) async {});
+    final SettingsModel original = SettingsModel.empty().copyWith(
+      aniyomiExtensionsRepositories: <String>['https://example.test/keep/index.json'],
+    );
+    final SettingsCubit cubit = SettingsCubit(
+      userRepository,
+      userRepositoryLocal,
+      loggedUserNotifier,
+      reloadNotifier,
+      themeService,
+      colorImageService,
+    );
+    addTearDown(cubit.close);
+    users.add(
+      LocalUserModel(
+        id: '1',
+        name: 'local',
+        settings: original,
+        avatarImage: '',
+        bannerImage: '',
+      ),
+    );
+    await pumpEventQueue();
+    ScreenUtil.configure(
+      data: const MediaQueryData(size: Size(1920, 1080)),
+      designSize: const Size(1920, 1080),
+      splitScreenMode: false,
+      minTextAdapt: false,
+    );
 
-      cubit.openAniyomiExtensionsDialog();
-      final ExtensionsSettingsDialog dialog =
-          cubit.state.effects.whereType<ShowWidgetDialogEffect>().single.dialog
-              as ExtensionsSettingsDialog;
-      dialog.onSubmitted(<String>[
-        'not-a-url',
-        'http://insecure.test/index.json',
-      ]);
-      await pumpEventQueue();
+    cubit.openAniyomiExtensionsDialog();
+    final ExtensionsSettingsDialog dialog = cubit.state.effects
+        .whereType<ShowWidgetDialogEffect>()
+        .single
+        .dialog as ExtensionsSettingsDialog;
+    dialog.onSubmitted(<String>['not-a-url', 'http://insecure.test/index.json']);
+    await pumpEventQueue();
 
-      verifyNever(() => userRepositoryLocal.updateUserInfo(any()));
-      expect(
-        (cubit.state.loggedUser.settings as SettingsModel)
-            .aniyomiExtensionsRepositories,
-        original.aniyomiExtensionsRepositories,
-      );
-      final List<ShowSnackbarEffect> banners = cubit.state.effects
-          .whereType<ShowSnackbarEffect>()
-          .toList();
-      expect(
-        banners.any(
-          (ShowSnackbarEffect effect) =>
-              effect.titleKey == 'ext_repositories_invalid_title' &&
-              effect.messageKey == 'ext_repositories_invalid_message',
-        ),
-        isTrue,
-      );
-    },
-  );
+    verifyNever(() => userRepositoryLocal.updateUserInfo(any()));
+    expect((cubit.state.loggedUser.settings as SettingsModel).aniyomiExtensionsRepositories,
+        original.aniyomiExtensionsRepositories);
+    final List<ShowSnackbarEffect> banners = cubit.state.effects.whereType<ShowSnackbarEffect>().toList();
+    expect(
+      banners.any(
+        (ShowSnackbarEffect effect) =>
+            effect.titleKey == 'ext_repositories_invalid_title' &&
+            effect.messageKey == 'ext_repositories_invalid_message',
+      ),
+      isTrue,
+    );
+  });
 
   group('SettingsCubit metadata service switch (review item 11)', () {
     Future<void> switchAndBack(User user, String label) async {
@@ -426,47 +377,21 @@ void main() {
       await pumpEventQueue();
 
       await cubit.updateMediaMetadataService('Mal');
-      final User afterMal =
-          verify(
-                () => userRepository.updateUserInfo(captureAny()),
-              ).captured.single
-              as User;
-      expect(
-        afterMal.settings.metadataService,
-        Service.mal,
-        reason: '$label account keeps the MAL setting',
-      );
-      expect(
-        cacheScope.revision,
-        1,
-        reason: 'switching to MAL scopes out the cached pages',
-      );
-      verify(
-        () => reloadNotifier.emitReload(ReloadType.newMetadataService),
-      ).called(1);
+      final User afterMal = verify(() => userRepository.updateUserInfo(captureAny())).captured.single as User;
+      expect(afterMal.settings.metadataService, Service.mal, reason: '$label account keeps the MAL setting');
+      expect(cacheScope.revision, 1, reason: 'switching to MAL scopes out the cached pages');
+      verify(() => reloadNotifier.emitReload(ReloadType.newMetadataService)).called(1);
 
       await cubit.updateMediaMetadataService('Anilist');
-      final List<User> saved = verify(
-        () => userRepository.updateUserInfo(captureAny()),
-      ).captured.cast<User>();
-      expect(
-        saved.last.settings.metadataService,
-        Service.anilist,
-        reason: '$label account switches back cleanly',
-      );
+      final List<User> saved = verify(() => userRepository.updateUserInfo(captureAny())).captured.cast<User>();
+      expect(saved.last.settings.metadataService, Service.anilist, reason: '$label account switches back cleanly');
       expect(
         saved.last.settings.userService,
         user.settings.userService,
         reason: 'the user provider must not change with the metadata service',
       );
-      expect(
-        cacheScope.revision,
-        2,
-        reason: 'switching back refreshes the cached pages again',
-      );
-      verify(
-        () => reloadNotifier.emitReload(ReloadType.newMetadataService),
-      ).called(1);
+      expect(cacheScope.revision, 2, reason: 'switching back refreshes the cached pages again');
+      verify(() => reloadNotifier.emitReload(ReloadType.newMetadataService)).called(1);
     }
 
     test('AniList account switches metadata to MAL and back', () async {

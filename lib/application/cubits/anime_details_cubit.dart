@@ -74,8 +74,7 @@ String logTitleFor(Title title) {
   return title.nativeTitle;
 }
 
-class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
-    with EffectMixin<AnimeDetailsState> {
+class AnimeDetailsCubit extends Cubit<AnimeDetailsState> with EffectMixin<AnimeDetailsState> {
   // Repositories
   final AnimeRepository _animeRepository;
   final EpisodeRepository _episodeRepository;
@@ -171,10 +170,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
   }
 
   @override
-  AnimeDetailsState copyStateWithEffects(
-    AnimeDetailsState state,
-    List<AppEffect> effects,
-  ) {
+  AnimeDetailsState copyStateWithEffects(AnimeDetailsState state, List<AppEffect> effects) {
     return state.copyWith(effects: effects);
   }
 
@@ -191,24 +187,19 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
   Logger get logger => _logger;
 
   void _init() {
-    _loggedUserSubscription = _loggedUserNotifier.userStream.listen((
-      loggedUser,
-    ) {
+    _loggedUserSubscription = _loggedUserNotifier.userStream.listen((loggedUser) {
       emit(state.copyWith(loggedUser: loggedUser));
       if (!state.userLoaded) {
         _getAnimeBanners(loggedUser);
         emit(state.copyWith(userLoaded: true));
       }
     });
-    _selectedAnimeSubscription = _selectedAnimeNotifier.animeStream.listen((
-      anime,
-    ) {
+    _selectedAnimeSubscription = _selectedAnimeNotifier.animeStream.listen((anime) {
       _handleSelectedAnimeChanged(anime);
     });
-    _selectedMediaListSubscription = _selectedMediaListNotifier.mediaListStream
-        .listen((mediaList) {
-          emit(state.copyWith(selectedMediaList: mediaList));
-        });
+    _selectedMediaListSubscription = _selectedMediaListNotifier.mediaListStream.listen((mediaList) {
+      emit(state.copyWith(selectedMediaList: mediaList));
+    });
     _reloadSubscription = _reloadNotifier.reloadStream.listen((reloadType) {
       if (reloadType == ReloadType.videoMediaListEntryUpdated) {
         // Show what the player saved first: the reload below may fail, and an
@@ -216,38 +207,18 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
         if (_mediaListEntryNotifier.currentEntryRead) {
           _emitMediaListEntry(_mediaListEntryNotifier.currentMediaListEntry);
         }
-        _logger.i(
-          "Reloading Anime Details due to video media list entry update",
-        );
-        _getUserMediaListEntry(
-          state.loggedUser,
-          state.selectedAnime,
-          ignoreCache: true,
-        );
+        _logger.i("Reloading Anime Details due to video media list entry update");
+        _getUserMediaListEntry(state.loggedUser, state.selectedAnime, ignoreCache: true);
       }
       if (reloadType == ReloadType.animeMediaListEntryUpdated) {
-        _logger.i(
-          "Reloading Anime Details due to anime media list entry update",
-        );
-        _getUserMediaListEntry(
-          state.loggedUser,
-          state.selectedAnime,
-          ignoreCache: true,
-        );
+        _logger.i("Reloading Anime Details due to anime media list entry update");
+        _getUserMediaListEntry(state.loggedUser, state.selectedAnime, ignoreCache: true);
       }
       if (reloadType == ReloadType.newEpisodeService) {
         _logger.i("Reloading Anime Details due to new episode service");
         if (state.selectedAnime.id != 0) {
-          _getEpisodesDetails(
-            state.loggedUser,
-            state.selectedAnime,
-            ignoreCache: true,
-          );
-          _getAlternativeImage(
-            state.loggedUser,
-            state.selectedAnime,
-            ignoreCache: true,
-          );
+          _getEpisodesDetails(state.loggedUser, state.selectedAnime, ignoreCache: true);
+          _getAlternativeImage(state.loggedUser, state.selectedAnime, ignoreCache: true);
         }
       }
       if (reloadType == ReloadType.installedExtensionsChanged) {
@@ -285,25 +256,20 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
     // as its rows (the no-AniZip-id path settles the gate without ever
     // replacing them).
     _entryReadSucceeded = false;
-    emit(
-      state.copyWith(
-        selectedAnime: anime,
-        selectedExtension: null,
-        extensionAnimeResults: [],
-        selectedAnimeResultIndex: 0,
-        extensionEpisodeResults: [],
-        extensionVideoResults: [],
-        animeServerDialogReady: false,
-        episodesInfo: const <EpisodeInfo>[],
-        episodesLoaded: false,
-        mediaListEntry: MediaListEntryModel.empty(),
-        newMediaListEntry: MediaListEntryModel.empty(),
-      ),
-    );
-    _mediaListEntryNotifier.updateSelectedMediaListEntry(
-      MediaListEntryModel.empty(),
-      entryRead: false,
-    );
+    emit(state.copyWith(
+      selectedAnime: anime,
+      selectedExtension: null,
+      extensionAnimeResults: [],
+      selectedAnimeResultIndex: 0,
+      extensionEpisodeResults: [],
+      extensionVideoResults: [],
+      animeServerDialogReady: false,
+      episodesInfo: const <EpisodeInfo>[],
+      episodesLoaded: false,
+      mediaListEntry: MediaListEntryModel.empty(),
+      newMediaListEntry: MediaListEntryModel.empty(),
+    ));
+    _mediaListEntryNotifier.updateSelectedMediaListEntry(MediaListEntryModel.empty(), entryRead: false);
     _getAnimeDetails(state.loggedUser, anime);
     _getEpisodesDetails(state.loggedUser, anime);
     _resolveExtensionForSwitchedAnime(anime, previousExtension);
@@ -312,19 +278,14 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
   /// Resolves the extension of [anime] after a title switch: the saved mapping
   /// wins, otherwise the extension the page was already using is carried over.
   /// With neither, the page stays silent — only an episode tap warns.
-  Future<void> _resolveExtensionForSwitchedAnime(
-    Anime anime,
-    Extension? previousExtension,
-  ) async {
+  Future<void> _resolveExtensionForSwitchedAnime(Anime anime, Extension? previousExtension) async {
     if (state.installedExtensions.isEmpty) {
       // `_loadInstalledExtensions` resolves the then-selected anime once it lands,
       // so resolving here would only fetch twice. Remember that the pending
       // resolution comes from a switch, so the load callback stays silent.
       _deferredSwitchPreviousExtension = previousExtension;
       _hasDeferredSwitch = true;
-      _logger.d(
-        "Extensions are not loaded yet, leaving the resolution of anime ${anime.id} to the initial load.",
-      );
+      _logger.d("Extensions are not loaded yet, leaving the resolution of anime ${anime.id} to the initial load.");
       return;
     }
     final Extension? carriedExtension = ExtensionIdentity.resolveChoice(
@@ -350,46 +311,30 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
     _selectedMediaListNotifier.updateSelectedMediaList(mediaList);
   }
 
-  void navigateToAnimeAdvancedSearchScreenWithFilters(
-    BuildContext context,
-    String newAnimeGenre,
-  ) {
+  void navigateToAnimeAdvancedSearchScreenWithFilters(BuildContext context, String newAnimeGenre) {
     _logger.i("Navigating to Anime Advanced Search Filters");
     bool hasAnimeSearchInStack = AutoRouter.of(
       context,
     ).stackData.any((route) => route.name == "AnimeAdvancedSearchRoute");
     if (hasAnimeSearchInStack) {
-      _selectedAnimeAdvancedSearchGenresFilters.updateSelectedAnimeGenre(
-        newAnimeGenre,
-      );
+      _selectedAnimeAdvancedSearchGenresFilters.updateSelectedAnimeGenre(newAnimeGenre);
       popRouteEffect(context);
     } else {
-      _selectedAnimeAdvancedSearchGenresFilters.updateSelectedAnimeGenre(
-        newAnimeGenre,
-      );
+      _selectedAnimeAdvancedSearchGenresFilters.updateSelectedAnimeGenre(newAnimeGenre);
       pushRouteEffect(path: "/animesearch");
     }
   }
 
-  Future<void> navigateToVideoPlayer(
-    ext.Video selectedVideo,
-    int episodeIndex,
-    int videoIndex,
-  ) async {
-    _logger.i(
-      "Navigating to Video Player with selected video from ${state.selectedExtension?.name}",
-    );
-    _mediaListEntryNotifier.updateSelectedMediaListEntry(
-      state.mediaListEntry,
-      entryRead: _entryReadSucceeded,
-    );
+  Future<void> navigateToVideoPlayer(ext.Video selectedVideo, int episodeIndex, int videoIndex) async {
+    _logger.i("Navigating to Video Player with selected video from ${state.selectedExtension?.name}");
+    _mediaListEntryNotifier.updateSelectedMediaListEntry(state.mediaListEntry, entryRead: _entryReadSucceeded);
     _videoInfoNotifier.updateVideoInfo(
-      VideoInfoModel(
-        currentVideo: selectedVideo,
-        alternativeVideos: state.extensionVideoResults,
-        videoIndex: videoIndex,
-        playlistIndex: episodeIndex,
-      ),
+        VideoInfoModel(
+          currentVideo: selectedVideo,
+          alternativeVideos: state.extensionVideoResults,
+          videoIndex: videoIndex,
+          playlistIndex: episodeIndex,
+       )
     );
     pushRouteEffect(path: "/video");
   }
@@ -402,9 +347,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
     if (selectedExtension != null) {
       await _selectAnimeExtension(selectedExtension);
     } else {
-      _logger.w(
-        "Selected extension $selectedAnimeExtensionName not found among installed extensions.",
-      );
+      _logger.w("Selected extension $selectedAnimeExtensionName not found among installed extensions.");
       showSnackBarEffect(
         'error_extension_not_found',
         messageKey: 'error_extension_not_installed',
@@ -413,10 +356,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
     }
   }
 
-  Future<void> _selectAnimeExtension(
-    Extension selectedExtension, {
-    bool persist = true,
-  }) async {
+  Future<void> _selectAnimeExtension(Extension selectedExtension, {bool persist = true}) async {
     emit(state.copyWith(selectedExtension: selectedExtension));
     _selectedExtensionNotifier.updateSelectedExtension(selectedExtension);
     final User loggedUser = state.loggedUser;
@@ -446,19 +386,11 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
               selectedExtension,
             );
           case MalUserModel malUserModel:
-            await _persistAnimeExtension(
-              malUserModel,
-              malUserModel.settings as SettingsModel,
-              keys,
-              selectedExtension,
-            );
+            await _persistAnimeExtension(malUserModel, malUserModel.settings as SettingsModel, keys, selectedExtension);
           case LocalUserModel _:
         }
       } catch (e, stackTrace) {
-        _logger.w(
-          "Failed to persist the selected extension: $e",
-          stackTrace: stackTrace,
-        );
+        _logger.w("Failed to persist the selected extension: $e", stackTrace: stackTrace);
       }
     }
     if (isClosed || state.selectedAnime.id != selectedAnime.id) return;
@@ -472,8 +404,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
     Extension selectedExtension,
   ) async {
     try {
-      final Map<String, Extension> mediaExtensionsConfigUpdated =
-          Map.from(userSettings.mediaExtensionConfigs);
+      final Map<String, Extension> mediaExtensionsConfigUpdated = Map.from(userSettings.mediaExtensionConfigs);
       for (final String key in keys) {
         mediaExtensionsConfigUpdated[key] = selectedExtension;
       }
@@ -481,34 +412,25 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
         case AnilistUserModel anilistUserModel:
           await _userRepository.updateUserInfo(
             anilistUserModel.copyWith(
-              settings: userSettings.copyWith(
-                mediaExtensionConfigs: mediaExtensionsConfigUpdated,
-              ),
+              settings: userSettings.copyWith(mediaExtensionConfigs: mediaExtensionsConfigUpdated),
             ),
           );
         case ShikimoriUserModel shikimoriUserModel:
           await _userRepository.updateUserInfo(
             shikimoriUserModel.copyWith(
-              settings: userSettings.copyWith(
-                mediaExtensionConfigs: mediaExtensionsConfigUpdated,
-              ),
+              settings: userSettings.copyWith(mediaExtensionConfigs: mediaExtensionsConfigUpdated),
             ),
           );
         case MalUserModel malUserModel:
           await _userRepository.updateUserInfo(
             malUserModel.copyWith(
-              settings: userSettings.copyWith(
-                mediaExtensionConfigs: mediaExtensionsConfigUpdated,
-              ),
+              settings: userSettings.copyWith(mediaExtensionConfigs: mediaExtensionsConfigUpdated),
             ),
           );
         case LocalUserModel _:
       }
     } catch (e, stackTrace) {
-      _logger.w(
-        "Failed to persist the selected extension: $e",
-        stackTrace: stackTrace,
-      );
+      _logger.w("Failed to persist the selected extension: $e", stackTrace: stackTrace);
     }
   }
 
@@ -520,10 +442,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
     showWidgetDialogEffect(dialog: CharacterDialog(character: character));
   }
 
-  Future<void> openAnimeServerSelectionDrawer(
-    BuildContext context,
-    int episodeNumber,
-  ) async {
+  Future<void> openAnimeServerSelectionDrawer(BuildContext context, int episodeNumber) async {
     if (state.animeServerDialogLoading) return;
     // Nothing to pick from: point at the Extensions tab instead of asking for a
     // selection the dropdown cannot offer.
@@ -546,11 +465,8 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
       );
       return;
     }
-    if (state.extensionAnimeResults.isEmpty ||
-        state.selectedAnimeResultIndex >= state.extensionAnimeResults.length) {
-      _logger.w(
-        "Cannot open server selection: no extension anime results available.",
-      );
+    if (state.extensionAnimeResults.isEmpty || state.selectedAnimeResultIndex >= state.extensionAnimeResults.length) {
+      _logger.w("Cannot open server selection: no extension anime results available.");
       showSnackBarEffect(
         'error_extension_error_title',
         titleArgs: <String, String>{'extension': selectedExtension.name},
@@ -561,13 +477,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
     }
     // The loading flag is only held while this method is processing, every exit
     // path (including the drawer callback failing) has to release it.
-    emit(
-      state.copyWith(
-        animeServerDialogReady: false,
-        animeServerDialogLoading: true,
-        extensionVideoResults: [],
-      ),
-    );
+    emit(state.copyWith(animeServerDialogReady: false, animeServerDialogLoading: true, extensionVideoResults: []));
     try {
       // TODO - You may not want to select the found index (selectedAnimeResultIndex) on extensionAnimeResults
       bool canOpenDrawer = await _getEpisodesFromSelectedExtension(
@@ -583,63 +493,50 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
         episodeNumber,
       );
       if (resolvedEpisodeIndex < 0) {
-        _logger.w(
-          "Episode $episodeNumber is not part of the extension episode results.",
-        );
+        _logger.w("Episode $episodeNumber is not part of the extension episode results.");
         showSnackBarEffect(
           'error_extension_error_title',
           titleArgs: <String, String>{'extension': selectedExtension.name},
           messageKey: 'error_only_n_episodes_found',
-          messageArgs: <String, String>{
-            'count': '${state.extensionEpisodeResults.length}',
-          },
+          messageArgs: <String, String>{'count': '${state.extensionEpisodeResults.length}'},
           contentType: ContentType.warning,
         );
         return;
       }
       showDrawerDialogEffect(
-        drawerDialog: AnimeServerSelectionDrawer(
-          cubit: this,
-          episodeIndex: resolvedEpisodeIndex,
-          onOpen: () async {
-            try {
-              if (resolvedEpisodeIndex >=
-                  state.extensionEpisodeResults.length) {
-                _logger.w(
-                  "Episode index $resolvedEpisodeIndex is out of bounds for extension episode results.",
+          drawerDialog: AnimeServerSelectionDrawer(
+            cubit: this,
+            episodeIndex: resolvedEpisodeIndex,
+            onOpen: () async {
+              try {
+                if (resolvedEpisodeIndex >= state.extensionEpisodeResults.length) {
+                  _logger.w("Episode index $resolvedEpisodeIndex is out of bounds for extension episode results.");
+                  showSnackBarEffect(
+                    'error_extension_error_title',
+                    titleArgs: <String, String>{'extension': '${state.selectedExtension?.name}'},
+                    messageKey: 'error_only_n_episodes_found',
+                    messageArgs: <String, String>{'count': '${state.extensionEpisodeResults.length}'},
+                    contentType: ContentType.warning,
+                  );
+                  return false;
+                }
+                bool shouldKeepDialog = await _getVideosFromSelectedExtension(
+                  state.selectedExtension,
+                  state.extensionEpisodeResults[resolvedEpisodeIndex],
                 );
-                showSnackBarEffect(
-                  'error_extension_error_title',
-                  titleArgs: <String, String>{
-                    'extension': '${state.selectedExtension?.name}',
-                  },
-                  messageKey: 'error_only_n_episodes_found',
-                  messageArgs: <String, String>{
-                    'count': '${state.extensionEpisodeResults.length}',
-                  },
-                  contentType: ContentType.warning,
-                );
-                return false;
+                if (!shouldKeepDialog) {
+                  if (!isClosed) emit(state.copyWith(animeServerDialogReady: false));
+                  return false;
+                }
+                if (!isClosed) emit(state.copyWith(animeServerDialogReady: true));
+                return true;
+              } finally {
+                if (!isClosed) emit(state.copyWith(animeServerDialogLoading: false));
               }
-              bool shouldKeepDialog = await _getVideosFromSelectedExtension(
-                state.selectedExtension,
-                state.extensionEpisodeResults[resolvedEpisodeIndex],
-              );
-              if (!shouldKeepDialog) {
-                if (!isClosed)
-                  emit(state.copyWith(animeServerDialogReady: false));
-                return false;
-              }
-              if (!isClosed) emit(state.copyWith(animeServerDialogReady: true));
-              return true;
-            } finally {
-              if (!isClosed)
-                emit(state.copyWith(animeServerDialogLoading: false));
-            }
-          },
-        ),
-        backgroundColor: Colors.black.withValues(alpha: 0.55),
-        startPosition: AxisDirection.down,
+            },
+          ),
+          backgroundColor: Colors.black.withValues(alpha: 0.55),
+          startPosition: AxisDirection.down
       );
     } finally {
       if (!isClosed) emit(state.copyWith(animeServerDialogLoading: false));
@@ -648,9 +545,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
 
   Future<void> updateMediaListEntry(BuildContext context) async {
     if (!await _ensureEntryReadForSave()) {
-      _logger.w(
-        "Refusing to save the list entry before it was read successfully",
-      );
+      _logger.w("Refusing to save the list entry before it was read successfully");
       showSnackBarEffect(
         'error_list_not_updated',
         messageKey: 'error_generic_message',
@@ -673,22 +568,19 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
       ),
     );
     if (savedProgress != desiredMediaListEntry.progress) {
-      desiredMediaListEntry = (desiredMediaListEntry as MediaListEntryModel)
-          .copyWith(progress: savedProgress);
+      desiredMediaListEntry = (desiredMediaListEntry as MediaListEntryModel).copyWith(progress: savedProgress);
     }
     try {
       _logger.i("Updating Media List Entry to $desiredMediaListEntry");
-      final MediaListEntry savedEntry = await _animeRepository
-          .updateMediaListEntry(
-            desiredMediaListEntry,
-            savedAnime,
-            state.loggedUser,
-            previousStatus: previousStatus,
-          );
+      final MediaListEntry savedEntry = await _animeRepository.updateMediaListEntry(
+        desiredMediaListEntry,
+        savedAnime,
+        state.loggedUser,
+        previousStatus: previousStatus,
+      );
       // The provider now holds this entry. Keep it even if the reload below
       // fails, so the next save is compared against what is really stored.
-      if (!isClosed && state.selectedAnime.id == savedAnime.id)
-        _emitMediaListEntry(savedEntry);
+      if (!isClosed && state.selectedAnime.id == savedAnime.id) _emitMediaListEntry(savedEntry);
       _reloadNotifier.emitReload(ReloadType.animeMediaListEntryUpdated);
       // Home renders the user's current list (and its progress), so *every*
       // successful write has to reload it — a new entry, a status change and a
@@ -697,28 +589,19 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
       _reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated);
     } on MediaLinkUnresolvedException catch (e, stackTrace) {
       // Writing to a guessed id would corrupt another entry: nothing was sent.
-      _logger.w(
-        "Skipped the list update, no verified user-provider entry: $e",
-        stackTrace: stackTrace,
-      );
+      _logger.w("Skipped the list update, no verified user-provider entry: $e", stackTrace: stackTrace);
       showSnackBarEffect(
         'error_list_not_updated',
         messageKey: 'error_entry_not_matched_account',
         messageArgs: <String, String>{
-          'service': TextUtils.capitalize(
-            state.loggedUser.settings.userService.name,
-          ),
+          'service': TextUtils.capitalize(state.loggedUser.settings.userService.name),
         },
         contentType: ContentType.warning,
       );
       // Keep the editor open: nothing was written, so closing it would imply a save.
       return;
     } on HttpServerException catch (e, stackTrace) {
-      handleError(
-        "Error updating Anime Entry:",
-        responseBody: e.message,
-        stackTrace: stackTrace,
-      );
+      handleError("Error updating Anime Entry:", responseBody: e.message, stackTrace: stackTrace);
       return;
     } catch (e, stackTrace) {
       handleError("Error updating Anime Entry: $e", stackTrace: stackTrace);
@@ -746,26 +629,18 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
       );
       if (isClosed || state.selectedAnime.id != requestedAnime.id) return false;
       _entryReadSucceeded = true;
-      emit(
-        state.copyWith(
-          mediaListEntry: read,
-          newMediaListEntry: _mergeDraftOntoEntry(
-            current: read,
-            draft: state.newMediaListEntry,
-            baseline: state.mediaListEntry,
-          ),
+      emit(state.copyWith(
+        mediaListEntry: read,
+        newMediaListEntry: _mergeDraftOntoEntry(
+          current: read,
+          draft: state.newMediaListEntry,
+          baseline: state.mediaListEntry,
         ),
-      );
-      _mediaListEntryNotifier.updateSelectedMediaListEntry(
-        read,
-        entryRead: true,
-      );
+      ));
+      _mediaListEntryNotifier.updateSelectedMediaListEntry(read, entryRead: true);
       return true;
     } catch (e, stackTrace) {
-      _logger.w(
-        "Retried list entry read before save failed: $e",
-        stackTrace: stackTrace,
-      );
+      _logger.w("Retried list entry read before save failed: $e", stackTrace: stackTrace);
       return false;
     }
   }
@@ -789,97 +664,71 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
             startedAt: current.startedAt,
             completedAt: current.completedAt,
           );
-    if (draft.progress != baseline.progress)
-      merged = merged.copyWith(progress: draft.progress);
+    if (draft.progress != baseline.progress) merged = merged.copyWith(progress: draft.progress);
     if (draft.progressVolumes != baseline.progressVolumes) {
       merged = merged.copyWith(progressVolumes: draft.progressVolumes);
     }
-    if (draft.score != baseline.score)
-      merged = merged.copyWith(score: draft.score);
-    if (draft.repeat != baseline.repeat)
-      merged = merged.copyWith(repeat: draft.repeat);
+    if (draft.score != baseline.score) merged = merged.copyWith(score: draft.score);
+    if (draft.repeat != baseline.repeat) merged = merged.copyWith(repeat: draft.repeat);
     if (_normalizedStatus(draft.status) != _normalizedStatus(baseline.status)) {
       merged = merged.copyWith(status: draft.status);
     }
-    if (!const ListEquality<String>().equals(
-      draft.startedAt,
-      baseline.startedAt,
-    )) {
+    if (!const ListEquality<String>().equals(draft.startedAt, baseline.startedAt)) {
       merged = merged.copyWith(startedAt: draft.startedAt);
     }
-    if (!const ListEquality<String>().equals(
-      draft.completedAt,
-      baseline.completedAt,
-    )) {
+    if (!const ListEquality<String>().equals(draft.completedAt, baseline.completedAt)) {
       merged = merged.copyWith(completedAt: draft.completedAt);
     }
     return merged;
   }
 
-  String _normalizedStatus(String status) =>
-      status.toUpperCase().replaceAll(' ', '_');
+  String _normalizedStatus(String status) => status.toUpperCase().replaceAll(' ', '_');
 
   Future<void> updateMediaListEntryStatus(String? newStatus) async {
     if (newStatus == null) return;
     try {
-      MediaListEntry updatedMediaListEntry =
-          (state.newMediaListEntry as MediaListEntryModel).copyWith(
-            status: newStatus,
-          );
+      MediaListEntry updatedMediaListEntry = (state.newMediaListEntry as MediaListEntryModel).copyWith(
+        status: newStatus,
+      );
       emit(state.copyWith(newMediaListEntry: updatedMediaListEntry));
     } catch (e, stackTrace) {
-      handleError(
-        "Error updating Anime Entry status: $e",
-        stackTrace: stackTrace,
-      );
+      handleError("Error updating Anime Entry status: $e", stackTrace: stackTrace);
     }
   }
 
   Future<void> updateMediaListEntryProgress(int? newProgress) async {
     if (newProgress == null) return;
     try {
-      MediaListEntry updatedMediaListEntry =
-          (state.newMediaListEntry as MediaListEntryModel).copyWith(
-            progress: newProgress,
-          );
+      MediaListEntry updatedMediaListEntry = (state.newMediaListEntry as MediaListEntryModel).copyWith(
+        progress: newProgress,
+      );
       emit(state.copyWith(newMediaListEntry: updatedMediaListEntry));
     } catch (e, stackTrace) {
-      handleError(
-        "Error updating Anime Entry progress: $e",
-        stackTrace: stackTrace,
-      );
+      handleError("Error updating Anime Entry progress: $e", stackTrace: stackTrace);
     }
   }
 
   Future<void> updateMediaListEntryScore(double? newScore) async {
     if (newScore == null) return;
     try {
-      MediaListEntry updatedMediaListEntry =
-          (state.newMediaListEntry as MediaListEntryModel).copyWith(
-            score: newScore,
-          );
+      MediaListEntry updatedMediaListEntry = (state.newMediaListEntry as MediaListEntryModel).copyWith(
+        score: newScore,
+      );
       emit(state.copyWith(newMediaListEntry: updatedMediaListEntry));
     } catch (e, stackTrace) {
-      handleError(
-        "Error updating Anime Entry score: $e",
-        stackTrace: stackTrace,
-      );
+      handleError("Error updating Anime Entry score: $e", stackTrace: stackTrace);
     }
   }
 
   Future<void> updateMediaListEntryRepeat(int? newRepeat) async {
     if (newRepeat == null) return;
     try {
-      MediaListEntry updatedMediaListEntry =
-          (state.newMediaListEntry as MediaListEntryModel).copyWith(
-            repeat: newRepeat,
-          );
+      MediaListEntry updatedMediaListEntry = (state.newMediaListEntry as MediaListEntryModel).copyWith(
+        repeat: newRepeat,
+      );
       emit(state.copyWith(newMediaListEntry: updatedMediaListEntry));
     } catch (e, stackTrace) {
-      handleError(
-        "Error updating Anime Entry repeat: $e",
-        stackTrace: stackTrace,
-      );
+      handleError("Error updating Anime Entry repeat: $e", stackTrace: stackTrace);
     }
   }
 
@@ -891,20 +740,16 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
     );
     if (selectedDateTime == null) return;
     try {
-      MediaListEntry updatedMediaListEntry =
-          (state.newMediaListEntry as MediaListEntryModel).copyWith(
-            startedAt: [
-              selectedDateTime.day.toString(),
-              selectedDateTime.month.toString(),
-              selectedDateTime.year.toString(),
-            ],
-          );
+      MediaListEntry updatedMediaListEntry = (state.newMediaListEntry as MediaListEntryModel).copyWith(
+        startedAt: [
+          selectedDateTime.day.toString(),
+          selectedDateTime.month.toString(),
+          selectedDateTime.year.toString(),
+        ],
+      );
       emit(state.copyWith(newMediaListEntry: updatedMediaListEntry));
     } catch (e, stackTrace) {
-      handleError(
-        "Error updating Anime Entry started at: $e",
-        stackTrace: stackTrace,
-      );
+      handleError("Error updating Anime Entry started at: $e", stackTrace: stackTrace);
     }
   }
 
@@ -916,33 +761,23 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
     );
     if (selectedDateTime == null) return;
     try {
-      MediaListEntry updatedMediaListEntry =
-          (state.newMediaListEntry as MediaListEntryModel).copyWith(
-            completedAt: [
-              selectedDateTime.day.toString(),
-              selectedDateTime.month.toString(),
-              selectedDateTime.year.toString(),
-            ],
-          );
+      MediaListEntry updatedMediaListEntry = (state.newMediaListEntry as MediaListEntryModel).copyWith(
+        completedAt: [
+          selectedDateTime.day.toString(),
+          selectedDateTime.month.toString(),
+          selectedDateTime.year.toString(),
+        ],
+      );
       emit(state.copyWith(newMediaListEntry: updatedMediaListEntry));
     } catch (e, stackTrace) {
-      handleError(
-        "Error updating Anime Entry completed at: $e",
-        stackTrace: stackTrace,
-      );
+      handleError("Error updating Anime Entry completed at: $e", stackTrace: stackTrace);
     }
   }
 
-  Future<void> _getUserMediaListEntry(
-    User loggedUser,
-    Anime selectedAnime, {
-    bool ignoreCache = false,
-  }) async {
+  Future<void> _getUserMediaListEntry(User loggedUser, Anime selectedAnime, {bool ignoreCache = false}) async {
     final int requestedAnimeId = selectedAnime.id;
     try {
-      _logger.i(
-        "Fetching User Media List Entry for ${logTitleFor(selectedAnime.title)}",
-      );
+      _logger.i("Fetching User Media List Entry for ${logTitleFor(selectedAnime.title)}");
       MediaListEntry mediaListEntry = await _animeRepository.getMediaListEntry(
         selectedAnime,
         loggedUser,
@@ -951,25 +786,16 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
       // The page may have switched to another title while the read was in
       // flight: that entry belongs to the previous title and must be dropped.
       if (isClosed || state.selectedAnime.id != requestedAnimeId) {
-        _logger.d(
-          "Discarding media list entry for anime $requestedAnimeId, the page moved on.",
-        );
+        _logger.d("Discarding media list entry for anime $requestedAnimeId, the page moved on.");
         return;
       }
       _emitMediaListEntry(mediaListEntry);
     } on HttpServerException catch (e, stackTrace) {
       if (isClosed || state.selectedAnime.id != requestedAnimeId) return;
-      handleError(
-        "Error fetching User Media List entry:",
-        responseBody: e.message,
-        stackTrace: stackTrace,
-      );
+      handleError("Error fetching User Media List entry:", responseBody: e.message, stackTrace: stackTrace);
     } catch (e, stackTrace) {
       if (isClosed || state.selectedAnime.id != requestedAnimeId) return;
-      handleError(
-        "Error fetching User Media List Entry: $e",
-        stackTrace: stackTrace,
-      );
+      handleError("Error fetching User Media List Entry: $e", stackTrace: stackTrace);
     }
   }
 
@@ -980,11 +806,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
       source = await _mediaIdService.detailsSource(selectedAnime, loggedUser);
     } on HttpServerException catch (e, stackTrace) {
       if (isClosed || state.selectedAnime.id != requestedAnimeId) return;
-      handleError(
-        "Error fetching Anime details:",
-        responseBody: e.message,
-        stackTrace: stackTrace,
-      );
+      handleError("Error fetching Anime details:", responseBody: e.message, stackTrace: stackTrace);
       await _getUserMediaListEntry(loggedUser, selectedAnime);
       return;
     } catch (e, stackTrace) {
@@ -994,9 +816,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
       return;
     }
     if (isClosed || state.selectedAnime.id != requestedAnimeId) {
-      _logger.d(
-        "Discarding details for anime $requestedAnimeId, the page moved on.",
-      );
+      _logger.d("Discarding details for anime $requestedAnimeId, the page moved on.");
       return;
     }
     // The mapping may have been resolved just now (detailsSource caches it):
@@ -1010,20 +830,18 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
       _logger.i(
         "Fetching Anime Details for ${logTitleFor(selectedAnime.title)} from ${source.service.name}",
       );
-      (bool, AnimeDetails) animeDetails = await _animeRepository
-          .getAnimeDetails(source.anime, loggedUser, service: source.service);
+      (bool, AnimeDetails) animeDetails = await _animeRepository.getAnimeDetails(
+        source.anime,
+        loggedUser,
+        service: source.service,
+      );
       if (isClosed || state.selectedAnime.id != requestedAnimeId) {
-        _logger.d(
-          "Discarding late details for anime $requestedAnimeId, the page moved on.",
-        );
+        _logger.d("Discarding late details for anime $requestedAnimeId, the page moved on.");
         return;
       }
       emit(
         state.copyWith(
-          characters: (
-            animeDetails.$2.characters.isNotEmpty,
-            animeDetails.$2.characters,
-          ),
+          characters: (animeDetails.$2.characters.isNotEmpty, animeDetails.$2.characters),
           recommendations: (
             animeDetails.$2.recommendedAnimes.isNotEmpty,
             animeDetails.$2.recommendedAnimes,
@@ -1037,34 +855,23 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
       final bool entryAuthenticated =
           animeDetails.$2 is! EntryAuthenticatedDetails ||
           (animeDetails.$2 as EntryAuthenticatedDetails).entryAuthenticated;
-      if (source.service == loggedUser.settings.userService &&
-          animeDetails.$1 &&
-          entryAuthenticated) {
+      if (source.service == loggedUser.settings.userService && animeDetails.$1 && entryAuthenticated) {
         _emitMediaListEntry(animeDetails.$2.mediaListEntry);
       } else {
         await _getUserMediaListEntry(loggedUser, selectedAnime);
       }
       if (animeDetails.$2.recommendedAnimes.isEmpty) {
-        (bool, List<Anime>) trendingAnimes = await _animeRepository
-            .getTrendingAnimes(1, loggedUser);
-        if (isClosed || state.selectedAnime.id != requestedAnimeId) return;
-        emit(
-          state.copyWith(
-            recommendations: (
-              trendingAnimes.$1,
-              trendingAnimes.$2.shuffled(Random()),
-            ),
-          ),
+        (bool, List<Anime>) trendingAnimes = await _animeRepository.getTrendingAnimes(
+          1,
+          loggedUser,
         );
+        if (isClosed || state.selectedAnime.id != requestedAnimeId) return;
+        emit(state.copyWith(recommendations: (trendingAnimes.$1, trendingAnimes.$2.shuffled(Random()))));
       }
       _getAlternativeImage(loggedUser, selectedAnime);
     } on HttpServerException catch (e, stackTrace) {
       if (isClosed || state.selectedAnime.id != requestedAnimeId) return;
-      handleError(
-        "Error fetching Anime details:",
-        responseBody: e.message,
-        stackTrace: stackTrace,
-      );
+      handleError("Error fetching Anime details:", responseBody: e.message, stackTrace: stackTrace);
       await _getUserMediaListEntry(loggedUser, selectedAnime);
     } catch (e, stackTrace) {
       if (isClosed || state.selectedAnime.id != requestedAnimeId) return;
@@ -1075,16 +882,8 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
 
   void _emitMediaListEntry(MediaListEntry mediaListEntry) {
     _entryReadSucceeded = true;
-    emit(
-      state.copyWith(
-        mediaListEntry: mediaListEntry,
-        newMediaListEntry: mediaListEntry,
-      ),
-    );
-    _mediaListEntryNotifier.updateSelectedMediaListEntry(
-      mediaListEntry,
-      entryRead: true,
-    );
+    emit(state.copyWith(mediaListEntry: mediaListEntry, newMediaListEntry: mediaListEntry));
+    _mediaListEntryNotifier.updateSelectedMediaListEntry(mediaListEntry, entryRead: true);
   }
 
   void _openMediaLinkDialog(MediaLinkProposal proposal) {
@@ -1147,36 +946,29 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
 
   Future<void> _refreshInstalledExtensions() async {
     try {
-      final Set<Extension> installedExtensions =
-          await _extensionRepositoryAniyomi.getInstalledAnimeExtensions(
-            state.loggedUser,
-          );
+      final Set<Extension> installedExtensions = await _extensionRepositoryAniyomi
+          .getInstalledAnimeExtensions(state.loggedUser);
       if (isClosed) return;
       emit(state.copyWith(installedExtensions: installedExtensions));
       final Extension? current = state.selectedExtension;
       if (current != null) {
-        final Extension? updated = ExtensionIdentity.resolveChoice(
-          installedExtensions,
-          current,
-        );
+        final Extension? updated = ExtensionIdentity.resolveChoice(installedExtensions, current);
         if (updated != null && updated != current) {
           emit(state.copyWith(selectedExtension: updated));
           _selectedExtensionNotifier.updateSelectedExtension(updated);
         }
       }
     } catch (e, stackTrace) {
-      handleError(
-        "Failed to reload installed extensions $e",
-        stackTrace: stackTrace,
-      );
+      handleError("Failed to reload installed extensions $e", stackTrace: stackTrace);
     }
   }
 
   Future<void> _loadInstalledExtensions() async {
     try {
       _logger.i("Loading installed extensions for Aniyomi");
-      Set<Extension> installedExtensions = await _extensionRepositoryAniyomi
-          .getInstalledAnimeExtensions(state.loggedUser);
+      Set<Extension> installedExtensions = await _extensionRepositoryAniyomi.getInstalledAnimeExtensions(
+        state.loggedUser,
+      );
       if (isClosed) return;
       emit(state.copyWith(installedExtensions: installedExtensions));
       if (_hasDeferredSwitch) {
@@ -1186,25 +978,17 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
         _hasDeferredSwitch = false;
         final Extension? previousExtension = _deferredSwitchPreviousExtension;
         _deferredSwitchPreviousExtension = null;
-        await _resolveExtensionForSwitchedAnime(
-          state.selectedAnime,
-          previousExtension,
-        );
+        await _resolveExtensionForSwitchedAnime(state.selectedAnime, previousExtension);
         return;
       }
       // Opening the page never nags (WP #87): no prompt when nothing is saved.
       _setSelectedExtension(state.loggedUser, state.selectedAnime);
     } catch (e, stackTrace) {
-      handleError(
-        "Failed to load installed extensions $e",
-        stackTrace: stackTrace,
-      );
+      handleError("Failed to load installed extensions $e", stackTrace: stackTrace);
     }
   }
 
-  Future<void> _getAnimeInfoFromSelectedExtension(
-    Extension selectedExtension,
-  ) async {
+  Future<void> _getAnimeInfoFromSelectedExtension(Extension selectedExtension) async {
     final Anime requestedAnime = state.selectedAnime;
     final int requestedAnimeId = requestedAnime.id;
     try {
@@ -1220,57 +1004,40 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
       _logger.i(
         "Fetching Anime Info from extension ${selectedExtension.name} for ${requestedAnime.title.userPreferred}",
       );
-      List<JSAnime> animeResults = await _extensionRepositoryAniyomi
-          .getAnimeSearchResults(
-            requestedAnime.title.userPreferred,
-            selectedExtension,
-          );
+      List<JSAnime> animeResults = await _extensionRepositoryAniyomi.getAnimeSearchResults(
+        requestedAnime.title.userPreferred,
+        selectedExtension,
+      );
       if (animeResults.isEmpty) {
-        _logger.w(
-          "No results found in ${selectedExtension.name} for ${requestedAnime.title.userPreferred}, trying alternative english title.",
-        );
+        _logger.w("No results found in ${selectedExtension.name} for ${requestedAnime.title.userPreferred}, trying alternative english title.");
         animeResults = await _extensionRepositoryAniyomi.getAnimeSearchResults(
           requestedAnime.title.english,
           selectedExtension,
         );
       }
       if (animeResults.isEmpty) {
-        _logger.w(
-          "No results found in ${selectedExtension.name} for ${requestedAnime.title.english}, trying alternative native title.",
-        );
+        _logger.w("No results found in ${selectedExtension.name} for ${requestedAnime.title.english}, trying alternative native title.");
         animeResults = await _extensionRepositoryAniyomi.getAnimeSearchResults(
           requestedAnime.title.nativeTitle,
           selectedExtension,
         );
       }
       if (animeResults.isEmpty) {
-        _logger.w(
-          "No results found in ${selectedExtension.name} for ${requestedAnime.title.nativeTitle}, trying alternative romaji title.",
-        );
+        _logger.w("No results found in ${selectedExtension.name} for ${requestedAnime.title.nativeTitle}, trying alternative romaji title.");
         animeResults = await _extensionRepositoryAniyomi.getAnimeSearchResults(
           requestedAnime.title.romaji,
           selectedExtension,
         );
       }
-      int selectedAnimeResultIndex = await _fuzzySelectAnimeResultIndex(
-        requestedAnime,
-        animeResults,
-      );
+      int selectedAnimeResultIndex = await _fuzzySelectAnimeResultIndex(requestedAnime, animeResults);
       // The page may have been re-pointed at another title while the searches
       // ran: those results describe the old title, so they are dropped instead
       // of overwriting the state of the title that is open now.
       if (isClosed || state.selectedAnime.id != requestedAnimeId) {
-        _logger.d(
-          "Discarding extension results for anime $requestedAnimeId, the page moved on.",
-        );
+        _logger.d("Discarding extension results for anime $requestedAnimeId, the page moved on.");
         return;
       }
-      emit(
-        state.copyWith(
-          extensionAnimeResults: animeResults,
-          selectedAnimeResultIndex: selectedAnimeResultIndex,
-        ),
-      );
+      emit(state.copyWith(extensionAnimeResults: animeResults, selectedAnimeResultIndex: selectedAnimeResultIndex));
       if (animeResults.isNotEmpty) {
         showSnackBarEffect(
           'common_provider_name',
@@ -1294,17 +1061,11 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
         );
       }
     } catch (e, stackTrace) {
-      handleError(
-        "Error fetching Anime Info from selected extension: $e",
-        stackTrace: stackTrace,
-      );
+      handleError("Error fetching Anime Info from selected extension: $e", stackTrace: stackTrace);
     }
   }
 
-  Future<int> _fuzzySelectAnimeResultIndex(
-    Anime anime,
-    List<JSAnime> animeResults,
-  ) async {
+  Future<int> _fuzzySelectAnimeResultIndex(Anime anime, List<JSAnime> animeResults) async {
     // No candidates to score; 0 is the canonical index for an empty result set
     // (consumers guard on state.extensionAnimeResults.isEmpty before using it).
     if (animeResults.isEmpty) return 0;
@@ -1312,16 +1073,12 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
       anime.title.userPreferred.toLowerCase(),
       if (anime.title.english.isNotEmpty) anime.title.english.toLowerCase(),
       if (anime.title.romaji.isNotEmpty) anime.title.romaji.toLowerCase(),
-      if (anime.title.nativeTitle.isNotEmpty)
-        anime.title.nativeTitle.toLowerCase(),
+      if (anime.title.nativeTitle.isNotEmpty) anime.title.nativeTitle.toLowerCase(),
     };
     List<(int, JSAnime)> resultScores = [];
     for (var validTitle in animeTitles) {
       for (var animeResult in animeResults) {
-        String testingTitle = animeResult
-            .getTitle()
-            .toDartString()
-            .toLowerCase();
+        String testingTitle = animeResult.getTitle().toDartString().toLowerCase();
         int score = tokenSortRatio(validTitle, testingTitle);
         resultScores.add((score, animeResult));
       }
@@ -1357,17 +1114,15 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
       _logger.i(
         "Fetching Episodes Info from extension ${selectedExtension.name} for ${requestedAnime.title.userPreferred}",
       );
-      List<JSEpisode> episodeResults = await _extensionRepositoryAniyomi
-          .getAnimeEpisodeList(selectedJSAnime, selectedExtension);
+      List<JSEpisode> episodeResults = await _extensionRepositoryAniyomi.getAnimeEpisodeList(
+        selectedJSAnime,
+        selectedExtension,
+      );
       // A switch while the episode list was in flight makes this list describe
       // the previous title; it must not land on the title that is open now.
       if (isClosed || state.selectedAnime.id != requestedAnimeId) return false;
       if (episodeResults.isNotEmpty) {
-        List<JSEpisode> sortedEpisodes = episodeResults.sorted(
-          (animeEpisode1, animeEpisode2) =>
-              animeEpisode1.getEpisode_number().toInt() -
-              animeEpisode2.getEpisode_number().toInt(),
-        );
+        List<JSEpisode> sortedEpisodes = episodeResults.sorted((animeEpisode1, animeEpisode2) => animeEpisode1.getEpisode_number().toInt() - animeEpisode2.getEpisode_number().toInt());
         emit(state.copyWith(extensionEpisodeResults: sortedEpisodes));
         _selectedEpisodesNotifier.updateSelectedJSEpisodes(sortedEpisodes);
         return true;
@@ -1385,10 +1140,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
         return false;
       }
     } catch (e, stackTrace) {
-      handleError(
-        "Error fetching Episodes Info from selected extension: $e",
-        stackTrace: stackTrace,
-      );
+      handleError("Error fetching Episodes Info from selected extension: $e", stackTrace: stackTrace);
       return false;
     }
   }
@@ -1420,19 +1172,15 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
       _logger.i(
         "Fetching Videos Info from extension ${selectedExtension.name} for ${requestedAnime.title.userPreferred}",
       );
-      List<JVideo> videoResults = await _extensionRepositoryAniyomi
-          .getAnimeVideoList(selectedJSEpisode, selectedExtension);
+      List<JVideo> videoResults = await _extensionRepositoryAniyomi.getAnimeVideoList(
+        selectedJSEpisode,
+        selectedExtension,
+      );
       // Same race as the episode list: a link list fetched for the previous
       // title must not be offered on the current one.
       if (isClosed || state.selectedAnime.id != requestedAnimeId) return false;
       if (videoResults.isNotEmpty) {
-        emit(
-          state.copyWith(
-            extensionVideoResults: videoResults
-                .map((jVideo) => ext.Video.fromJVideo(jVideo))
-                .toList(),
-          ),
-        );
+        emit(state.copyWith(extensionVideoResults: videoResults.map((jVideo) => ext.Video.fromJVideo(jVideo)).toList()));
         return true;
       } else {
         showSnackBarEffect(
@@ -1448,87 +1196,56 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
         return false;
       }
     } catch (e, stackTrace) {
-      handleError(
-        "Error fetching Videos Info from selected extension: $e",
-        stackTrace: stackTrace,
-      );
+      handleError("Error fetching Videos Info from selected extension: $e", stackTrace: stackTrace);
       return false;
     }
   }
 
-  Future<void> _getAlternativeImage(
-    User loggedUser,
-    Anime selectedAnime, {
-    bool ignoreCache = false,
-  }) async {
+  Future<void> _getAlternativeImage(User loggedUser, Anime selectedAnime, {bool ignoreCache = false}) async {
     final int requestedAnimeId = selectedAnime.id;
     try {
-      _logger.i(
-        "Fetching Alternative Image for ${logTitleFor(selectedAnime.title)}",
-      );
+      _logger.i("Fetching Alternative Image for ${logTitleFor(selectedAnime.title)}");
       final AniZipLookupIds? ids = AniZipLookupIds.forAnime(selectedAnime);
       if (ids == null) {
-        _logger.w(
-          "No AniZip-addressable id for ${logTitleFor(selectedAnime.title)} (${MediaProvenance.ofAnime(selectedAnime).name} record, no MAL id)",
-        );
+        _logger.w("No AniZip-addressable id for ${logTitleFor(selectedAnime.title)} (${MediaProvenance.ofAnime(selectedAnime).name} record, no MAL id)");
         return;
       }
-      final String alternateImage = await _episodeRepository
-          .getAlternativeImage(
-            malId: ids.malId,
-            anilistId: ids.anilistId,
-            ignoreCache: ignoreCache,
-          );
+      final String alternateImage = await _episodeRepository.getAlternativeImage(
+        malId: ids.malId,
+        anilistId: ids.anilistId,
+        ignoreCache: ignoreCache,
+      );
       if (isClosed || state.selectedAnime.id != requestedAnimeId) return;
       emit(state.copyWith(alternateImage: alternateImage));
     } on HttpServerException catch (e, stackTrace) {
       // Optional data (WP #92 item 3): the details page renders fine without an
       // alternate image, so this failure is logged, not surfaced.
-      _logger.w(
-        "Error fetching Alternative Image: ${e.message}",
-        error: e,
-        stackTrace: stackTrace,
-      );
+      _logger.w("Error fetching Alternative Image: ${e.message}", error: e, stackTrace: stackTrace);
     } catch (e, stackTrace) {
       // Optional data (WP #92 item 3): logged, never a banner.
-      _logger.w(
-        "Error fetching Alternative Image",
-        error: e,
-        stackTrace: stackTrace,
-      );
+      _logger.w("Error fetching Alternative Image", error: e, stackTrace: stackTrace);
     }
   }
 
-  Future<void> _getEpisodesDetails(
-    User loggedUser,
-    Anime selectedAnime, {
-    bool ignoreCache = false,
-  }) async {
+  Future<void> _getEpisodesDetails(User loggedUser, Anime selectedAnime, {bool ignoreCache = false}) async {
     final int fetchGeneration = ++_episodesFetchGeneration;
     try {
-      _logger.i(
-        "Fetching Episodes Details for ${logTitleFor(selectedAnime.title)}",
-      );
+      _logger.i("Fetching Episodes Details for ${logTitleFor(selectedAnime.title)}");
       final AniZipLookupIds? ids = AniZipLookupIds.forAnime(selectedAnime);
       if (ids == null) {
-        _logger.w(
-          "No AniZip-addressable id for ${logTitleFor(selectedAnime.title)} (${MediaProvenance.ofAnime(selectedAnime).name} record, no MAL id)",
-        );
+        _logger.w("No AniZip-addressable id for ${logTitleFor(selectedAnime.title)} (${MediaProvenance.ofAnime(selectedAnime).name} record, no MAL id)");
         // Nothing to look up: settle the gate so the episode rows render the
         // data we already have instead of shimmering forever.
         emit(state.copyWith(episodesLoaded: true));
         return;
       }
-      final List<EpisodeInfo> episodesInfo = await _episodeRepository
-          .getEpisodeInfo(
-            malId: ids.malId,
-            anilistId: ids.anilistId,
-            ignoreCache: ignoreCache,
-          );
+      final List<EpisodeInfo> episodesInfo = await _episodeRepository.getEpisodeInfo(
+        malId: ids.malId,
+        anilistId: ids.anilistId,
+        ignoreCache: ignoreCache,
+      );
       if (fetchGeneration != _episodesFetchGeneration) {
-        _logger.i(
-          "Discarding episode details: a newer episode provider fetch has started",
-        );
+        _logger.i("Discarding episode details: a newer episode provider fetch has started");
         return;
       }
       emit(state.copyWith(episodesInfo: episodesInfo, episodesLoaded: true));
@@ -1539,44 +1256,26 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
       emit(state.copyWith(episodesLoaded: true));
       // Optional data (WP #92 item 3): episode metadata is a nice-to-have, so a
       // failed lookup is logged instead of bannered.
-      _logger.w(
-        "Error fetching Episodes details: ${e.message}",
-        error: e,
-        stackTrace: stackTrace,
-      );
+      _logger.w("Error fetching Episodes details: ${e.message}", error: e, stackTrace: stackTrace);
     } catch (e, stackTrace) {
       emit(state.copyWith(episodesLoaded: true));
-      _logger.w(
-        "Error fetching Episodes Details",
-        error: e,
-        stackTrace: stackTrace,
-      );
+      _logger.w("Error fetching Episodes Details", error: e, stackTrace: stackTrace);
     }
   }
 
   Future<void> _getAnimeBanners(User loggedUser) async {
     try {
       _logger.i("Fetching Anime Banners");
-      List<String> banners = await _animeRepository.getMediaCoverImages(
-        loggedUser,
-      );
+      List<String> banners = await _animeRepository.getMediaCoverImages(loggedUser);
       emit(state.copyWith(banners: banners));
     } on HttpServerException catch (e, stackTrace) {
-      handleError(
-        "Error fetching Anime banners:",
-        responseBody: e.message,
-        stackTrace: stackTrace,
-      );
+      handleError("Error fetching Anime banners:", responseBody: e.message, stackTrace: stackTrace);
     } catch (e, stackTrace) {
       handleError("Error fetching Anime Banners: $e", stackTrace: stackTrace);
     }
   }
 
-  Future<void> _setSelectedExtension(
-    User loggedUser,
-    Anime selectedAnime, {
-    Extension? carriedExtension,
-  }) async {
+  Future<void> _setSelectedExtension(User loggedUser, Anime selectedAnime, {Extension? carriedExtension}) async {
     final int requestedAnimeId = selectedAnime.id;
     try {
       Extension? savedExtension;
@@ -1594,10 +1293,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
         case LocalUserModel _:
       }
       if (isClosed || state.selectedAnime.id != requestedAnimeId) return;
-      final Extension? resolvedSaved = ExtensionIdentity.resolveChoice(
-        state.installedExtensions,
-        savedExtension,
-      );
+      final Extension? resolvedSaved = ExtensionIdentity.resolveChoice(state.installedExtensions, savedExtension);
       if (savedExtension != null && resolvedSaved == null) {
         _logger.w(
           "Saved extension ${savedExtension.name} (${savedExtension.pkg}, ${savedExtension.lang}) no longer matches an installed extension; leaving the saved choice untouched",
@@ -1614,9 +1310,7 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
       if (carriedExtension != null) {
         // Switching titles from a loaded screen implies the user is already in
         // that extension, so the choice is carried over instead of prompting.
-        _logger.i(
-          "Carrying extension ${carriedExtension.name} over to anime ${selectedAnime.id}.",
-        );
+        _logger.i("Carrying extension ${carriedExtension.name} over to anime ${selectedAnime.id}.");
         emit(state.copyWith(selectedExtension: carriedExtension));
         _selectedExtensionNotifier.updateSelectedExtension(carriedExtension);
         await _getAnimeInfoFromSelectedExtension(carriedExtension);
@@ -1625,14 +1319,9 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState>
       if (isClosed) return;
       // Nothing to restore (WP #87/#88): the page stays silent, and the warning
       // fires when the user taps an episode without a selected extension.
-      _logger.d(
-        "No saved extension found for anime ${selectedAnime.id}; leaving the pick to the user.",
-      );
+      _logger.d("No saved extension found for anime ${selectedAnime.id}; leaving the pick to the user.");
     } catch (e, stackTrace) {
-      handleError(
-        "Error setting selected extension: $e",
-        stackTrace: stackTrace,
-      );
+      handleError("Error setting selected extension: $e", stackTrace: stackTrace);
     }
   }
 }
