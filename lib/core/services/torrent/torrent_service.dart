@@ -174,6 +174,21 @@ class TorrentService {
     }
   }
 
+  /// Polls until the metadata of [hash] arrived and its files are known. Returns
+  /// null when that takes longer than [attempts] tries.
+  Future<TorrentStatus?> waitForFiles(
+    String hash, {
+    int attempts = 40,
+    Duration interval = const Duration(milliseconds: 500),
+  }) async {
+    for (int i = 0; i < attempts; i++) {
+      final TorrentStatus? status = await getTorrent(hash);
+      if (status != null && status.fileStats.isNotEmpty) return status;
+      await Future<void>.delayed(interval);
+    }
+    return null;
+  }
+
   Future<void> removeTorrent(String hash) async {
     _logger.i("Removing torrent from torrserver: $hash");
     final body = {
