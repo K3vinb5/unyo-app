@@ -167,6 +167,8 @@
   "error_connectivity_title": "Δεν είναι δυνατή η επικοινωνία με τον διακομιστή",
   "error_entry_needs_status": "Επιλέξτε κατάσταση πριν αποθηκεύσετε αυτή την καταχώριση.",
   "error_entry_not_matched_account": "Αυτή η καταχώριση δεν έχει ακόμη αντιστοιχιστεί με τον λογαριασμό σας {service}, οπότε δεν γράφτηκε τίποτα.",
+  "error_extension_check_message": "Αυτός ο ιστότοπος ζητά έλεγχο που δεν μπορεί να ολοκληρώσει η εφαρμογή. Επιλέξτε άλλη επέκταση.",
+  "error_extension_check_title": "Απαιτείται έλεγχος ιστότοπου",
   "error_extension_error_title": "Σφάλμα επέκτασης {extension}",
   "error_extension_no_results_try_again": "Η επέκταση δεν επέστρεψε αποτελέσματα. Δοκιμάστε ξανά.",
   "error_extension_not_found": "Η επέκταση δεν βρέθηκε",

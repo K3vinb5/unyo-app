@@ -167,6 +167,8 @@
   "error_connectivity_title": "Сервер недоступен",
   "error_entry_needs_status": "Выберите статус перед сохранением этой записи.",
   "error_entry_not_matched_account": "Эта запись ещё не сопоставлена с вашим аккаунтом {service}, поэтому ничего не было записано.",
+  "error_extension_check_message": "Этот сайт запрашивает проверку, которую приложение не может пройти. Выберите другое расширение.",
+  "error_extension_check_title": "Требуется проверка сайта",
   "error_extension_error_title": "Ошибка {extension}",
   "error_extension_no_results_try_again": "Расширение не вернуло результатов. Попробуйте снова.",
   "error_extension_not_found": "Расширение не найдено",

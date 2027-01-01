@@ -167,6 +167,8 @@
   "error_connectivity_title": "서버에 연결할 수 없습니다",
   "error_entry_needs_status": "이 항목을 저장하기 전에 상태를 선택하세요.",
   "error_entry_not_matched_account": "이 항목은 아직 {service} 계정과 연결되지 않아 아무것도 기록되지 않았습니다.",
+  "error_extension_check_message": "이 사이트는 앱이 완료할 수 없는 확인을 요구합니다. 다른 확장을 선택하세요.",
+  "error_extension_check_title": "사이트 확인 필요",
   "error_extension_error_title": "{extension} 오류",
   "error_extension_no_results_try_again": "확장에서 결과를 찾지 못했습니다. 다시 시도하세요.",
   "error_extension_not_found": "확장을 찾을 수 없음",

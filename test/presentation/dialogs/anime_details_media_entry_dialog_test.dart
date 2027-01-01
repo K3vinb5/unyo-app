@@ -17,6 +17,7 @@ import 'package:unyo/domain/entities/media/anime.dart';
 import 'package:unyo/domain/entities/user/settings.dart';
 import 'package:unyo/domain/entities/user/user.dart';
 import 'package:unyo/presentation/dialogs/anime_details_media_entry_dialog.dart';
+import 'package:unyo/domain/utils/episode_list.dart';
 
 import '../../support/localized_app.dart';
 
@@ -41,7 +42,7 @@ AnimeDetailsState stateFor(User user) => AnimeDetailsState(
       selectedExtension: null,
       extensionAnimeResults: [],
       selectedAnimeResultIndex: 0,
-      extensionEpisodeResults: [],
+      extensionEpisodeResults: EpisodeList.empty,
       extensionVideoResults: [],
     );
 

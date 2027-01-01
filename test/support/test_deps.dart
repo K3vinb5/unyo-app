@@ -75,7 +75,7 @@ import 'package:unyo/domain/repositories/episode_repository.dart';
 import 'package:unyo/domain/repositories/manga_repository.dart';
 import 'package:unyo/domain/repositories/media_id_cache.dart';
 import 'package:unyo/domain/repositories/user_repository.dart';
-import 'package:unyo_lib/jmodels/jsepisode.dart';
+import 'package:unyo/domain/utils/episode_list.dart';
 
 import 'fakes.dart';
 
@@ -264,7 +264,7 @@ class TestDeps {
   EpisodesNotifier get episodesNotifier => get<EpisodesNotifier>();
   set episodesNotifier(EpisodesNotifier value) {
     replace<EpisodesNotifier>(value);
-    when(() => value.episodesStream).thenAnswer((_) => const Stream<List<JSEpisode>>.empty());
+    when(() => value.episodesStream).thenAnswer((_) => const Stream<EpisodeList>.empty());
   }
 
   /// mDNS discovery is a boundary: the default test double finds nothing.
@@ -344,7 +344,7 @@ class TestDeps {
     _registry.registerSingleton<ExtensionNotifier>(extension);
 
     final MockEpisodesNotifier episodes = MockEpisodesNotifier();
-    when(() => episodes.episodesStream).thenAnswer((_) => const Stream<List<JSEpisode>>.empty());
+    when(() => episodes.episodesStream).thenAnswer((_) => const Stream<EpisodeList>.empty());
     _registry.registerSingleton<EpisodesNotifier>(episodes);
 
     final MockUpdateCheckerService updateChecker = MockUpdateCheckerService();

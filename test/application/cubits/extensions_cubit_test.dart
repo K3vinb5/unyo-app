@@ -3,8 +3,8 @@ import 'dart:async';
 
 import 'package:awesome_snackbar_content/awesome_snackbar_content.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:logger/logger.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
 
 // Internal dependencies
@@ -40,28 +40,60 @@ class FakeExtensionRepository implements ExtensionRepository {
   bool addCalled = false;
   int addCalls = 0;
   bool updateCalled = false;
+  int availableAnimeCalls = 0;
+  int availableMangaCalls = 0;
+  int installedAnimeCalls = 0;
+  int installedMangaCalls = 0;
+  int animeUpdatesCalls = 0;
+  int mangaUpdatesCalls = 0;
+  List<User> availableAnimeUsers = <User>[];
+  List<User> animeUpdatesUsers = <User>[];
+  Future<Set<Extension>> Function(User loggedUser)? availableAnimeHandler;
+  Future<Map<String, Extension>> Function(User loggedUser)? animeUpdatesHandler;
 
   @override
   Future<Set<Extension>> getAvailableAnimeExtensions(User loggedUser) async {
+    availableAnimeCalls++;
+    availableAnimeUsers.add(loggedUser);
+    final handler = availableAnimeHandler;
+    if (handler != null) return handler(loggedUser);
     final Object? error = availableAnimeError;
     if (error != null) throw error;
     return availableAnime;
   }
 
   @override
-  Future<Set<Extension>> getAvailableMangaExtensions(User loggedUser) async => availableManga;
+  Future<Set<Extension>> getAvailableMangaExtensions(User loggedUser) async {
+    availableMangaCalls++;
+    return availableManga;
+  }
 
   @override
-  Future<Set<Extension>> getInstalledAnimeExtensions(User loggedUser) async => installedAnime;
+  Future<Set<Extension>> getInstalledAnimeExtensions(User loggedUser) async {
+    installedAnimeCalls++;
+    return installedAnime;
+  }
 
   @override
-  Future<Set<Extension>> getInstalledMangaExtensions(User loggedUser) async => installedManga;
+  Future<Set<Extension>> getInstalledMangaExtensions(User loggedUser) async {
+    installedMangaCalls++;
+    return installedManga;
+  }
 
   @override
-  Future<Map<String, Extension>> getAnimeExtensionUpdates(User loggedUser) async => animeUpdates;
+  Future<Map<String, Extension>> getAnimeExtensionUpdates(User loggedUser) async {
+    animeUpdatesCalls++;
+    animeUpdatesUsers.add(loggedUser);
+    final handler = animeUpdatesHandler;
+    if (handler != null) return handler(loggedUser);
+    return animeUpdates;
+  }
 
   @override
-  Future<Map<String, Extension>> getMangaExtensionUpdates(User loggedUser) async => mangaUpdates;
+  Future<Map<String, Extension>> getMangaExtensionUpdates(User loggedUser) async {
+    mangaUpdatesCalls++;
+    return mangaUpdates;
+  }
 
   @override
   Future<void> addExtension(Extension extension) async {
@@ -96,7 +128,12 @@ class FakeExtensionRepository implements ExtensionRepository {
   Future<void> setExtensionPreferences(String pkg, Map<String, dynamic> values) async {}
 }
 
-ExtensionModel _extension(String name, String pkg, String version) {
+ExtensionModel _extension(
+  String name,
+  String pkg,
+  String version, {
+  String repositoryUrl = 'https://example.test/index.json',
+}) {
   return ExtensionModel(
     name: name,
     pkg: pkg,
@@ -106,15 +143,29 @@ ExtensionModel _extension(String name, String pkg, String version) {
     version: version,
     nsfw: 0,
     type: ExtensionType.ANIYOMI,
-    repositoryUrl: 'https://example.test/index.json',
+    repositoryUrl: repositoryUrl,
   );
 }
 
-LocalUserModel _user() {
+LocalUserModel _user({
+  List<String>? aniyomiRepositories,
+  List<String>? tachiyomiRepositories,
+  Color? themeColor,
+}) {
+  SettingsModel settings = SettingsModel.empty();
+  if (themeColor != null) {
+    settings = settings.copyWith(themeColor: themeColor);
+  }
+  settings = settings.copyWith(
+    aniyomiExtensionsRepositories:
+        aniyomiRepositories ?? <String>['https://old.test/index.json'],
+    tachiyomiExtensionsRepositories:
+        tachiyomiRepositories ?? <String>['https://old.test/index.json'],
+  );
   return LocalUserModel(
     id: '1',
     name: 'test user',
-    settings: SettingsModel.empty(),
+    settings: settings,
     avatarImage: '',
     bannerImage: '',
   );
@@ -259,6 +310,147 @@ void main() {
     expect(cubit.state.installedAnimeExtensions, contains(oldExtension));
     expect(cubit.state.effects.whereType<ShowSnackbarEffect>(), isNotEmpty);
     expect(cubit.state.busyExtensionPkgs, isEmpty);
+  });
+
+  group('repository URL changes', () {
+    const String oldUrl = 'https://old.test/index.json';
+    const String newUrl = 'https://new.test/index.json';
+    const String newerUrl = 'https://newer.test/index.json';
+
+    test('saving a new aniyomi URL refetches the available list and update info', () async {
+      final ExtensionModel installed = _extension('Installed', 'installed.pkg', '1.0.0');
+      final ExtensionModel oldExtension = _extension('Old', 'old.pkg', '1.0.0', repositoryUrl: oldUrl);
+      final ExtensionModel newExtension = _extension('New', 'new.pkg', '2.0.0', repositoryUrl: newUrl);
+      final ExtensionModel newUpdate = _extension('Installed', 'installed.pkg', '3.0.0', repositoryUrl: newUrl);
+      repository.installedAnime = <Extension>{installed};
+      repository.availableAnimeHandler = (User user) async {
+        return user.settings.aniyomiExtensionsRepositories.contains(newUrl)
+            ? <Extension>{newExtension}
+            : <Extension>{oldExtension};
+      };
+      repository.animeUpdatesHandler = (User user) async {
+        return user.settings.aniyomiExtensionsRepositories.contains(newUrl)
+            ? <String, Extension>{installed.pkg: newUpdate}
+            : <String, Extension>{};
+      };
+      final ExtensionsCubit cubit = await loadedCubit();
+      addTearDown(cubit.close);
+      expect(cubit.state.availableAnimeExtensions, <Extension>[oldExtension]);
+      expect(cubit.state.animeExtensionUpdates, isEmpty);
+      final int initialAvailableCalls = repository.availableAnimeCalls;
+      final int initialUpdateCalls = repository.animeUpdatesCalls;
+      final List<bool> loadedStates = <bool>[];
+      final StreamSubscription<ExtensionsState> sub = cubit.stream.listen(
+        (ExtensionsState s) => loadedStates.add(s.extensionsLoaded),
+      );
+      addTearDown(sub.cancel);
+
+      users.add(_user(aniyomiRepositories: <String>[newUrl]));
+      await pumpEventQueue();
+
+      expect(cubit.state.availableAnimeExtensions, <Extension>[newExtension]);
+      expect(cubit.state.animeExtensionUpdates[installed.pkg], newUpdate);
+      expect(repository.availableAnimeCalls, initialAvailableCalls + 1);
+      expect(repository.animeUpdatesCalls, initialUpdateCalls + 1);
+      expect(repository.availableMangaCalls, 1, reason: 'the tachiyomi side did not change');
+      expect(cubit.state.installedAnimeExtensions, contains(installed));
+      expect(cubit.state.extensionsLoaded, isTrue);
+      expect(loadedStates, containsAllInOrder(<bool>[false, true]));
+    });
+
+    test('an unreachable repository reports the error once, ends loading and keeps installed extensions', () async {
+      final ExtensionModel installed = _extension('Installed', 'installed.pkg', '1.0.0');
+      repository.installedAnime = <Extension>{installed};
+      repository.availableAnimeHandler = (User user) async {
+        if (user.settings.aniyomiExtensionsRepositories.contains(newUrl)) {
+          throw Exception('Failed to fetch extensions from every configured ANIYOMI repository');
+        }
+        return <Extension>{};
+      };
+      final ExtensionsCubit cubit = await loadedCubit();
+      addTearDown(cubit.close);
+      expect(cubit.state.effects.whereType<ShowSnackbarEffect>(), isEmpty);
+
+      users.add(_user(aniyomiRepositories: <String>[newUrl]));
+      await pumpEventQueue();
+
+      final List<ShowSnackbarEffect> errors = cubit.state.effects
+          .whereType<ShowSnackbarEffect>()
+          .where((ShowSnackbarEffect e) => e.contentType == ContentType.failure)
+          .toList();
+      expect(errors, hasLength(1));
+      expect(cubit.state.extensionsLoaded, isTrue);
+      expect(cubit.state.installedAnimeExtensions, contains(installed));
+    });
+
+    test('a late reply from the old URL never overwrites the new URL list', () async {
+      final ExtensionModel oldExtension = _extension('Old', 'old.pkg', '1.0.0', repositoryUrl: oldUrl);
+      final ExtensionModel staleExtension = _extension('Stale', 'stale.pkg', '1.0.0', repositoryUrl: newUrl);
+      final ExtensionModel freshExtension = _extension('Fresh', 'fresh.pkg', '1.0.0', repositoryUrl: newerUrl);
+      final ExtensionModel staleUpdate = _extension('StaleUpdate', 'stale.pkg', '2.0.0', repositoryUrl: newUrl);
+      final ExtensionModel freshUpdate = _extension('FreshUpdate', 'fresh.pkg', '2.0.0', repositoryUrl: newerUrl);
+      final Completer<void> slowReply = Completer<void>();
+      final Completer<void> slowStarted = Completer<void>();
+      Future<Set<Extension>> availableHandler(User user) async {
+        final List<String> urls = user.settings.aniyomiExtensionsRepositories;
+        if (urls.contains(newUrl)) {
+          if (!slowStarted.isCompleted) slowStarted.complete();
+          await slowReply.future;
+          return <Extension>{staleExtension};
+        }
+        if (urls.contains(newerUrl)) return <Extension>{freshExtension};
+        return <Extension>{oldExtension};
+      }
+      Future<Map<String, Extension>> updatesHandler(User user) async {
+        final List<String> urls = user.settings.aniyomiExtensionsRepositories;
+        if (urls.contains(newUrl)) {
+          await slowReply.future;
+          return <String, Extension>{staleUpdate.pkg: staleUpdate};
+        }
+        if (urls.contains(newerUrl)) return <String, Extension>{freshUpdate.pkg: freshUpdate};
+        return <String, Extension>{};
+      }
+      repository.availableAnimeHandler = availableHandler;
+      repository.animeUpdatesHandler = updatesHandler;
+      final ExtensionsCubit cubit = await loadedCubit();
+      addTearDown(cubit.close);
+
+      users.add(_user(aniyomiRepositories: <String>[newUrl]));
+      await slowStarted.future;
+      expect(cubit.state.extensionsLoaded, isFalse);
+
+      final Future<ExtensionsState> newerLoaded = cubit.stream.firstWhere(
+        (ExtensionsState s) => s.extensionsLoaded,
+      );
+      users.add(_user(aniyomiRepositories: <String>[newerUrl]));
+      await newerLoaded;
+      expect(cubit.state.availableAnimeExtensions, <Extension>[freshExtension]);
+      expect(cubit.state.animeExtensionUpdates[freshUpdate.pkg], freshUpdate);
+
+      slowReply.complete();
+      await pumpEventQueue();
+
+      expect(cubit.state.availableAnimeExtensions, <Extension>[freshExtension]);
+      expect(cubit.state.animeExtensionUpdates[freshUpdate.pkg], freshUpdate);
+      expect(cubit.state.animeExtensionUpdates.containsKey(staleUpdate.pkg), isFalse);
+      expect(cubit.state.extensionsLoaded, isTrue);
+    });
+
+    test('a theme change alone does not refetch the extension lists', () async {
+      final ExtensionsCubit cubit = await loadedCubit();
+      addTearDown(cubit.close);
+      final int availableCalls = repository.availableAnimeCalls;
+      final int mangaCalls = repository.availableMangaCalls;
+      final int updatesCalls = repository.animeUpdatesCalls;
+
+      users.add(_user(themeColor: const Color(0xFF00AA00)));
+      await pumpEventQueue();
+
+      expect(repository.availableAnimeCalls, availableCalls);
+      expect(repository.availableMangaCalls, mangaCalls);
+      expect(repository.animeUpdatesCalls, updatesCalls);
+      expect(cubit.state.extensionsLoaded, isTrue);
+    });
   });
   });
 

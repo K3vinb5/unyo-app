@@ -57,6 +57,7 @@ import 'package:unyo/domain/entities/extension/video.dart' as ext;
 import 'package:unyo/domain/repositories/episode_repository.dart';
 import 'package:unyo/domain/repositories/media_id_cache.dart';
 import 'package:unyo/domain/repositories/user_repository.dart';
+import 'package:unyo/domain/utils/episode_list.dart';
 import 'package:unyo/hive_registrar.g.dart';
 
 import '../../core/services/api/shikimori/support/fake_rate_limiter_clock.dart';
@@ -446,7 +447,7 @@ void main() {
           episodesInfo: const [],
           episodesLoaded: false,
           selectedExtension: ExtensionModel.empty(),
-          extensionEpisodeResults: const [],
+          extensionEpisodeResults: EpisodeList.empty,
           mediaListEntry: MediaListEntryModel.empty(),
           availableCastDevices: const [],
           openingSkipTimes: AniskipTimesResults(),

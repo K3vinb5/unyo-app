@@ -30,6 +30,11 @@ class ExtensionsCubit extends Cubit<ExtensionsState> with EffectMixin<Extensions
   final ReloadNotifier? _reloadNotifier;
   late StreamSubscription<User> _loggedUserSubscription;
   StreamSubscription<ReloadType>? _reloadSubscription;
+  int _loadGeneration = 0;
+  int _availableAnimeRequest = 0;
+  int _availableMangaRequest = 0;
+  int _animeUpdatesRequest = 0;
+  int _mangaUpdatesRequest = 0;
 
   ExtensionsCubit(
     this._extensionRepositoryAniyomi,
@@ -68,9 +73,26 @@ class ExtensionsCubit extends Cubit<ExtensionsState> with EffectMixin<Extensions
 
   void _init() {
     _loggedUserSubscription = _loggedUserNotifier.userStream.listen((loggedUser) {
+      final User previous = state.loggedUser;
       emit(state.copyWith(loggedUser: loggedUser));
       if (!state.userLoaded) {
         _loadExtensions(loggedUser);
+        return;
+      }
+      final bool aniyomiChanged = !_sameUrls(
+        previous.settings.aniyomiExtensionsRepositories,
+        loggedUser.settings.aniyomiExtensionsRepositories,
+      );
+      final bool tachiyomiChanged = !_sameUrls(
+        previous.settings.tachiyomiExtensionsRepositories,
+        loggedUser.settings.tachiyomiExtensionsRepositories,
+      );
+      if (aniyomiChanged || tachiyomiChanged) {
+        _refreshRepositoryLists(
+          loggedUser,
+          aniyomi: aniyomiChanged,
+          tachiyomi: tachiyomiChanged,
+        );
       }
     });
     final ReloadNotifier? reloadNotifier = _reloadNotifier;
@@ -81,6 +103,27 @@ class ExtensionsCubit extends Cubit<ExtensionsState> with EffectMixin<Extensions
         }
       });
     }
+  }
+
+  bool _sameUrls(List<String> first, List<String> second) {
+    if (first.length != second.length) return false;
+    for (int i = 0; i < first.length; i++) {
+      if (first[i] != second[i]) return false;
+    }
+    return true;
+  }
+
+  Future<void> _refreshRepositoryLists(
+    User loggedUser, {
+    required bool aniyomi,
+    required bool tachiyomi,
+  }) {
+    return _runFetches(loggedUser, <Future<void> Function(User)>[
+      if (aniyomi) _fetchAvailableAnimeExtensions,
+      if (aniyomi) _fetchAnimeExtensionUpdates,
+      if (tachiyomi) _fetchAvailableMangaExtensions,
+      if (tachiyomi) _fetchMangaExtensionUpdates,
+    ]);
   }
 
   Future<void> _refreshExtensionLists(User loggedUser) async {
@@ -99,15 +142,24 @@ class ExtensionsCubit extends Cubit<ExtensionsState> with EffectMixin<Extensions
   /// its own error handling, so a failing endpoint still settles the flag.
   Future<void> _loadExtensions(User loggedUser) async {
     emit(state.copyWith(userLoaded: true));
-    await Future.wait([
-      _fetchAvailableAnimeExtensions(loggedUser),
-      _fetchAvailableMangaExtensions(loggedUser),
-      _fetchInstaledAnimeExtensions(loggedUser),
-      _fetchInstaledMangaExtensions(loggedUser),
-      _fetchAnimeExtensionUpdates(loggedUser),
-      _fetchMangaExtensionUpdates(loggedUser),
+    await _runFetches(loggedUser, <Future<void> Function(User)>[
+      _fetchAvailableAnimeExtensions,
+      _fetchAvailableMangaExtensions,
+      _fetchInstaledAnimeExtensions,
+      _fetchInstaledMangaExtensions,
+      _fetchAnimeExtensionUpdates,
+      _fetchMangaExtensionUpdates,
     ]);
-    if (isClosed) return;
+  }
+
+  Future<void> _runFetches(
+    User loggedUser,
+    List<Future<void> Function(User)> fetches,
+  ) async {
+    final int generation = ++_loadGeneration;
+    if (!isClosed) emit(state.copyWith(extensionsLoaded: false));
+    await Future.wait<void>(fetches.map((Future<void> Function(User) fetch) => fetch(loggedUser)));
+    if (isClosed || generation != _loadGeneration) return;
     emit(state.copyWith(extensionsLoaded: true));
   }
 
@@ -297,35 +349,43 @@ class ExtensionsCubit extends Cubit<ExtensionsState> with EffectMixin<Extensions
   }
 
   Future<void> _fetchAvailableAnimeExtensions(User loggedUser) async {
+    final int request = ++_availableAnimeRequest;
     try {
       _logger.i("Fetching available anime extensions for Aniyomi");
       Set<Extension> availableAniyomiExtensions = await _extensionRepositoryAniyomi
           .getAvailableAnimeExtensions(loggedUser);
+      if (isClosed || request != _availableAnimeRequest) return;
       emit(state.copyWith(availableAnimeExtensions: availableAniyomiExtensions.toList()));
     } on HttpServerException catch (e, stackTrace) {
+      if (isClosed || request != _availableAnimeRequest) return;
       handleError(
         "Failed to fetch available anime extensions:",
         responseBody: e.message,
         stackTrace: stackTrace,
       );
     } catch (e, stackTrace) {
+      if (isClosed || request != _availableAnimeRequest) return;
       handleError("Failed to fetch available anime extensions $e", stackTrace: stackTrace);
     }
   }
 
   Future<void> _fetchAvailableMangaExtensions(User loggedUser) async {
+    final int request = ++_availableMangaRequest;
     try {
       _logger.i("Fetching available manga extensions for Aniyomi");
       Set<Extension> availableTachiyomiExtensions = await _extensionRepositoryAniyomi
           .getAvailableMangaExtensions(loggedUser);
+      if (isClosed || request != _availableMangaRequest) return;
       emit(state.copyWith(availableMangaExtensions: availableTachiyomiExtensions.toList()));
     } on HttpServerException catch (e, stackTrace) {
+      if (isClosed || request != _availableMangaRequest) return;
       handleError(
         "Failed to fetch available manga extensions:",
         responseBody: e.message,
         stackTrace: stackTrace,
       );
     } catch (e, stackTrace) {
+      if (isClosed || request != _availableMangaRequest) return;
       handleError("Failed to fetch available manga extensions $e", stackTrace: stackTrace);
     }
   }
@@ -353,9 +413,11 @@ class ExtensionsCubit extends Cubit<ExtensionsState> with EffectMixin<Extensions
   }
 
   Future<void> _fetchAnimeExtensionUpdates(User loggedUser) async {
+    final int request = ++_animeUpdatesRequest;
     try {
       _logger.i("Fetching anime extension updates");
       final updates = await _extensionRepositoryAniyomi.getAnimeExtensionUpdates(loggedUser);
+      if (isClosed || request != _animeUpdatesRequest) return;
       emit(state.copyWith(animeExtensionUpdates: updates));
     } catch (e, stackTrace) {
       _logger.w("Failed to fetch anime extension updates", stackTrace: stackTrace);
@@ -363,9 +425,11 @@ class ExtensionsCubit extends Cubit<ExtensionsState> with EffectMixin<Extensions
   }
 
   Future<void> _fetchMangaExtensionUpdates(User loggedUser) async {
+    final int request = ++_mangaUpdatesRequest;
     try {
       _logger.i("Fetching manga extension updates");
       final updates = await _extensionRepositoryAniyomi.getMangaExtensionUpdates(loggedUser);
+      if (isClosed || request != _mangaUpdatesRequest) return;
       emit(state.copyWith(mangaExtensionUpdates: updates));
     } catch (e, stackTrace) {
       _logger.w("Failed to fetch manga extension updates", stackTrace: stackTrace);

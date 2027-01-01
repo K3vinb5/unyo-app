@@ -46,6 +46,7 @@ import 'package:unyo/domain/entities/media/video_info.dart';
 import 'package:unyo/domain/entities/user/settings.dart';
 import 'package:unyo/domain/entities/user/user.dart';
 import 'package:unyo/domain/repositories/media_id_cache.dart';
+import 'package:unyo/domain/utils/episode_list.dart';
 
 class MockUserNotifier extends Mock implements UserNotifier {}
 class MockVideoInfoNotifier extends Mock implements VideoInfoNotifier {}
@@ -248,7 +249,7 @@ void main() {
       episodesInfo: const [],
       episodesLoaded: false,
       selectedExtension: ExtensionModel.empty(),
-      extensionEpisodeResults: const [],
+      extensionEpisodeResults: EpisodeList.empty,
       mediaListEntry: MediaListEntryModel.empty(),
       availableCastDevices: const [],
       openingSkipTimes: AniskipTimesResults(),

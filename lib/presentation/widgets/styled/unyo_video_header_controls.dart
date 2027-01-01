@@ -44,7 +44,7 @@ class UnyoVideoHeaderControls extends StatelessWidget {
                           "${displayMediaTitle(state.selectedAnime.title)}  -  ${context.tr(
                             'details_episode_number',
                             namedArgs: <String, String>{
-                              'number': '${context.read<VideoCubit>().episodeNumberOf(state.videoInfo)}',
+                              'number': context.read<VideoCubit>().episodeLabelOf(state.videoInfo),
                             },
                           )}",
                           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),

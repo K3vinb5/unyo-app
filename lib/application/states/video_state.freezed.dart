@@ -14,7 +14,7 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$VideoState {
 
- User get loggedUser; VideoInfo get videoInfo; Anime get selectedAnime; List<EpisodeInfo> get episodesInfo; bool get episodesLoaded; Extension get selectedExtension; List<JSEpisode> get extensionEpisodeResults; MediaListEntry get mediaListEntry; List<CastDevice> get availableCastDevices; AniskipTimesResults get openingSkipTimes; AniskipTimesResults get endingSkipTimes; bool get isLoading;/// How the video surface fills the player area (WP #114). Mirrors the
+ User get loggedUser; VideoInfo get videoInfo; Anime get selectedAnime; List<EpisodeInfo> get episodesInfo; bool get episodesLoaded; Extension get selectedExtension; EpisodeList get extensionEpisodeResults; MediaListEntry get mediaListEntry; List<CastDevice> get availableCastDevices; AniskipTimesResults get openingSkipTimes; AniskipTimesResults get endingSkipTimes; bool get isLoading;/// How the video surface fills the player area (WP #114). Mirrors the
 /// persisted per-user setting; the controls button derives its icon from it.
  VideoDisplayMode get videoDisplayMode;/// Playlist index the up-next card was dismissed on (WP #113). The card is
 /// hidden only for that episode and re-arms when the episode changes.
@@ -29,12 +29,12 @@ $VideoStateCopyWith<VideoState> get copyWith => _$VideoStateCopyWithImpl<VideoSt
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is VideoState&&(identical(other.loggedUser, loggedUser) || other.loggedUser == loggedUser)&&(identical(other.videoInfo, videoInfo) || other.videoInfo == videoInfo)&&(identical(other.selectedAnime, selectedAnime) || other.selectedAnime == selectedAnime)&&const DeepCollectionEquality().equals(other.episodesInfo, episodesInfo)&&(identical(other.episodesLoaded, episodesLoaded) || other.episodesLoaded == episodesLoaded)&&(identical(other.selectedExtension, selectedExtension) || other.selectedExtension == selectedExtension)&&const DeepCollectionEquality().equals(other.extensionEpisodeResults, extensionEpisodeResults)&&(identical(other.mediaListEntry, mediaListEntry) || other.mediaListEntry == mediaListEntry)&&const DeepCollectionEquality().equals(other.availableCastDevices, availableCastDevices)&&(identical(other.openingSkipTimes, openingSkipTimes) || other.openingSkipTimes == openingSkipTimes)&&(identical(other.endingSkipTimes, endingSkipTimes) || other.endingSkipTimes == endingSkipTimes)&&(identical(other.isLoading, isLoading) || other.isLoading == isLoading)&&(identical(other.videoDisplayMode, videoDisplayMode) || other.videoDisplayMode == videoDisplayMode)&&(identical(other.upNextDismissedPlaylistIndex, upNextDismissedPlaylistIndex) || other.upNextDismissedPlaylistIndex == upNextDismissedPlaylistIndex)&&const DeepCollectionEquality().equals(other.effects, effects));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is VideoState&&(identical(other.loggedUser, loggedUser) || other.loggedUser == loggedUser)&&(identical(other.videoInfo, videoInfo) || other.videoInfo == videoInfo)&&(identical(other.selectedAnime, selectedAnime) || other.selectedAnime == selectedAnime)&&const DeepCollectionEquality().equals(other.episodesInfo, episodesInfo)&&(identical(other.episodesLoaded, episodesLoaded) || other.episodesLoaded == episodesLoaded)&&(identical(other.selectedExtension, selectedExtension) || other.selectedExtension == selectedExtension)&&(identical(other.extensionEpisodeResults, extensionEpisodeResults) || other.extensionEpisodeResults == extensionEpisodeResults)&&(identical(other.mediaListEntry, mediaListEntry) || other.mediaListEntry == mediaListEntry)&&const DeepCollectionEquality().equals(other.availableCastDevices, availableCastDevices)&&(identical(other.openingSkipTimes, openingSkipTimes) || other.openingSkipTimes == openingSkipTimes)&&(identical(other.endingSkipTimes, endingSkipTimes) || other.endingSkipTimes == endingSkipTimes)&&(identical(other.isLoading, isLoading) || other.isLoading == isLoading)&&(identical(other.videoDisplayMode, videoDisplayMode) || other.videoDisplayMode == videoDisplayMode)&&(identical(other.upNextDismissedPlaylistIndex, upNextDismissedPlaylistIndex) || other.upNextDismissedPlaylistIndex == upNextDismissedPlaylistIndex)&&const DeepCollectionEquality().equals(other.effects, effects));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,loggedUser,videoInfo,selectedAnime,const DeepCollectionEquality().hash(episodesInfo),episodesLoaded,selectedExtension,const DeepCollectionEquality().hash(extensionEpisodeResults),mediaListEntry,const DeepCollectionEquality().hash(availableCastDevices),openingSkipTimes,endingSkipTimes,isLoading,videoDisplayMode,upNextDismissedPlaylistIndex,const DeepCollectionEquality().hash(effects));
+int get hashCode => Object.hash(runtimeType,loggedUser,videoInfo,selectedAnime,const DeepCollectionEquality().hash(episodesInfo),episodesLoaded,selectedExtension,extensionEpisodeResults,mediaListEntry,const DeepCollectionEquality().hash(availableCastDevices),openingSkipTimes,endingSkipTimes,isLoading,videoDisplayMode,upNextDismissedPlaylistIndex,const DeepCollectionEquality().hash(effects));
 
 @override
 String toString() {
@@ -49,7 +49,7 @@ abstract mixin class $VideoStateCopyWith<$Res>  {
   factory $VideoStateCopyWith(VideoState value, $Res Function(VideoState) _then) = _$VideoStateCopyWithImpl;
 @useResult
 $Res call({
- User loggedUser, VideoInfo videoInfo, Anime selectedAnime, List<EpisodeInfo> episodesInfo, bool episodesLoaded, Extension selectedExtension, List<JSEpisode> extensionEpisodeResults, MediaListEntry mediaListEntry, List<CastDevice> availableCastDevices, AniskipTimesResults openingSkipTimes, AniskipTimesResults endingSkipTimes, bool isLoading, VideoDisplayMode videoDisplayMode, int? upNextDismissedPlaylistIndex, List<AppEffect> effects
+ User loggedUser, VideoInfo videoInfo, Anime selectedAnime, List<EpisodeInfo> episodesInfo, bool episodesLoaded, Extension selectedExtension, EpisodeList extensionEpisodeResults, MediaListEntry mediaListEntry, List<CastDevice> availableCastDevices, AniskipTimesResults openingSkipTimes, AniskipTimesResults endingSkipTimes, bool isLoading, VideoDisplayMode videoDisplayMode, int? upNextDismissedPlaylistIndex, List<AppEffect> effects
 });
 
 
@@ -75,7 +75,7 @@ as Anime,episodesInfo: null == episodesInfo ? _self.episodesInfo : episodesInfo 
 as List<EpisodeInfo>,episodesLoaded: null == episodesLoaded ? _self.episodesLoaded : episodesLoaded // ignore: cast_nullable_to_non_nullable
 as bool,selectedExtension: null == selectedExtension ? _self.selectedExtension : selectedExtension // ignore: cast_nullable_to_non_nullable
 as Extension,extensionEpisodeResults: null == extensionEpisodeResults ? _self.extensionEpisodeResults : extensionEpisodeResults // ignore: cast_nullable_to_non_nullable
-as List<JSEpisode>,mediaListEntry: null == mediaListEntry ? _self.mediaListEntry : mediaListEntry // ignore: cast_nullable_to_non_nullable
+as EpisodeList,mediaListEntry: null == mediaListEntry ? _self.mediaListEntry : mediaListEntry // ignore: cast_nullable_to_non_nullable
 as MediaListEntry,availableCastDevices: null == availableCastDevices ? _self.availableCastDevices : availableCastDevices // ignore: cast_nullable_to_non_nullable
 as List<CastDevice>,openingSkipTimes: null == openingSkipTimes ? _self.openingSkipTimes : openingSkipTimes // ignore: cast_nullable_to_non_nullable
 as AniskipTimesResults,endingSkipTimes: null == endingSkipTimes ? _self.endingSkipTimes : endingSkipTimes // ignore: cast_nullable_to_non_nullable
@@ -168,7 +168,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( User loggedUser,  VideoInfo videoInfo,  Anime selectedAnime,  List<EpisodeInfo> episodesInfo,  bool episodesLoaded,  Extension selectedExtension,  List<JSEpisode> extensionEpisodeResults,  MediaListEntry mediaListEntry,  List<CastDevice> availableCastDevices,  AniskipTimesResults openingSkipTimes,  AniskipTimesResults endingSkipTimes,  bool isLoading,  VideoDisplayMode videoDisplayMode,  int? upNextDismissedPlaylistIndex,  List<AppEffect> effects)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( User loggedUser,  VideoInfo videoInfo,  Anime selectedAnime,  List<EpisodeInfo> episodesInfo,  bool episodesLoaded,  Extension selectedExtension,  EpisodeList extensionEpisodeResults,  MediaListEntry mediaListEntry,  List<CastDevice> availableCastDevices,  AniskipTimesResults openingSkipTimes,  AniskipTimesResults endingSkipTimes,  bool isLoading,  VideoDisplayMode videoDisplayMode,  int? upNextDismissedPlaylistIndex,  List<AppEffect> effects)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _VideoState() when $default != null:
 return $default(_that.loggedUser,_that.videoInfo,_that.selectedAnime,_that.episodesInfo,_that.episodesLoaded,_that.selectedExtension,_that.extensionEpisodeResults,_that.mediaListEntry,_that.availableCastDevices,_that.openingSkipTimes,_that.endingSkipTimes,_that.isLoading,_that.videoDisplayMode,_that.upNextDismissedPlaylistIndex,_that.effects);case _:
@@ -189,7 +189,7 @@ return $default(_that.loggedUser,_that.videoInfo,_that.selectedAnime,_that.episo
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( User loggedUser,  VideoInfo videoInfo,  Anime selectedAnime,  List<EpisodeInfo> episodesInfo,  bool episodesLoaded,  Extension selectedExtension,  List<JSEpisode> extensionEpisodeResults,  MediaListEntry mediaListEntry,  List<CastDevice> availableCastDevices,  AniskipTimesResults openingSkipTimes,  AniskipTimesResults endingSkipTimes,  bool isLoading,  VideoDisplayMode videoDisplayMode,  int? upNextDismissedPlaylistIndex,  List<AppEffect> effects)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( User loggedUser,  VideoInfo videoInfo,  Anime selectedAnime,  List<EpisodeInfo> episodesInfo,  bool episodesLoaded,  Extension selectedExtension,  EpisodeList extensionEpisodeResults,  MediaListEntry mediaListEntry,  List<CastDevice> availableCastDevices,  AniskipTimesResults openingSkipTimes,  AniskipTimesResults endingSkipTimes,  bool isLoading,  VideoDisplayMode videoDisplayMode,  int? upNextDismissedPlaylistIndex,  List<AppEffect> effects)  $default,) {final _that = this;
 switch (_that) {
 case _VideoState():
 return $default(_that.loggedUser,_that.videoInfo,_that.selectedAnime,_that.episodesInfo,_that.episodesLoaded,_that.selectedExtension,_that.extensionEpisodeResults,_that.mediaListEntry,_that.availableCastDevices,_that.openingSkipTimes,_that.endingSkipTimes,_that.isLoading,_that.videoDisplayMode,_that.upNextDismissedPlaylistIndex,_that.effects);case _:
@@ -209,7 +209,7 @@ return $default(_that.loggedUser,_that.videoInfo,_that.selectedAnime,_that.episo
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( User loggedUser,  VideoInfo videoInfo,  Anime selectedAnime,  List<EpisodeInfo> episodesInfo,  bool episodesLoaded,  Extension selectedExtension,  List<JSEpisode> extensionEpisodeResults,  MediaListEntry mediaListEntry,  List<CastDevice> availableCastDevices,  AniskipTimesResults openingSkipTimes,  AniskipTimesResults endingSkipTimes,  bool isLoading,  VideoDisplayMode videoDisplayMode,  int? upNextDismissedPlaylistIndex,  List<AppEffect> effects)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( User loggedUser,  VideoInfo videoInfo,  Anime selectedAnime,  List<EpisodeInfo> episodesInfo,  bool episodesLoaded,  Extension selectedExtension,  EpisodeList extensionEpisodeResults,  MediaListEntry mediaListEntry,  List<CastDevice> availableCastDevices,  AniskipTimesResults openingSkipTimes,  AniskipTimesResults endingSkipTimes,  bool isLoading,  VideoDisplayMode videoDisplayMode,  int? upNextDismissedPlaylistIndex,  List<AppEffect> effects)?  $default,) {final _that = this;
 switch (_that) {
 case _VideoState() when $default != null:
 return $default(_that.loggedUser,_that.videoInfo,_that.selectedAnime,_that.episodesInfo,_that.episodesLoaded,_that.selectedExtension,_that.extensionEpisodeResults,_that.mediaListEntry,_that.availableCastDevices,_that.openingSkipTimes,_that.endingSkipTimes,_that.isLoading,_that.videoDisplayMode,_that.upNextDismissedPlaylistIndex,_that.effects);case _:
@@ -224,7 +224,7 @@ return $default(_that.loggedUser,_that.videoInfo,_that.selectedAnime,_that.episo
 
 
 class _VideoState extends VideoState {
-  const _VideoState({required this.loggedUser, required this.videoInfo, required this.selectedAnime, required final  List<EpisodeInfo> episodesInfo, required this.episodesLoaded, required this.selectedExtension, required final  List<JSEpisode> extensionEpisodeResults, required this.mediaListEntry, required final  List<CastDevice> availableCastDevices, required this.openingSkipTimes, required this.endingSkipTimes, required this.isLoading, this.videoDisplayMode = VideoDisplayMode.fit, this.upNextDismissedPlaylistIndex = null, final  List<AppEffect> effects = const <AppEffect>[]}): _episodesInfo = episodesInfo,_extensionEpisodeResults = extensionEpisodeResults,_availableCastDevices = availableCastDevices,_effects = effects,super._();
+  const _VideoState({required this.loggedUser, required this.videoInfo, required this.selectedAnime, required final  List<EpisodeInfo> episodesInfo, required this.episodesLoaded, required this.selectedExtension, required this.extensionEpisodeResults, required this.mediaListEntry, required final  List<CastDevice> availableCastDevices, required this.openingSkipTimes, required this.endingSkipTimes, required this.isLoading, this.videoDisplayMode = VideoDisplayMode.fit, this.upNextDismissedPlaylistIndex = null, final  List<AppEffect> effects = const <AppEffect>[]}): _episodesInfo = episodesInfo,_availableCastDevices = availableCastDevices,_effects = effects,super._();
   
 
 @override final  User loggedUser;
@@ -239,13 +239,7 @@ class _VideoState extends VideoState {
 
 @override final  bool episodesLoaded;
 @override final  Extension selectedExtension;
- final  List<JSEpisode> _extensionEpisodeResults;
-@override List<JSEpisode> get extensionEpisodeResults {
-  if (_extensionEpisodeResults is EqualUnmodifiableListView) return _extensionEpisodeResults;
-  // ignore: implicit_dynamic_type
-  return EqualUnmodifiableListView(_extensionEpisodeResults);
-}
-
+@override final  EpisodeList extensionEpisodeResults;
 @override final  MediaListEntry mediaListEntry;
  final  List<CastDevice> _availableCastDevices;
 @override List<CastDevice> get availableCastDevices {
@@ -281,12 +275,12 @@ _$VideoStateCopyWith<_VideoState> get copyWith => __$VideoStateCopyWithImpl<_Vid
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _VideoState&&(identical(other.loggedUser, loggedUser) || other.loggedUser == loggedUser)&&(identical(other.videoInfo, videoInfo) || other.videoInfo == videoInfo)&&(identical(other.selectedAnime, selectedAnime) || other.selectedAnime == selectedAnime)&&const DeepCollectionEquality().equals(other._episodesInfo, _episodesInfo)&&(identical(other.episodesLoaded, episodesLoaded) || other.episodesLoaded == episodesLoaded)&&(identical(other.selectedExtension, selectedExtension) || other.selectedExtension == selectedExtension)&&const DeepCollectionEquality().equals(other._extensionEpisodeResults, _extensionEpisodeResults)&&(identical(other.mediaListEntry, mediaListEntry) || other.mediaListEntry == mediaListEntry)&&const DeepCollectionEquality().equals(other._availableCastDevices, _availableCastDevices)&&(identical(other.openingSkipTimes, openingSkipTimes) || other.openingSkipTimes == openingSkipTimes)&&(identical(other.endingSkipTimes, endingSkipTimes) || other.endingSkipTimes == endingSkipTimes)&&(identical(other.isLoading, isLoading) || other.isLoading == isLoading)&&(identical(other.videoDisplayMode, videoDisplayMode) || other.videoDisplayMode == videoDisplayMode)&&(identical(other.upNextDismissedPlaylistIndex, upNextDismissedPlaylistIndex) || other.upNextDismissedPlaylistIndex == upNextDismissedPlaylistIndex)&&const DeepCollectionEquality().equals(other._effects, _effects));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _VideoState&&(identical(other.loggedUser, loggedUser) || other.loggedUser == loggedUser)&&(identical(other.videoInfo, videoInfo) || other.videoInfo == videoInfo)&&(identical(other.selectedAnime, selectedAnime) || other.selectedAnime == selectedAnime)&&const DeepCollectionEquality().equals(other._episodesInfo, _episodesInfo)&&(identical(other.episodesLoaded, episodesLoaded) || other.episodesLoaded == episodesLoaded)&&(identical(other.selectedExtension, selectedExtension) || other.selectedExtension == selectedExtension)&&(identical(other.extensionEpisodeResults, extensionEpisodeResults) || other.extensionEpisodeResults == extensionEpisodeResults)&&(identical(other.mediaListEntry, mediaListEntry) || other.mediaListEntry == mediaListEntry)&&const DeepCollectionEquality().equals(other._availableCastDevices, _availableCastDevices)&&(identical(other.openingSkipTimes, openingSkipTimes) || other.openingSkipTimes == openingSkipTimes)&&(identical(other.endingSkipTimes, endingSkipTimes) || other.endingSkipTimes == endingSkipTimes)&&(identical(other.isLoading, isLoading) || other.isLoading == isLoading)&&(identical(other.videoDisplayMode, videoDisplayMode) || other.videoDisplayMode == videoDisplayMode)&&(identical(other.upNextDismissedPlaylistIndex, upNextDismissedPlaylistIndex) || other.upNextDismissedPlaylistIndex == upNextDismissedPlaylistIndex)&&const DeepCollectionEquality().equals(other._effects, _effects));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,loggedUser,videoInfo,selectedAnime,const DeepCollectionEquality().hash(_episodesInfo),episodesLoaded,selectedExtension,const DeepCollectionEquality().hash(_extensionEpisodeResults),mediaListEntry,const DeepCollectionEquality().hash(_availableCastDevices),openingSkipTimes,endingSkipTimes,isLoading,videoDisplayMode,upNextDismissedPlaylistIndex,const DeepCollectionEquality().hash(_effects));
+int get hashCode => Object.hash(runtimeType,loggedUser,videoInfo,selectedAnime,const DeepCollectionEquality().hash(_episodesInfo),episodesLoaded,selectedExtension,extensionEpisodeResults,mediaListEntry,const DeepCollectionEquality().hash(_availableCastDevices),openingSkipTimes,endingSkipTimes,isLoading,videoDisplayMode,upNextDismissedPlaylistIndex,const DeepCollectionEquality().hash(_effects));
 
 @override
 String toString() {
@@ -301,7 +295,7 @@ abstract mixin class _$VideoStateCopyWith<$Res> implements $VideoStateCopyWith<$
   factory _$VideoStateCopyWith(_VideoState value, $Res Function(_VideoState) _then) = __$VideoStateCopyWithImpl;
 @override @useResult
 $Res call({
- User loggedUser, VideoInfo videoInfo, Anime selectedAnime, List<EpisodeInfo> episodesInfo, bool episodesLoaded, Extension selectedExtension, List<JSEpisode> extensionEpisodeResults, MediaListEntry mediaListEntry, List<CastDevice> availableCastDevices, AniskipTimesResults openingSkipTimes, AniskipTimesResults endingSkipTimes, bool isLoading, VideoDisplayMode videoDisplayMode, int? upNextDismissedPlaylistIndex, List<AppEffect> effects
+ User loggedUser, VideoInfo videoInfo, Anime selectedAnime, List<EpisodeInfo> episodesInfo, bool episodesLoaded, Extension selectedExtension, EpisodeList extensionEpisodeResults, MediaListEntry mediaListEntry, List<CastDevice> availableCastDevices, AniskipTimesResults openingSkipTimes, AniskipTimesResults endingSkipTimes, bool isLoading, VideoDisplayMode videoDisplayMode, int? upNextDismissedPlaylistIndex, List<AppEffect> effects
 });
 
 
@@ -326,8 +320,8 @@ as VideoInfo,selectedAnime: null == selectedAnime ? _self.selectedAnime : select
 as Anime,episodesInfo: null == episodesInfo ? _self._episodesInfo : episodesInfo // ignore: cast_nullable_to_non_nullable
 as List<EpisodeInfo>,episodesLoaded: null == episodesLoaded ? _self.episodesLoaded : episodesLoaded // ignore: cast_nullable_to_non_nullable
 as bool,selectedExtension: null == selectedExtension ? _self.selectedExtension : selectedExtension // ignore: cast_nullable_to_non_nullable
-as Extension,extensionEpisodeResults: null == extensionEpisodeResults ? _self._extensionEpisodeResults : extensionEpisodeResults // ignore: cast_nullable_to_non_nullable
-as List<JSEpisode>,mediaListEntry: null == mediaListEntry ? _self.mediaListEntry : mediaListEntry // ignore: cast_nullable_to_non_nullable
+as Extension,extensionEpisodeResults: null == extensionEpisodeResults ? _self.extensionEpisodeResults : extensionEpisodeResults // ignore: cast_nullable_to_non_nullable
+as EpisodeList,mediaListEntry: null == mediaListEntry ? _self.mediaListEntry : mediaListEntry // ignore: cast_nullable_to_non_nullable
 as MediaListEntry,availableCastDevices: null == availableCastDevices ? _self._availableCastDevices : availableCastDevices // ignore: cast_nullable_to_non_nullable
 as List<CastDevice>,openingSkipTimes: null == openingSkipTimes ? _self.openingSkipTimes : openingSkipTimes // ignore: cast_nullable_to_non_nullable
 as AniskipTimesResults,endingSkipTimes: null == endingSkipTimes ? _self.endingSkipTimes : endingSkipTimes // ignore: cast_nullable_to_non_nullable
