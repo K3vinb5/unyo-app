@@ -225,27 +225,25 @@ class MediaIdService {
     return _usableNativeId(mapping.nativeId);
   }
 
-  /// [manga]'s native id on [target], or null when the chain cannot verify one.
-  /// Mirror of [userNativeIdFor] for manga records.
-  Future<int?> mangaNativeIdFor(Manga manga, Service target) async {
-    await _purgeLastSessionMisses();
-    final Service provenance = MediaProvenance.ofManga(manga);
-    if (provenance == target) return manga.id;
+  /// [manga]'s native id on [target], or null when no id carried by the
+  /// record itself identifies it there.
+  ///
+  /// Manga never uses the anime pivot chain or the shared [MediaIdCache]:
+  /// MAL anime and manga ids overlap, and the cache keys carry no media type,
+  /// so an AniZip or Shikimori `animes` lookup would resolve a manga to an
+  /// anime (and writing it would poison later anime lookups). Only the
+  /// record's own id (same provider) or a positive `idMal` when the target is
+  /// MAL is trusted.
+  Future<int?> mangaNativeIdFor(Manga manga, Service target) async =>
+      mangaNativeIdFromRecord(manga, target);
 
-    final _LinkResolution resolution = await _resolveTarget(
-      source: provenance,
-      nativeId: '${manga.id}',
-      target: target,
-      title: MediaFields.searchTitleManga(manga),
-      knownMalId: manga.idMal,
-    );
-    final IdMapping? mapping = resolution.mapping;
-    if (mapping == null || !mapping.isResolved || mapping.service != target) {
-      _logger.w("Cannot resolve ${provenance.name}:${manga.id} to ${target.name}");
-      return null;
-    }
-    _logger.i("Resolved ${provenance.name}:${manga.id} to ${target.name}:${mapping.nativeId}");
-    return _usableNativeId(mapping.nativeId);
+  /// Synchronous rule behind [mangaNativeIdFor], shared with callers that
+  /// already hold the record and must not guess an identity.
+  static int? mangaNativeIdFromRecord(Manga manga, Service target) {
+    final Service provenance = MediaProvenance.ofManga(manga);
+    if (provenance == target) return _usableNativeId('${manga.id}');
+    if (target == Service.mal && manga.idMal > 0) return manga.idMal;
+    return null;
   }
 
   /// Caches the link the user confirmed in the dialog.

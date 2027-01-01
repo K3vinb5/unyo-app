@@ -70,4 +70,30 @@ abstract final class MediaListEntryDisplay {
         return normalized;
     }
   }
+
+  /// The i18n key for a known status label, or `null` when the status is
+  /// "not on list" or an unknown provider string (rendered verbatim).
+  static String? statusLabelKey(String status) {
+    switch (statusLabel(status)) {
+      case 'Current':
+        return 'details_status_current';
+      case 'Planning':
+        return 'details_status_planning';
+      case 'Completed':
+        return 'details_status_completed';
+      case 'Repeating':
+        return 'details_status_repeating';
+      case 'Paused':
+        return 'details_status_paused';
+      case 'Dropped':
+        return 'details_status_dropped';
+      default:
+        return null;
+    }
+  }
+
+  /// The i18n key for each dropdown option in [statusOptions].
+  static String statusOptionLabelKey(String option) {
+    return statusLabelKey(option) ?? 'details_status_not_on_list';
+  }
 }

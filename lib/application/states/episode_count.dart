@@ -43,8 +43,10 @@ class EpisodeCount {
   /// the slider never starts outside its own range.
   static int progressForControl({required int progress, required int episodeCount}) {
     final int normalized = progress < 0 ? 0 : progress;
-    final int upperBound = episodeCount < 0 ? 0 : episodeCount;
-    return normalized > upperBound ? upperBound : normalized;
+    // Zero/negative means "total unknown": show the value the user stored
+    // instead of collapsing it to 0 (the editor uses a number input there).
+    if (episodeCount <= 0) return normalized;
+    return normalized > episodeCount ? episodeCount : normalized;
   }
 
   /// Progress value to persist for an edit bounded by [episodeCount].

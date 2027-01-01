@@ -21,7 +21,10 @@ class MediaListStatusChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final String label = MediaListEntryDisplay.statusLabel(status) ?? context.tr('details_status_not_on_list');
+    final String? key = MediaListEntryDisplay.statusLabelKey(status);
+    final String label = key != null
+        ? context.tr(key)
+        : (MediaListEntryDisplay.statusLabel(status) ?? context.tr('details_status_not_on_list'));
     return UnyoInkWell(
       key: chipKey,
       onTap: onTap,

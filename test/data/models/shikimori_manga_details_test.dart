@@ -112,7 +112,7 @@ void main() {
       expect(details.mediaListEntry.progress, 42);
       expect(details.mediaListEntry.score, 9);
       expect(details.mediaListEntry.repeat, 2);
-      expect(details.mediaListEntry.status, 'ON HOLD');
+      expect(details.mediaListEntry.status, 'PAUSED');
     });
   });
 

@@ -8,6 +8,7 @@ import 'package:unyo/core/services/media/media_id_service.dart';
 import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/core/services/media/media_provenance.dart';
 import 'package:unyo/data/repositories/manga_repository_anilist.dart';
+import 'package:unyo/data/repositories/manga_repository_mal.dart';
 import 'package:unyo/data/repositories/manga_repository_shikimori.dart';
 import 'package:unyo/domain/entities/list/media_list_entry.dart';
 import 'package:unyo/domain/entities/media/manga.dart';
@@ -25,6 +26,7 @@ import 'package:unyo/domain/repositories/manga_repository.dart';
 class MangaRepositoryFactory implements MangaRepository {
   final MangaRepositoryAnilist _mangaRepositoryAnilist = sl<MangaRepositoryAnilist>();
   final MangaRepositoryShikimori _mangaRepositoryShikimori = sl<MangaRepositoryShikimori>();
+  final MangaRepositoryMal _mangaRepositoryMal = sl<MangaRepositoryMal>();
   final MediaIdService _mediaIdService = sl<MediaIdService>();
   final Logger _logger = sl<Logger>();
 
@@ -178,16 +180,18 @@ class MangaRepositoryFactory implements MangaRepository {
     }
     // A record from another provider (e.g. a MAL list entry opened under
     // AniList metadata) carries that provider's native id, never the metadata
-    // provider's: translate it through the MAL-pivot chain and refuse the read
-    // when no verified match exists.
+    // provider's. Manga has no safe cross-provider pivot: only show metadata
+    // when the record itself carries the target id, else fall back to the
+    // record's own (unlinked) details instead of sending a foreign id.
     final Service provenance = MediaProvenance.ofManga(selectedManga);
     if (provenance != metadataService) {
       final int? nativeId = await _mediaIdService.mangaNativeIdFor(selectedManga, metadataService);
       if (nativeId == null) {
-        throw MediaLinkUnresolvedException(
-          "No verified ${metadataService.name} entry for ${selectedManga.title.userPreferred} "
-          "(${provenance.name}:${selectedManga.id}); refusing to send a foreign id as a ${metadataService.name} id",
+        _logger.i(
+          "Showing the unlinked details for ${selectedManga.title.userPreferred} "
+          "(${provenance.name}:${selectedManga.id} has no ${metadataService.name} id)",
         );
+        return (false, MangaDetailsModel.empty());
       }
       selectedManga = MediaFields.withNativeIdManga(selectedManga, nativeId);
     }
@@ -302,29 +306,54 @@ class MangaRepositoryFactory implements MangaRepository {
   Future<MediaListEntry> updateMediaListEntry(
     MediaListEntry newMediaListEntry,
     Manga selectedManga,
-    User loggedUser,
-  ) async {
-    final Service provenance = MediaProvenance.ofManga(selectedManga);
-    if (provenance != loggedUser.settings.userService) {
+    User loggedUser, {
+    String? previousStatus,
+  }) async {
+    final Service userService = loggedUser.settings.userService;
+    if (!_isAddressableForUserProvider(selectedManga, userService)) {
       throw MediaLinkUnresolvedException(
-        "No verified ${loggedUser.settings.userService.name} manga entry for "
-        "${selectedManga.title.userPreferred} (${provenance.name}:${selectedManga.id}); "
+        "No verified $userService manga entry for "
+        "${selectedManga.title.userPreferred} (${MediaProvenance.ofManga(selectedManga).name}:${selectedManga.id}); "
         "skipping the list write instead of using a guessed id",
       );
     }
-    switch (loggedUser.settings.userService) {
+    switch (userService) {
       case Service.anilist:
         _logger.i("Updating Media List Entry to $newMediaListEntry on Anilist");
-        return _mangaRepositoryAnilist.updateMediaListEntry(newMediaListEntry, selectedManga, loggedUser);
+        return _mangaRepositoryAnilist.updateMediaListEntry(
+          newMediaListEntry,
+          selectedManga,
+          loggedUser,
+          previousStatus: previousStatus,
+        );
       case Service.shikimori:
         _logger.i("Updating Media List Entry to $newMediaListEntry on Shikimori");
-        return _mangaRepositoryShikimori.updateMediaListEntry(newMediaListEntry, selectedManga, loggedUser);
+        return _mangaRepositoryShikimori.updateMediaListEntry(
+          newMediaListEntry,
+          selectedManga,
+          loggedUser,
+          previousStatus: previousStatus,
+        );
       case Service.mal:
+        _logger.i("Updating Media List Entry to $newMediaListEntry on MyAnimeList");
+        return _mangaRepositoryMal.updateMediaListEntry(
+          newMediaListEntry,
+          selectedManga,
+          loggedUser,
+          previousStatus: previousStatus,
+        );
       case Service.kitsu:
       case Service.simkl:
-        _logger.i("Manga list writes are not available with ${loggedUser.settings.userService.name}");
+        _logger.i("Manga list writes are not available with $userService");
         return MediaListEntryModel.empty();
     }
+  }
+
+  /// Whether [selectedManga] carries enough identity to address [userService]'s
+  /// list: its own provider's native id, or (for MAL only) a positive `idMal`.
+  bool _isAddressableForUserProvider(Manga selectedManga, Service userService) {
+    if (MediaProvenance.ofManga(selectedManga) == userService) return true;
+    return MediaIdService.mangaNativeIdFromRecord(selectedManga, userService) != null;
   }
 
   /// The explicit delete route (WP #167), used only by the editor's trash
@@ -332,15 +361,15 @@ class MangaRepositoryFactory implements MangaRepository {
   /// user provider's own is refused instead of deleted through a guessed id.
   @override
   Future<MediaListEntry> deleteMediaListEntry(Manga selectedManga, User loggedUser) async {
-    final Service provenance = MediaProvenance.ofManga(selectedManga);
-    if (provenance != loggedUser.settings.userService) {
+    final Service userService = loggedUser.settings.userService;
+    if (!_isAddressableForUserProvider(selectedManga, userService)) {
       throw MediaLinkUnresolvedException(
-        "No verified ${loggedUser.settings.userService.name} manga entry for "
-        "${selectedManga.title.userPreferred} (${provenance.name}:${selectedManga.id}); "
+        "No verified $userService manga entry for "
+        "${selectedManga.title.userPreferred} (${MediaProvenance.ofManga(selectedManga).name}:${selectedManga.id}); "
         "skipping the list delete instead of using a guessed id",
       );
     }
-    switch (loggedUser.settings.userService) {
+    switch (userService) {
       case Service.anilist:
         _logger.i("Removing Media List Entry of ${selectedManga.title.userPreferred} on Anilist");
         return _mangaRepositoryAnilist.deleteMediaListEntry(selectedManga, loggedUser);
@@ -348,9 +377,11 @@ class MangaRepositoryFactory implements MangaRepository {
         _logger.i("Removing Media List Entry of ${selectedManga.title.userPreferred} on Shikimori");
         return _mangaRepositoryShikimori.deleteMediaListEntry(selectedManga, loggedUser);
       case Service.mal:
+        _logger.i("Removing Media List Entry of ${selectedManga.title.userPreferred} on MyAnimeList");
+        return _mangaRepositoryMal.deleteMediaListEntry(selectedManga, loggedUser);
       case Service.kitsu:
       case Service.simkl:
-        _logger.i("Manga list deletes are not available with ${loggedUser.settings.userService.name}");
+        _logger.i("Manga list deletes are not available with $userService");
         return MediaListEntryModel.empty();
     }
   }
@@ -361,16 +392,18 @@ class MangaRepositoryFactory implements MangaRepository {
     User loggedUser, {
     bool ignoreCache = false,
   }) async {
-    if (MediaProvenance.ofManga(selectedManga) != loggedUser.settings.userService) {
+    final Service userService = loggedUser.settings.userService;
+    if (!_isAddressableForUserProvider(selectedManga, userService)) {
       _logger.w("Cannot read a manga entry for a record that is not the user provider's own");
       return MediaListEntryModel.empty();
     }
-    switch (loggedUser.settings.userService) {
+    switch (userService) {
       case Service.anilist:
         return _mangaRepositoryAnilist.getMediaListEntry(selectedManga, loggedUser, ignoreCache: ignoreCache);
       case Service.shikimori:
         return _mangaRepositoryShikimori.getMediaListEntry(selectedManga, loggedUser, ignoreCache: ignoreCache);
       case Service.mal:
+        return _mangaRepositoryMal.getMediaListEntry(selectedManga, loggedUser, ignoreCache: ignoreCache);
       case Service.kitsu:
       case Service.simkl:
         return MediaListEntryModel.empty();

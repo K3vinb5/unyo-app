@@ -35,8 +35,9 @@ abstract class MangaRepository {
   Future<MediaListEntry> updateMediaListEntry(
     MediaListEntry newMediaListEntry,
     Manga selectedManga,
-    User loggedUser,
-  );
+    User loggedUser, {
+    String? previousStatus,
+  });
 
   /// Removes the viewer's list entry — the *only* delete route, used by the
   /// editor's trash action after its confirmation (WP #167).

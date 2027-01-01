@@ -398,7 +398,12 @@ class AnimeRepositoryAnilist with RepositoryMixin implements AnimeRepository {
   }
 
   @override
-  Future<MediaListEntry> updateMediaListEntry(MediaListEntry newMediaListEntry, Anime selectedAnime, User loggedUser) {
+  Future<MediaListEntry> updateMediaListEntry(
+    MediaListEntry newMediaListEntry,
+    Anime selectedAnime,
+    User loggedUser, {
+    String? previousStatus,
+  }) {
     return _mediaListEntryRequests.write(newMediaListEntry, selectedAnime.id, loggedUser);
   }
 

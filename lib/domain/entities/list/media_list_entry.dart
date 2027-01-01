@@ -6,6 +6,7 @@ import 'package:unyo/core/services/api/dto/shikimori/anime_details_query_entity.
 import 'package:unyo/core/services/api/dto/shikimori/manga_details_query_entity.dart';
 import 'package:unyo/data/adapters/adapters_names.dart' as names;
 import 'package:unyo/data/adapters/adapters_types.dart' as types;
+import 'package:unyo/data/models/shikimori/media/shikimori_list_status_policy.dart';
 import 'package:unyo/presentation/widgets/text/text_utils.dart';
 
 part 'media_list_entry.freezed.dart';
@@ -153,7 +154,7 @@ abstract class MediaListEntryModel with _$MediaListEntryModel implements MediaLi
       progressVolumes: 0,
       score: score.toDouble(),
       repeat: repeat,
-      status: status.toUpperCase().replaceAll("_", " "),
+      status: ShikimoriListStatusPolicy.toUnified(status),
       startedAt: TextUtils.formatISO8601DateTime(createdAt),
       completedAt: TextUtils.formatISO8601DateTime(updatedAt),
     );

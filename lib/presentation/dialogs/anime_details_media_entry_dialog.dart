@@ -4,6 +4,9 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:unyo/application/cubits/anime_details_cubit.dart';
 import 'package:unyo/application/states/anime_details_state.dart';
 import 'package:unyo/application/states/episode_count.dart';
+import 'package:unyo/core/enums/service.dart';
+import 'package:unyo/data/models/mal/user/mal_user_model.dart';
+import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
 import 'package:unyo/presentation/dialogs/media_entry_editor.dart';
 
 /// Anime details list editor: binds the shared [MediaEntryEditor] layout to
@@ -22,6 +25,16 @@ class AnimeDetailsMediaEntryDialog extends StatelessWidget {
     metadataTotal: state.selectedAnime.episodes,
   );
 
+
+  bool _showDates(AnimeDetailsState state) {
+    final user = state.loggedUser;
+    final Service service = user.settings.userService;
+    return user is! MalUserModel &&
+        user is! ShikimoriUserModel &&
+        service != Service.mal &&
+        service != Service.shikimori;
+  }
+
   @override
   Widget build(BuildContext context) {
     return BlocProvider.value(
@@ -29,6 +42,9 @@ class AnimeDetailsMediaEntryDialog extends StatelessWidget {
       child: BlocBuilder<AnimeDetailsCubit, AnimeDetailsState>(
         builder: (context, state) => MediaEntryEditor(
           entry: state.newMediaListEntry,
+          title: state.selectedAnime.title.userPreferred,
+          showDates: _showDates(state),
+          isSaving: state.isSaving,
           progressMax: _episodeCount(state),
           progressLabel: context.tr('details_progress'),
           onStatusChanged: context.read<AnimeDetailsCubit>().updateMediaListEntryStatus,

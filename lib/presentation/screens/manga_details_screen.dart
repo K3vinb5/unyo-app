@@ -191,6 +191,18 @@ class _MangaDetailsViewState extends State<_MangaDetailsView> {
                                                 text: state.selectedManga.averageScore.toString(),
                                                 iconData: Icons.star,
                                               ),
+                                              if (state.mediaLinkUnresolved)
+                                                Container(
+                                                  padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 8.h),
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.grey.withValues(alpha: 0.3),
+                                                    borderRadius: BorderRadius.circular(8.0),
+                                                  ),
+                                                  child: Text(
+                                                    context.tr('details_no_match_found'),
+                                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                                  ),
+                                                ),
                                             ],
                                           ),
                                           // The list-editor entry point (WP #167):

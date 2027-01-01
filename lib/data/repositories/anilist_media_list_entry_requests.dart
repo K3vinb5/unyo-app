@@ -2,6 +2,7 @@
 import 'package:unyo/core/services/api/dto/anilist/delete_media_list_entry_entity.dart';
 import 'package:unyo/core/services/api/dto/anilist/media_details_media_list_entry_entity.dart';
 import 'package:unyo/core/services/api/dto/anilist/save_media_list_entry_entity.dart';
+import 'package:unyo/application/cubits/media_list_entry_editing.dart';
 import 'package:unyo/core/services/api/graphql/graphql_response.dart';
 import 'package:unyo/core/services/api/graphql/graphql_service.dart';
 import 'package:unyo/core/services/api/graphql/queries/anilist_queries.dart' as anilist_queries;
@@ -48,15 +49,28 @@ class AnilistMediaListEntryRequests with RepositoryMixin {
         'Refusing to save a list entry with no status: a save never deletes, use remove() explicitly.',
       );
     }
+    final String status = entry.status.trim().toUpperCase().replaceAll(' ', '_');
+    if (!MediaListEntryEditing.unifiedStatuses.contains(status)) {
+      throw ArgumentError.value(
+        entry.status,
+        'entry.status',
+        'Unrecognised AniList list status; a save never deletes and unknown statuses never reach the API',
+      );
+    }
     ApiGraphQLResponse<SaveMediaListEntryEntity> saveMediaListEntry = await _graphQLService
         .mutation<SaveMediaListEntryEntity>(
       query: anilist_queries.updateMediaEntryQuery,
       fromJson: SaveMediaListEntryEntity.fromJson,
       variables: {
         "mediaId": mediaId,
-        "status": entry.status.toUpperCase(),
+        "status": status,
         if (entry.progress != -1) "progress": entry.progress,
-        if (entry.score != -1.0) "score": entry.score,
+        if (entry.progressVolumes != -1) "progressVolumes": entry.progressVolumes,
+        if (entry.repeat != -1) "repeat": entry.repeat,
+        // The editor reads and writes one scale: the query requests
+        // POINT_10_DECIMAL (0-10 float) and the mutation sends scoreRaw on
+        // AniList's 0-100 scale (score * 10), per the current API docs.
+        if (entry.score != -1.0) "scoreRaw": (entry.score.clamp(0, 10) * 10).round(),
         "startedAt": {
           "day": int.tryParse(entry.startedAt[0]),
           "month": int.tryParse(entry.startedAt[1]),
@@ -101,6 +115,9 @@ class AnilistMediaListEntryRequests with RepositoryMixin {
       headers: _headers(loggedUser),
     );
     throwIfGraphQlError(deleted);
+    if (!deleted.data.deleteMediaListEntry.deleted) {
+      throw StateError('AniList answered deleted: false; the entry is still on the list.');
+    }
     return MediaListEntryModel.empty();
   }
 

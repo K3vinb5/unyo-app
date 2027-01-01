@@ -448,7 +448,7 @@ query Page(\$type: MediaType, \$mediaId: Int, \$page: Int, \$perPage: Int) {
     }
     mediaListEntry {
       progress
-      score
+      score(format: POINT_10_DECIMAL)
       repeat
       status
       startedAt {
@@ -477,7 +477,7 @@ query Page(\$mediaId: Int) {
     mediaListEntry {
       id
       progress
-      score
+      score(format: POINT_10_DECIMAL)
       repeat
       status
       startedAt {
@@ -584,11 +584,11 @@ query (
 // }
 const updateMediaEntryQuery =
 '''
-mutation SaveMediaListEntry(\$mediaId: Int, \$progress: Int, \$progressVolumes: Int, \$repeat: Int, \$score: Float, \$startedAt: FuzzyDateInput, \$completedAt: FuzzyDateInput, \$status: MediaListStatus) {
-  SaveMediaListEntry(mediaId: \$mediaId, progress: \$progress, progressVolumes: \$progressVolumes, repeat: \$repeat, score: \$score, startedAt: \$startedAt, completedAt: \$completedAt, status: \$status) {
+mutation SaveMediaListEntry(\$mediaId: Int, \$progress: Int, \$progressVolumes: Int, \$repeat: Int, \$scoreRaw: Int, \$startedAt: FuzzyDateInput, \$completedAt: FuzzyDateInput, \$status: MediaListStatus) {
+  SaveMediaListEntry(mediaId: \$mediaId, progress: \$progress, progressVolumes: \$progressVolumes, repeat: \$repeat, scoreRaw: \$scoreRaw, startedAt: \$startedAt, completedAt: \$completedAt, status: \$status) {
     progress
     repeat
-    score
+    score(format: POINT_10_DECIMAL)
     status
     startedAt {
       day
@@ -597,6 +597,7 @@ mutation SaveMediaListEntry(\$mediaId: Int, \$progress: Int, \$progressVolumes: 
     }
     completedAt {
       day
+      month
       year
     }
     progressVolumes

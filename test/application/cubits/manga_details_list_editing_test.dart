@@ -1,0 +1,475 @@
+// External dependencies
+import 'dart:async';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mocktail/mocktail.dart';
+
+// Internal dependencies
+import 'package:unyo/application/cubits/manga_details_cubit.dart';
+import 'package:unyo/application/effects/app_effects.dart';
+import '../../core/di/locator.dart' show setupTestLocator;
+import 'package:unyo/core/enums/service.dart';
+import 'package:unyo/core/notification/manga_genres_notifier.dart';
+import 'package:unyo/core/notification/manga_notifier.dart';
+import 'package:unyo/core/notification/media_list_notifier.dart';
+import 'package:unyo/core/notification/reload/reload_notifier.dart';
+import 'package:unyo/core/notification/reload/reload_type.dart';
+import 'package:unyo/core/notification/user_notifier.dart';
+import 'package:unyo/core/services/api/http/http_exception.dart';
+import 'package:unyo/core/services/media/media_link_exception.dart';
+import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
+import 'package:unyo/data/models/mal/user/mal_user_model.dart';
+import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
+import 'package:unyo/data/repositories/extension_repository_aniyomi.dart';
+import 'package:unyo/domain/entities/extension/extension.dart';
+import 'package:unyo/domain/entities/list/media_list_entry.dart';
+import 'package:unyo/domain/entities/media/manga.dart';
+import 'package:unyo/domain/entities/media/manga_details.dart';
+import 'package:unyo/domain/entities/media/title.dart';
+import 'package:unyo/domain/entities/user/settings.dart';
+import 'package:unyo/domain/entities/user/user.dart';
+import 'package:unyo/domain/repositories/manga_repository.dart';
+import 'package:unyo/domain/repositories/user_repository.dart';
+import 'package:unyo/presentation/dialogs/manga_details_media_entry_dialog.dart';
+
+class MockBuildContext extends Mock implements BuildContext {}
+
+class MockMangaRepository extends Mock implements MangaRepository {}
+class MockExtensionRepositoryAniyomi extends Mock implements ExtensionRepositoryAniyomi {}
+class MockUserRepository extends Mock implements UserRepository {}
+class MockUserNotifier extends Mock implements UserNotifier {}
+class MockMangaNotifier extends Mock implements MangaNotifier {}
+class MockMangaGenresNotifier extends Mock implements MangaGenresNotifier {}
+class MockMediaListNotifier extends Mock implements MediaListNotifier {}
+class MockReloadNotifier extends Mock implements ReloadNotifier {}
+
+void main() {
+  late MangaDetailsCubit cubit;
+  late MockMangaRepository mangaRepository;
+  late MockExtensionRepositoryAniyomi extensionRepository;
+  late MockUserRepository userRepository;
+  late MockUserNotifier userNotifier;
+  late MockMangaNotifier mangaNotifier;
+  late MockMangaGenresNotifier mangaGenresNotifier;
+  late MockMediaListNotifier mediaListNotifier;
+  late MockReloadNotifier reloadNotifier;
+  late StreamController<Manga> mangaStreamController;
+  late StreamController<User> userStreamController;
+  late MockBuildContext buildContext;
+
+  final MangaModel firstManga = MangaModel.empty().copyWith(
+    id: 30001,
+    idMal: 101,
+    chapters: 12,
+    title: const TitleModel(
+      romaji: 'First Manga',
+      english: 'First Manga',
+      nativeTitle: 'First Manga',
+      userPreferred: 'First Manga',
+    ),
+  );
+  final MangaModel secondManga = MangaModel.empty().copyWith(
+    id: 30002,
+    idMal: 102,
+    chapters: 24,
+    title: const TitleModel(
+      romaji: 'Second Manga',
+      english: 'Second Manga',
+      nativeTitle: 'Second Manga',
+      userPreferred: 'Second Manga',
+    ),
+  );
+
+  const AnilistUserModel anilistUser = AnilistUserModel(
+    id: '1',
+    name: 'tester',
+    settings: SettingsModel(userService: Service.anilist, metadataService: Service.anilist),
+    avatarImage: '',
+    bannerImage: '',
+    accessCode: '',
+    accessToken: 'access',
+    refreshToken: '',
+  );
+
+  MalUserModel malUserWithMetadata(Service metadataService) => MalUserModel(
+        id: '56789',
+        name: 'tester',
+        settings: SettingsModel.empty().copyWith(
+          userService: Service.mal,
+          metadataService: metadataService,
+        ),
+        avatarImage: '',
+        bannerImage: '',
+        accessToken: 'access-token',
+        refreshToken: 'stored-refresh',
+        accessTokenExpiresAt: '2099-01-01T00:00:00.000',
+        profileUrl: '',
+      );
+
+  ShikimoriUserModel shikimoriUser() => ShikimoriUserModel(
+        id: '23456789',
+        name: 'tester',
+        settings: SettingsModel(userService: Service.shikimori, metadataService: Service.shikimori),
+        avatarImage: '',
+        bannerImage: '',
+        accessToken: 'stored-access',
+        refreshToken: 'stored-refresh',
+        accessTokenExpiresAt: '2099-01-01T00:00:00.000',
+        profileUrl: '',
+      );
+
+  MediaListEntry entryWith({
+    int progress = 0,
+    int progressVolumes = 0,
+    double score = 7.5,
+    int repeat = 0,
+    String status = 'CURRENT',
+  }) =>
+      MediaListEntryModel(
+        progress: progress,
+        progressVolumes: progressVolumes,
+        score: score,
+        repeat: repeat,
+        status: status,
+        startedAt: const <String>['~', '~', '~'],
+        completedAt: const <String>['~', '~', '~'],
+      );
+
+  MangaDetailsCubit buildCubit() => MangaDetailsCubit(
+        mangaRepository,
+        userNotifier,
+        mangaNotifier,
+        mangaGenresNotifier,
+        mediaListNotifier,
+        extensionRepository,
+        userRepository,
+        reloadNotifier: reloadNotifier,
+      );
+
+  setUpAll(() {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    registerFallbackValue(UserModel.empty());
+    registerFallbackValue(ExtensionModel.empty());
+    registerFallbackValue(MangaModel.empty());
+    registerFallbackValue(MediaListEntryModel.empty());
+    registerFallbackValue(ReloadType.empty);
+  });
+
+  setUp(() async {
+    await setupTestLocator();
+    mangaRepository = MockMangaRepository();
+    extensionRepository = MockExtensionRepositoryAniyomi();
+    userRepository = MockUserRepository();
+    userNotifier = MockUserNotifier();
+    mangaNotifier = MockMangaNotifier();
+    mangaGenresNotifier = MockMangaGenresNotifier();
+    mediaListNotifier = MockMediaListNotifier();
+    reloadNotifier = MockReloadNotifier();
+    mangaStreamController = StreamController<Manga>.broadcast();
+    userStreamController = StreamController<User>.broadcast();
+    addTearDown(mangaStreamController.close);
+    addTearDown(userStreamController.close);
+    buildContext = MockBuildContext();
+    when(() => buildContext.mounted).thenReturn(false);
+
+    when(() => userNotifier.userStream).thenAnswer((_) => userStreamController.stream);
+    when(() => mangaNotifier.mangaStream).thenAnswer((_) => mangaStreamController.stream);
+    when(() => mediaListNotifier.mediaListStream).thenAnswer((_) => const Stream.empty());
+    when(() => reloadNotifier.reloadStream).thenAnswer((_) => const Stream.empty());
+    when(() => extensionRepository.getInstalledMangaExtensions(any())).thenAnswer((_) async => <Extension>{});
+    when(() => mangaRepository.getMangaDetails(any(), any(), service: any(named: 'service')))
+        .thenAnswer((_) async => (true, MangaDetailsModel.empty().copyWith(mediaListEntry: entryWith())));
+    when(() => mangaRepository.getTrendingMangas(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+        .thenAnswer((_) async => (false, <Manga>[]));
+    when(() => mangaRepository.getMediaCoverImages(any(), ignoreCache: any(named: 'ignoreCache')))
+        .thenAnswer((_) async => <String>[]);
+    when(() => mangaRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+        .thenAnswer((_) async => entryWith());
+    when(() => mangaRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+        .thenAnswer((Invocation invocation) async => invocation.positionalArguments.first as MediaListEntry);
+    when(() => mangaRepository.deleteMediaListEntry(any(), any()))
+        .thenAnswer((_) async => MediaListEntryModel.empty());
+    when(() => userRepository.updateUserInfo(any())).thenAnswer((_) async {});
+  });
+
+  tearDown(() async {
+    await cubit.close();
+  });
+
+  Future<void> startCubit(User user, Manga manga) async {
+    cubit = buildCubit();
+    await pumpEventQueue();
+    userStreamController.add(user);
+    await pumpEventQueue();
+    mangaStreamController.add(manga);
+    await pumpEventQueue();
+  }
+
+  group('MangaDetailsCubit list editing review fixes', () {
+    test('a save after a failed first read retries the read once and rebases untouched fields', () async {
+      when(() => mangaRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenThrow(Exception('initial read failed'));
+      await startCubit(malUserWithMetadata(Service.anilist), firstManga);
+
+      const MediaListEntry live = MediaListEntryModel(
+        progress: 9,
+        progressVolumes: 2,
+        score: 5,
+        repeat: 1,
+        status: 'PAUSED',
+        startedAt: <String>['1', '1', '2020'],
+        completedAt: <String>['2', '2', '2021'],
+      );
+      when(() => mangaRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => live);
+      await cubit.updateMediaListEntryScore(9);
+
+      await cubit.updateMediaListEntry(buildContext);
+
+      final List<dynamic> captured = verify(() => mangaRepository.updateMediaListEntry(
+            captureAny(),
+            any(),
+            any(),
+            previousStatus: captureAny(named: 'previousStatus'),
+          )).captured;
+      final MediaListEntry written = captured[0] as MediaListEntry;
+      expect(written, (live as MediaListEntryModel).copyWith(score: 9));
+      expect(captured[1], 'PAUSED');
+    });
+
+    test('a failed write keeps the editor open; a second save writes the same rebased entry', () async {
+      const MediaListEntry live = MediaListEntryModel(
+        progress: 9,
+        progressVolumes: 2,
+        score: 5,
+        repeat: 1,
+        status: 'PAUSED',
+        startedAt: <String>['1', '1', '2020'],
+        completedAt: <String>['2', '2', '2021'],
+      );
+      when(() => mangaRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => live);
+      await startCubit(malUserWithMetadata(Service.anilist), firstManga);
+      when(() => mangaRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+          .thenThrow(HttpServerException(500, 'boom'));
+      await cubit.updateMediaListEntryScore(9);
+
+      await cubit.updateMediaListEntry(buildContext);
+      expect(cubit.state.newMediaListEntry.score, 9);
+      expect(cubit.state.isSaving, isFalse);
+      verifyNever(() => reloadNotifier.emitReload(any()));
+
+      when(() => mangaRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+          .thenAnswer((Invocation invocation) async => invocation.positionalArguments.first as MediaListEntry);
+      await cubit.updateMediaListEntry(buildContext);
+
+      final List<MediaListEntry> written = verify(() => mangaRepository.updateMediaListEntry(
+            captureAny(),
+            any(),
+            any(),
+            previousStatus: any(named: 'previousStatus'),
+          )).captured.cast<MediaListEntry>();
+      expect(written, hasLength(2));
+      for (final MediaListEntry entry in written) {
+        expect(entry, (live as MediaListEntryModel).copyWith(score: 9));
+      }
+    });
+
+    test('a title switch while a save is running drops the late reply', () async {
+      await startCubit(anilistUser, firstManga);
+      final Completer<MediaListEntry> saveCompleter = Completer<MediaListEntry>();
+      when(() => mangaRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+          .thenAnswer((_) => saveCompleter.future);
+
+      final Future<void> save = cubit.updateMediaListEntry(buildContext);
+      await pumpEventQueue();
+      mangaStreamController.add(secondManga);
+      await pumpEventQueue();
+
+      saveCompleter.complete(entryWith(progress: 9, status: 'COMPLETED'));
+      await save;
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedManga.id, secondManga.id);
+      expect(cubit.state.mediaListEntry.progress, isNot(9));
+      expect(cubit.state.newMediaListEntry.progress, isNot(9));
+      verifyNever(() => reloadNotifier.emitReload(any()));
+    });
+
+    test('a title switch while a delete is running drops the late reply', () async {
+      await startCubit(anilistUser, firstManga);
+      final Completer<MediaListEntry> deleteCompleter = Completer<MediaListEntry>();
+      when(() => mangaRepository.deleteMediaListEntry(any(), any())).thenAnswer((_) => deleteCompleter.future);
+
+      final Future<void> remove = cubit.removeMediaListEntry(buildContext);
+      await pumpEventQueue();
+      mangaStreamController.add(secondManga);
+      await pumpEventQueue();
+
+      deleteCompleter.complete(MediaListEntryModel.empty());
+      await remove;
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedManga.id, secondManga.id);
+      expect(cubit.state.mediaListEntry.progress, isNot(9));
+      expect(cubit.state.newMediaListEntry.progress, isNot(9));
+      verifyNever(() => reloadNotifier.emitReload(any()));
+    });
+
+    test('a double tap on save sends one request', () async {
+      await startCubit(anilistUser, firstManga);
+      final Completer<MediaListEntry> saveCompleter = Completer<MediaListEntry>();
+      when(() => mangaRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+          .thenAnswer((_) => saveCompleter.future);
+
+      final Future<void> first = cubit.updateMediaListEntry(buildContext);
+      final Future<void> second = cubit.updateMediaListEntry(buildContext);
+      expect(cubit.state.isSaving, isTrue);
+      await pumpEventQueue();
+      saveCompleter.complete(entryWith(progress: 4, status: 'CURRENT'));
+      await Future.wait(<Future<void>>[first, second]);
+
+      verify(() => mangaRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')))
+          .called(1);
+      expect(cubit.state.isSaving, isFalse);
+    });
+
+    test('a double tap on delete sends one request', () async {
+      await startCubit(anilistUser, firstManga);
+      final Completer<MediaListEntry> deleteCompleter = Completer<MediaListEntry>();
+      when(() => mangaRepository.deleteMediaListEntry(any(), any())).thenAnswer((_) => deleteCompleter.future);
+
+      final Future<void> first = cubit.removeMediaListEntry(buildContext);
+      final Future<void> second = cubit.removeMediaListEntry(buildContext);
+      expect(cubit.state.isSaving, isTrue);
+      await pumpEventQueue();
+      deleteCompleter.complete(MediaListEntryModel.empty());
+      await Future.wait(<Future<void>>[first, second]);
+
+      verify(() => mangaRepository.deleteMediaListEntry(any(), any())).called(1);
+      expect(cubit.state.isSaving, isFalse);
+    });
+
+    test('deleting success empties entry and draft, marks read/no-entry and refetches with ignoreCache', () async {
+      when(() => mangaRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => entryWith(progress: 3, status: 'CURRENT'));
+      await startCubit(anilistUser, firstManga);
+      clearInteractions(mangaRepository);
+
+      await cubit.removeMediaListEntry(buildContext);
+
+      expect(MediaListEntryModel.isNoStatus(cubit.state.mediaListEntry.status), isTrue);
+      expect(MediaListEntryModel.isNoStatus(cubit.state.newMediaListEntry.status), isTrue);
+      verify(() => mangaRepository.getMediaListEntry(any(), any(), ignoreCache: true)).called(1);
+      verify(() => reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated)).called(1);
+    });
+
+    test('a failed delete keeps the editor open and the current entry intact', () async {
+      await startCubit(anilistUser, firstManga);
+      when(() => mangaRepository.deleteMediaListEntry(any(), any()))
+          .thenThrow(HttpServerException(500, 'boom'));
+
+      await cubit.removeMediaListEntry(buildContext);
+
+      expect(MediaListEntryModel.isNoStatus(cubit.state.newMediaListEntry.status), isFalse);
+      expect(cubit.state.isSaving, isFalse);
+      verifyNever(() => reloadNotifier.emitReload(any()));
+    });
+
+    test('Shikimori manga seeds from the REST read so a score edit keeps chapters and volumes', () async {
+      when(() => mangaRepository.getMangaDetails(any(), any(), service: any(named: 'service')))
+          .thenAnswer((_) async => (true, MangaDetailsModel.empty().copyWith(
+                mediaListEntry: entryWith(progress: 0, progressVolumes: 0, status: 'ADD TO LIST'),
+              )));
+      when(() => mangaRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+          .thenAnswer((_) async => entryWith(progress: 12, progressVolumes: 3, score: 7, status: 'CURRENT'));
+      await startCubit(shikimoriUser(), firstManga);
+
+      expect(cubit.state.mediaListEntry.progress, 12);
+      expect(cubit.state.mediaListEntry.progressVolumes, 3);
+      expect(cubit.state.newMediaListEntry.progress, 12);
+      expect(cubit.state.newMediaListEntry.progressVolumes, 3);
+
+      await cubit.updateMediaListEntryScore(8);
+      await cubit.updateMediaListEntry(buildContext);
+
+      final MediaListEntry written = verify(() => mangaRepository.updateMediaListEntry(
+            captureAny(),
+            any(),
+            any(),
+            previousStatus: any(named: 'previousStatus'),
+          )).captured.single as MediaListEntry;
+      expect(written.progress, 12);
+      expect(written.progressVolumes, 3);
+      expect(written.score, 8);
+      expect(written.status, 'CURRENT');
+    });
+
+    test('an unlinked manga gets no write and no delete', () async {
+      when(() => mangaRepository.getMangaDetails(any(), any(), service: any(named: 'service')))
+          .thenThrow(const MediaLinkUnresolvedException('no verified mapping'));
+      await startCubit(anilistUser, firstManga);
+      expect(cubit.state.mediaLinkUnresolved, isTrue);
+
+      await cubit.updateMediaListEntryStatus('Current');
+      clearInteractions(mangaRepository);
+      await cubit.updateMediaListEntry(buildContext);
+      await cubit.removeMediaListEntry(buildContext);
+
+      verifyNever(() => mangaRepository.updateMediaListEntry(any(), any(), any(), previousStatus: any(named: 'previousStatus')));
+      verifyNever(() => mangaRepository.deleteMediaListEntry(any(), any()));
+    });
+
+    test('opening the editor resets the draft to the current entry', () async {
+      when(() => mangaRepository.getMangaDetails(any(), any(), service: any(named: 'service')))
+          .thenAnswer((_) async => (true, MangaDetailsModel.empty().copyWith(
+                mediaListEntry: entryWith(progress: 5, status: 'CURRENT'),
+              )));
+      await startCubit(anilistUser, firstManga);
+      await cubit.updateMediaListEntryProgress(9);
+      expect(cubit.state.newMediaListEntry.progress, 9);
+
+      cubit.openMangaDetailsMediaEntryDialog(buildContext);
+
+      expect(cubit.state.newMediaListEntry.progress, 5);
+      final List<ShowWidgetDialogEffect> dialogs = cubit.state.effects.whereType<ShowWidgetDialogEffect>().toList();
+      expect(dialogs.last.dialog, isA<MangaDetailsMediaEntryDialog>());
+    });
+
+    test('an unknown chapters total never clamps a saved progress to 0', () async {
+      when(() => mangaRepository.getMangaDetails(any(), any(), service: any(named: 'service')))
+          .thenAnswer((_) async => (true, MangaDetailsModel.empty().copyWith(
+                mediaListEntry: entryWith(progress: 5, status: 'CURRENT'),
+              )));
+      await startCubit(anilistUser, firstManga.copyWith(chapters: 0));
+
+      await cubit.updateMediaListEntry(buildContext);
+
+      final MediaListEntry written = verify(() => mangaRepository.updateMediaListEntry(
+            captureAny(),
+            any(),
+            any(),
+            previousStatus: any(named: 'previousStatus'),
+          )).captured.single as MediaListEntry;
+      expect(written.progress, 5);
+    });
+
+    test('an AniList score of 7.5 survives an untouched save through the cubit', () async {
+      when(() => mangaRepository.getMangaDetails(any(), any(), service: any(named: 'service')))
+          .thenAnswer((_) async => (true, MangaDetailsModel.empty().copyWith(
+                mediaListEntry: entryWith(progress: 2, score: 7.5, status: 'CURRENT'),
+              )));
+      await startCubit(anilistUser, firstManga);
+
+      await cubit.updateMediaListEntry(buildContext);
+
+      final MediaListEntry written = verify(() => mangaRepository.updateMediaListEntry(
+            captureAny(),
+            any(),
+            any(),
+            previousStatus: any(named: 'previousStatus'),
+          )).captured.single as MediaListEntry;
+      expect(written.score, 7.5);
+    });
+  });
+}

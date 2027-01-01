@@ -5,6 +5,8 @@ import 'package:logger/logger.dart';
 import 'package:unyo/core/di/locator.dart';
 import 'package:unyo/core/enums/service.dart';
 import 'package:unyo/core/services/api/mal/mal_user_rate_service.dart';
+import 'package:unyo/core/services/media/media_id_service.dart';
+import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/data/models/mal/media/mal_list_status_policy.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/data/repositories/repository_mixin.dart';
@@ -29,30 +31,57 @@ class MangaRepositoryMal with RepositoryMixin implements MangaRepository {
   final Logger _logger = sl<Logger>();
 
   /// WP #156: manga writes go to `PUT /manga/{id}/my_list_status` (chapters +
-  /// volumes counters), and an empty-status entry is the delete.
-  ///
-  /// Deliberately **not** on [MangaRepository]: the interface has no list-entry
-  /// API yet (manga entries are not editable in the v1 UI), so this stays a
-  /// concrete capability the factory does not route to — exactly like
-  /// `MangaRepositoryShikimori`.
+  /// volumes counters); a missing or unmapped status is refused by the service
+  /// and removals go through [deleteMediaListEntry].
+  @override
   Future<MediaListEntry> updateMediaListEntry(
     MediaListEntry newMediaListEntry,
     Manga selectedManga,
-    User loggedUser,
-  ) async {
+    User loggedUser, {
+    String? previousStatus,
+  }) async {
     _logger.i("Updating Media List Entry to $newMediaListEntry on MyAnimeList");
     final MalUserModel? account = _malAccount(loggedUser);
     if (account == null) return MediaListEntryModel.empty();
+    final int? targetId = MediaIdService.mangaNativeIdFromRecord(selectedManga, Service.mal);
+    if (targetId == null) {
+      throw MediaLinkUnresolvedException(
+        "No verified MyAnimeList id for manga ${selectedManga.title.userPreferred} "
+        "(${selectedManga.id}); skipping the write instead of guessing",
+      );
+    }
     return _userRateService.updateEntry(
       user: account,
-      targetId: selectedManga.id,
+      targetId: targetId,
       target: MalListTarget.manga,
       entry: newMediaListEntry,
+      previousStatus: previousStatus,
+    );
+  }
+
+  /// Removes the user's manga entry. A 404 is the desired end state.
+  @override
+  Future<MediaListEntry> deleteMediaListEntry(Manga selectedManga, User loggedUser) async {
+    _logger.i("Removing Media List Entry of ${selectedManga.title.userPreferred} on MyAnimeList");
+    final MalUserModel? account = _malAccount(loggedUser);
+    if (account == null) return MediaListEntryModel.empty();
+    final int? targetId = MediaIdService.mangaNativeIdFromRecord(selectedManga, Service.mal);
+    if (targetId == null) {
+      throw MediaLinkUnresolvedException(
+        "No verified MyAnimeList id for manga ${selectedManga.title.userPreferred} "
+        "(${selectedManga.id}); skipping the delete instead of guessing",
+      );
+    }
+    return _userRateService.deleteEntry(
+      user: account,
+      targetId: targetId,
+      target: MalListTarget.manga,
     );
   }
 
   /// The reader is `GET /manga/{id}?fields=my_list_status`; no status (or a
   /// 404 media id) reads as the empty entry.
+  @override
   Future<MediaListEntry> getMediaListEntry(
     Manga selectedManga,
     User loggedUser, {
@@ -61,9 +90,11 @@ class MangaRepositoryMal with RepositoryMixin implements MangaRepository {
     _logger.i("Fetching User Media List Entry from MyAnimeList for ${selectedManga.title.userPreferred}");
     final MalUserModel? account = _malAccount(loggedUser);
     if (account == null) return MediaListEntryModel.empty();
+    final int? targetId = MediaIdService.mangaNativeIdFromRecord(selectedManga, Service.mal);
+    if (targetId == null) return MediaListEntryModel.empty();
     return _userRateService.getEntry(
       user: account,
-      targetId: selectedManga.id,
+      targetId: targetId,
       target: MalListTarget.manga,
     );
   }

@@ -376,8 +376,13 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
 
 
   Future<void> _getAvailableCastDevices() async {
-    List<CastDevice> availableCastDevices = await CastDiscoveryService().search();
-    emit(state.copyWith(availableCastDevices: availableCastDevices));
+    try {
+      List<CastDevice> availableCastDevices = await CastDiscoveryService().search();
+      if (isClosed) return;
+      emit(state.copyWith(availableCastDevices: availableCastDevices));
+    } catch (e, stackTrace) {
+      _logger.w("Cast discovery unavailable: $e", stackTrace: stackTrace);
+    }
   }
 
   Future<void> _connectAndPlayMediaOnCastDevice(CastDevice device) async {
@@ -615,7 +620,7 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
         final updateMediaEntryTriggerDuration = Duration(seconds: (_videoService.duration.inSeconds * 0.8).toInt());
         _updateMediaEntryTimer = Timer.periodic(const Duration(seconds: 30), (updateTimer) async {
           if (_videoService.position >= updateMediaEntryTriggerDuration) {
-            _markEpisodeAsWatched();
+            markEpisodeAsWatched();
             updateTimer.cancel();
           }
         });
@@ -628,28 +633,71 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
     });
   }
 
-  Future<void> _markEpisodeAsWatched() async {
-    if (state.mediaListEntry.progress >= state.videoInfo.playlistIndex + 1) {
-      _logger.d("Episode ${state.videoInfo.playlistIndex + 1} is already marked as watched. No update needed.");
+  Future<void> markEpisodeAsWatched() async {
+    final Anime requestedAnime = state.selectedAnime;
+    final int requestedAnimeId = requestedAnime.id;
+    final User loggedUser = state.loggedUser;
+    final int watchedThrough = state.videoInfo.playlistIndex + 1;
+    if (!_mediaListEntryNotifier.currentEntryRead) {
+      try {
+        _logger.i("List entry was not read; reading it before marking episode $watchedThrough watched");
+        final MediaListEntry read = await _animeRepository.getMediaListEntry(
+          requestedAnime,
+          loggedUser,
+          ignoreCache: true,
+        );
+        if (isClosed || state.selectedAnime.id != requestedAnimeId) {
+          _logger.d("Discarding the entry re-read: the title changed or the cubit closed");
+          return;
+        }
+        _mediaListEntryNotifier.updateSelectedMediaListEntry(read, entryRead: true);
+        emit(state.copyWith(mediaListEntry: read));
+      } catch (e, stackTrace) {
+        if (isClosed || state.selectedAnime.id != requestedAnimeId) return;
+        _logger.w(
+          "Skipped marking the episode as watched: the list entry could not be read: $e",
+          stackTrace: stackTrace,
+        );
+        showSnackBarEffect(
+          'error_progress_not_saved',
+          messageKey: 'error_progress_entry_not_matched',
+          contentType: ContentType.warning,
+        );
+        return;
+      }
+    }
+    if (isClosed || state.selectedAnime.id != requestedAnimeId) return;
+    final MediaListEntry currentEntry = state.mediaListEntry;
+    if (currentEntry.progress >= watchedThrough) {
+      _logger.d("Episode $watchedThrough is already marked as watched. No update needed.");
       return;
     }
-    _logger.i("Marking episode ${state.videoInfo.playlistIndex + 1} as watched in media list.");
+    _logger.i("Marking episode $watchedThrough as watched in media list.");
     try {
-      MediaListEntry desiredMediaListEntry = (state.mediaListEntry as MediaListEntryModel).copyWith(
-        progress: state.videoInfo.playlistIndex + 1,
-        status: VideoCubit.statusAfterWatchingEpisode(state.mediaListEntry.status),
+      MediaListEntry desiredMediaListEntry = (currentEntry as MediaListEntryModel).copyWith(
+        progress: watchedThrough,
+        status: VideoCubit.statusAfterWatchingEpisode(currentEntry.status),
       );
       _logger.i("Updating Media List Entry to $desiredMediaListEntry");
       MediaListEntry savedMediaListEntry = await _animeRepository.updateMediaListEntry(
         desiredMediaListEntry,
-        state.selectedAnime,
-        state.loggedUser,
+        requestedAnime,
+        loggedUser,
+        previousStatus: currentEntry.status,
       );
-      emit(state.copyWith(mediaListEntry: savedMediaListEntry));
+      // The entry is saved, so the pages reload even if the player was closed or
+      // moved on meanwhile; only the player's own state depends on the title.
+      if (!isClosed &&
+          state.selectedAnime.id == requestedAnimeId &&
+          state.mediaListEntry.progress <= savedMediaListEntry.progress) {
+        emit(state.copyWith(mediaListEntry: savedMediaListEntry));
+        _mediaListEntryNotifier.updateSelectedMediaListEntry(savedMediaListEntry, entryRead: true);
+      }
       _reloadNotifier.emitReload(ReloadType.videoMediaListEntryUpdated);
       // Watching an episode is a progress-only edit: home shows that progress in
       // Continue Watching, so it has to reload too (WP #110).
       _reloadNotifier.emitReload(ReloadType.homeMediaListEntryUpdated);
+      if (isClosed) return;
     } on MediaLinkUnresolvedException catch (e, stackTrace) {
       // No verified user-provider entry: the progress write was skipped, so do
       // not claim success either.
@@ -661,9 +709,13 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
       );
       return;
     } on HttpServerException catch (e, stackTrace) {
+      if (isClosed) return;
       handleError("Error updating Anime Entry:", responseBody: e.message, stackTrace: stackTrace);
+      return;
     } catch (e, stackTrace) {
+      if (isClosed) return;
       handleError("Error updating Anime Entry: $e", stackTrace: stackTrace);
+      return;
     }
     showSnackBarEffect(
       'common_episode_marked_complete',

@@ -20,6 +20,7 @@ void main() {
     void Function()? onDelete,
     void Function()? onConfirm,
     void Function(int)? onProgressChanged,
+    bool isSaving = false,
   }) async {
     tester.view.physicalSize = const Size(1920, 1080);
     tester.view.devicePixelRatio = 1.0;
@@ -33,6 +34,8 @@ void main() {
           home: Scaffold(
             body: MediaEntryEditor(
               entry: entry,
+              title: 'Test Title',
+              isSaving: isSaving,
               progressMax: progressMax,
               progressLabel: progressLabel,
               onStatusChanged: (_) {},
@@ -107,6 +110,49 @@ void main() {
     });
   });
 
+  group('MediaEntryEditor unknown total and busy state', () {
+    testWidgets('an unknown total shows a number input without clamping the value to 0', (tester) async {
+      int? reported;
+      await pumpEditor(
+        tester,
+        entry: MediaListEntryModel.empty().copyWith(status: 'CURRENT', progress: 5),
+        progressMax: 0,
+        onProgressChanged: (value) => reported = value,
+      );
+
+      expect(find.byKey(MediaEntryEditor.progressInputKey), findsOneWidget);
+      expect(find.byType(Slider), findsOneWidget, reason: 'only the score slider remains');
+      expect(find.text('5'), findsOneWidget);
+
+      await tester.enterText(find.byKey(MediaEntryEditor.progressInputKey), '12');
+      await tester.pump();
+
+      expect(reported, 12);
+    });
+
+    testWidgets('a saving editor disables confirm and delete', (tester) async {
+      int confirms = 0;
+      int deletions = 0;
+      await pumpEditor(
+        tester,
+        entry: MediaListEntryModel.empty().copyWith(status: 'CURRENT'),
+        progressMax: 12,
+        isSaving: true,
+        onConfirm: () => confirms++,
+        onDelete: () => deletions++,
+      );
+
+      await tester.tap(find.byKey(MediaEntryEditor.deleteButtonKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+
+      expect(deletions, 0);
+      expect(confirms, 0);
+      expect(find.byKey(ConfirmDialog.dialogKey), findsNothing);
+    });
+  });
+
   group('MediaEntryEditor removal', () {
     testWidgets('the trash icon asks for confirmation before deleting', (tester) async {
       int deletions = 0;
@@ -122,7 +168,7 @@ void main() {
 
       expect(find.byKey(ConfirmDialog.dialogKey), findsOneWidget);
       expect(inConfirmCard(find.text('Remove from list')), findsOneWidget);
-      expect(inConfirmCard(find.text('Remove this entry from your list?')), findsOneWidget);
+      expect(inConfirmCard(find.text('Remove Test Title from your list?')), findsOneWidget);
       expect(deletions, 0, reason: 'nothing is deleted until the user confirms');
 
       await tester.tap(inConfirmCard(find.text('Confirm')));

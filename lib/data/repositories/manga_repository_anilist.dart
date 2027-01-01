@@ -326,8 +326,9 @@ class MangaRepositoryAnilist with RepositoryMixin implements MangaRepository {
   Future<MediaListEntry> updateMediaListEntry(
     MediaListEntry newMediaListEntry,
     Manga selectedManga,
-    User loggedUser,
-  ) {
+    User loggedUser, {
+    String? previousStatus,
+  }) {
     return _mediaListEntryRequests.write(newMediaListEntry, selectedManga.id, loggedUser);
   }
 

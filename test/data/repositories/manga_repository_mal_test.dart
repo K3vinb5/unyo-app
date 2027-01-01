@@ -11,6 +11,7 @@ import 'package:unyo/core/di/locator.dart' show sl;
 import 'package:unyo/core/services/api/mal/mal_auth_service.dart';
 import 'package:unyo/core/services/api/mal/mal_rate_limiter.dart';
 import 'package:unyo/core/services/api/mal/mal_user_rate_service.dart';
+import 'package:unyo/core/services/media/media_link_exception.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/data/repositories/manga_repository_mal.dart';
 import 'package:unyo/data/repositories/user_repository_mal.dart';
@@ -205,6 +206,86 @@ void main() {
         throwsA(isA<ArgumentError>()),
       );
       expect(wire.requests, isEmpty);
+    });
+
+
+    test('an AniList manga writes to its MAL idMal and an unaddressable one sends no write', () async {
+      wire.answers = <Object>[
+        (
+          200,
+          jsonEncode(<String, dynamic>{
+            'status': 'reading',
+            'num_chapters_read': 1,
+            'num_volumes_read': 0,
+          }),
+        ),
+      ];
+      final MangaModel translated = MangaModel.empty().copyWith(id: 30025, idMal: 25);
+
+      await repository.updateMediaListEntry(entry(progress: 1), translated, malUser());
+      expect(wire.requests.single.url.path, '/v2/manga/25/my_list_status');
+
+      wire.requests.clear();
+      final MangaModel unaddressable = MangaModel.empty().copyWith(id: 30025, idMal: 0);
+      await expectLater(
+        repository.updateMediaListEntry(entry(progress: 1), unaddressable, malUser()),
+        throwsA(isA<MediaLinkUnresolvedException>()),
+      );
+      expect(wire.requests, isEmpty, reason: 'no write may be sent without a verified MAL id');
+      expect(
+        (await repository.getMediaListEntry(unaddressable, malUser())).status,
+        MediaListEntryModel.empty().status,
+      );
+    });
+
+    test('updateMediaListEntry forwards previousStatus so a rewatch status edit sends no status flag', () async {
+      wire.answers = <Object>[
+        (
+          200,
+          jsonEncode(<String, dynamic>{
+            'status': 'completed',
+            'score': 9,
+            'num_chapters_read': 12,
+            'num_volumes_read': 2,
+            'is_rereading': true,
+            'num_times_reread': 1,
+          }),
+        ),
+      ];
+
+      await repository.updateMediaListEntry(
+        entry(progress: 12, progressVolumes: 2, score: 9, repeat: 1, status: 'REPEATING'),
+        manga(),
+        malUser(),
+        previousStatus: 'REPEATING',
+      );
+
+      final Map<String, String> fields = wire.requests.single.bodyFields;
+      expect(fields.containsKey('status'), isFalse);
+      expect(fields.containsKey('is_rereading'), isFalse);
+      expect(fields['score'], '9');
+      expect(fields['num_chapters_read'], '12');
+      expect(fields['num_volumes_read'], '2');
+    });
+
+    test('deleteMediaListEntry removes the manga entry and returns the empty entry', () async {
+      wire.answers = <Object>[(204, '')];
+
+      final MediaListEntry deleted = await repository.deleteMediaListEntry(manga(), malUser());
+
+      expect(MediaListEntryModel.isNoStatus(deleted.status), isTrue);
+      final RecordedMalRequest request = wire.requests.single;
+      expect(request.method, 'DELETE');
+      expect(request.url.toString(), '${config.malApiBase}/manga/30002/my_list_status');
+    });
+
+    test('a 404 on deleteMediaListEntry counts as already deleted', () async {
+      wire.answers = <Object>[(404, '{}')];
+
+      final MediaListEntry deleted = await repository.deleteMediaListEntry(manga(), malUser());
+
+      expect(MediaListEntryModel.isNoStatus(deleted.status), isTrue);
+      expect(wire.requests, hasLength(1));
     });
 
     test('a non-MyAnimeList account degrades to the empty entry without any request', () async {

@@ -304,8 +304,9 @@ class MangaRepositoryShikimori with RepositoryMixin implements MangaRepository {
   Future<MediaListEntry> updateMediaListEntry(
     MediaListEntry newMediaListEntry,
     Manga selectedManga,
-    User loggedUser,
-  ) async {
+    User loggedUser, {
+    String? previousStatus,
+  }) async {
     if (MediaListEntryModel.isNoStatus(newMediaListEntry.status)) {
       throw StateError(
         'Refusing to save a Shikimori rate with no status: a save never deletes, use deleteMediaListEntry().',
@@ -329,11 +330,10 @@ class MangaRepositoryShikimori with RepositoryMixin implements MangaRepository {
     _logger.i("Removing Media List Entry of ${selectedManga.title.userPreferred} on Shikimori");
     final ShikimoriUserModel? account = _shikimoriAccount(loggedUser);
     if (account == null) return MediaListEntryModel.empty();
-    return _userRateService.updateEntry(
+    return _userRateService.deleteEntry(
       user: account,
       targetId: selectedManga.id,
       target: ShikimoriUserRateTarget.manga,
-      entry: MediaListEntryModel.empty(),
     );
   }
 

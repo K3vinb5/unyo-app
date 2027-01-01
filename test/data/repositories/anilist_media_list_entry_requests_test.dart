@@ -15,6 +15,8 @@ import 'package:unyo/domain/entities/user/settings.dart';
 class RecordingGraphQLService implements GraphQLService {
   final List<String> queries = <String>[];
   final List<String> mutations = <String>[];
+  final List<Map<String, dynamic>?> queryVariables = <Map<String, dynamic>?>[];
+  final List<Map<String, dynamic>?> mutationVariables = <Map<String, dynamic>?>[];
   final Map<String, Map<String, dynamic>> payloadByQuery = <String, Map<String, dynamic>>{};
 
   @override
@@ -26,6 +28,7 @@ class RecordingGraphQLService implements GraphQLService {
     bool ignoreCache = false,
   }) async {
     queries.add(query);
+    queryVariables.add(variables);
     return ApiGraphQLResponse<T>(data: fromJson(payloadByQuery[query] ?? const <String, dynamic>{}));
   }
 
@@ -38,6 +41,7 @@ class RecordingGraphQLService implements GraphQLService {
     bool ignoreCache = true,
   }) async {
     mutations.add(query);
+    mutationVariables.add(variables);
     return ApiGraphQLResponse<T>(data: fromJson(payloadByQuery[query] ?? const <String, dynamic>{}));
   }
 }
@@ -133,6 +137,66 @@ void main() {
       await requests.remove(7, user);
 
       expect(graphQLService.queries, <String>[anilist_queries.mediaListEntryQuery]);
+      expect(graphQLService.mutations, isEmpty);
+    });
+
+    test('a delete answered with deleted: false throws instead of claiming success', () async {
+      graphQLService.payloadByQuery[anilist_queries.mediaListEntryQuery] = <String, dynamic>{
+        'Media': <String, dynamic>{
+          'mediaListEntry': <String, dynamic>{'id': 987},
+        },
+      };
+      graphQLService.payloadByQuery[anilist_queries.deleteMediaListEntryQuery] = <String, dynamic>{
+        'DeleteMediaListEntry': <String, dynamic>{'deleted': false},
+      };
+
+      await expectLater(requests.remove(7, user), throwsStateError);
+    });
+  });
+
+  group('AniList score scale', () {
+    test('reads the score as POINT_10_DECIMAL so 7.5 stays 7.5', () async {
+      graphQLService.payloadByQuery[anilist_queries.mediaListEntryQuery] = <String, dynamic>{
+        'Media': <String, dynamic>{
+          'mediaListEntry': <String, dynamic>{'id': 1, 'progress': 2, 'score': 7.5, 'status': 'CURRENT'},
+        },
+      };
+
+      final MediaListEntry read = await requests.read(7, user);
+
+      expect(read.score, 7.5);
+      expect(anilist_queries.mediaListEntryQuery, contains('score(format: POINT_10_DECIMAL)'));
+    });
+
+    test('writes the score with scoreRaw on the 0-100 scale (7.5 -> 75) and reads it back', () async {
+      graphQLService.payloadByQuery[anilist_queries.updateMediaEntryQuery] = <String, dynamic>{
+        'SaveMediaListEntry': <String, dynamic>{'progress': 2, 'score': 7.5, 'status': 'CURRENT'},
+      };
+
+      final MediaListEntry stored = await requests.write(
+        MediaListEntryModel.empty().copyWith(status: 'CURRENT', progress: 2, score: 7.5),
+        7,
+        user,
+      );
+
+      final Map<String, dynamic> variables = graphQLService.mutationVariables.single!;
+      expect(variables['scoreRaw'], 75);
+      expect(variables.containsKey('score'), isFalse);
+      expect(anilist_queries.updateMediaEntryQuery, contains('scoreRaw'));
+      expect(anilist_queries.updateMediaEntryQuery, contains('score(format: POINT_10_DECIMAL)'));
+      expect(stored.score, 7.5);
+    });
+
+    test('an unmapped status throws and never dispatches a removal', () async {
+      await expectLater(
+        requests.write(
+          MediaListEntryModel.empty().copyWith(status: 'Not A Status'),
+          7,
+          user,
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+      expect(graphQLService.queries, isEmpty);
       expect(graphQLService.mutations, isEmpty);
     });
   });

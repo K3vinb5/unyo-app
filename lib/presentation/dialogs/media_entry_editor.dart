@@ -24,16 +24,30 @@ import 'package:unyo/presentation/widgets/styled/unyo_slider.dart';
 class MediaEntryEditor extends StatelessWidget {
   static const Key dialogKey = ValueKey('media-entry-editor');
   static const Key deleteButtonKey = ValueKey('media-entry-editor-delete');
+  static const Key progressInputKey = ValueKey('media-entry-editor-progress-input');
 
   /// The entry being edited (the cubit's *draft* copy, not the stored one).
   final MediaListEntry entry;
 
+  /// Title shown in the removal confirmation, so the user knows what the trash
+  /// action is about to remove.
+  final String title;
+
   /// Upper bound of the progress slider — episodes for anime, chapters for
-  /// manga. Zero means "unknown": the slider keeps its 0-minimum.
+  /// manga. Zero or negative means "unknown": the editor renders a number
+  /// input instead of clamping the value to 0.
   final int progressMax;
 
-  /// Localized title of the progress slider.
+  /// Localized title of the progress control.
   final String progressLabel;
+
+  /// Whether the tracker stores start/completion dates (AniList) or the
+  /// controls must stay hidden (MAL and Shikimori).
+  final bool showDates;
+
+  /// True while a save or delete is in flight: every action is disabled so a
+  /// double tap cannot send a second request.
+  final bool isSaving;
 
   final void Function(String?) onStatusChanged;
   final void Function(int) onProgressChanged;
@@ -49,6 +63,7 @@ class MediaEntryEditor extends StatelessWidget {
   const MediaEntryEditor({
     super.key,
     required this.entry,
+    required this.title,
     required this.progressMax,
     required this.progressLabel,
     required this.onStatusChanged,
@@ -59,6 +74,8 @@ class MediaEntryEditor extends StatelessWidget {
     required this.onCancel,
     required this.onConfirm,
     required this.onDelete,
+    this.showDates = true,
+    this.isSaving = false,
   });
 
   /// `day/month/year`, or the entity's `~` marker when no date is set.
@@ -70,7 +87,10 @@ class MediaEntryEditor extends StatelessWidget {
       context: context,
       builder: (dialogContext) => ConfirmDialog(
         title: dialogContext.tr('details_remove_entry_title'),
-        message: dialogContext.tr('details_remove_entry_message'),
+        message: dialogContext.tr(
+          'details_remove_entry_message',
+          namedArgs: <String, String>{'title': title},
+        ),
         onConfirm: onDelete,
       ),
     );
@@ -78,6 +98,16 @@ class MediaEntryEditor extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String selectedStatus = MediaListEntryDisplay.statusLabel(entry.status) ??
+        context.tr('details_status_not_on_list');
+    final Map<String, String> statusLabels = <String, String>{
+      for (final String option in MediaListEntryDisplay.statusOptions)
+        option: context.tr(MediaListEntryDisplay.statusOptionLabelKey(option)),
+    };
+    final int progressValue = EpisodeCount.progressForControl(
+      progress: entry.progress,
+      episodeCount: progressMax,
+    );
     return Dialog(
       key: dialogKey,
       backgroundColor: const Color.fromARGB(255, 30, 30, 30),
@@ -100,77 +130,90 @@ class MediaEntryEditor extends StatelessWidget {
                       ),
                       IconButton(
                         key: deleteButtonKey,
-                        onPressed: () => _confirmRemoval(context),
+                        onPressed: isSaving ? null : () => _confirmRemoval(context),
                         icon: const Icon(Icons.delete),
                         style: const ButtonStyle(fixedSize: WidgetStatePropertyAll(Size(12.0, 12.0))),
                       ),
                     ],
                   ),
                   SizedBox(height: 25.0.h),
-                  UnyoDropdown(
-                    children: MediaListEntryDisplay.statusOptions,
-                    label: context.tr('details_status'),
-                    onPressed: onStatusChanged,
-                    selectedValue:
-                        MediaListEntryDisplay.statusLabel(entry.status) ??
-                        context.tr('details_status_not_on_list'),
-                  ),
-                  SizedBox(height: 25.0.h),
-                  UnyoSlider(
-                    minValue: 0,
-                    initialValue: EpisodeCount.progressForControl(
-                      progress: entry.progress,
-                      episodeCount: progressMax,
+                  IgnorePointer(
+                    ignoring: isSaving,
+                    child: Column(
+                      children: [
+                        UnyoDropdown(
+                          children: MediaListEntryDisplay.statusOptions,
+                          labels: statusLabels,
+                          label: context.tr('details_status'),
+                          onPressed: onStatusChanged,
+                          selectedValue: selectedStatus,
+                        ),
+                        SizedBox(height: 25.0.h),
+                        if (progressMax > 0)
+                          UnyoSlider(
+                            minValue: 0,
+                            initialValue: progressValue,
+                            title: progressLabel,
+                            maxValue: progressMax,
+                            onChanged: (value) => onProgressChanged(value.toInt()),
+                          )
+                        else
+                          _ProgressNumberInput(
+                            key: progressInputKey,
+                            title: progressLabel,
+                            value: progressValue,
+                            onChanged: onProgressChanged,
+                          ),
+                        SizedBox(height: 25.0.h),
+                        UnyoSlider(
+                          minValue: 0,
+                          initialValue: MediaListEntryDisplay.score(entry.score),
+                          title: context.tr('details_score'),
+                          maxValue: 10,
+                          onChanged: onScoreChanged,
+                        ),
+                        if (showDates) ...[
+                          SizedBox(height: 25.0.h),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Text(
+                                    context.tr('details_started_at'),
+                                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                                  ),
+                                  const SizedBox(width: 4.0),
+                                  Text(_date(entry.startedAt)),
+                                  const SizedBox(width: 5.0),
+                                  IconButton(
+                                    onPressed: onStartedAtPressed,
+                                    icon: const Icon(Icons.calendar_month),
+                                  ),
+                                ],
+                              ),
+                              SizedBox(width: 25.0.w),
+                              Row(
+                                children: [
+                                  Text(
+                                    context.tr('details_completed_at'),
+                                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                                  ),
+                                  const SizedBox(width: 4.0),
+                                  Text(_date(entry.completedAt)),
+                                  const SizedBox(width: 5.0),
+                                  IconButton(
+                                    onPressed: onCompletedAtPressed,
+                                    icon: const Icon(Icons.calendar_month),
+                                  ),
+                                ],
+                              ),
+                              SizedBox(width: 25.0.w),
+                            ],
+                          ),
+                        ],
+                      ],
                     ),
-                    title: progressLabel,
-                    maxValue: progressMax,
-                    onChanged: (value) => onProgressChanged(value.toInt()),
-                  ),
-                  SizedBox(height: 25.0.h),
-                  UnyoSlider(
-                    minValue: 0,
-                    initialValue: MediaListEntryDisplay.score(entry.score),
-                    title: context.tr('details_score'),
-                    maxValue: 10,
-                    onChanged: onScoreChanged,
-                  ),
-                  SizedBox(height: 25.0.h),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Text(
-                            context.tr('details_started_at'),
-                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                          ),
-                          const SizedBox(width: 4.0),
-                          Text(_date(entry.startedAt)),
-                          const SizedBox(width: 5.0),
-                          IconButton(
-                            onPressed: onStartedAtPressed,
-                            icon: const Icon(Icons.calendar_month),
-                          ),
-                        ],
-                      ),
-                      SizedBox(width: 25.0.w),
-                      Row(
-                        children: [
-                          Text(
-                            context.tr('details_completed_at'),
-                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                          ),
-                          const SizedBox(width: 4.0),
-                          Text(_date(entry.completedAt)),
-                          const SizedBox(width: 5.0),
-                          IconButton(
-                            onPressed: onCompletedAtPressed,
-                            icon: const Icon(Icons.calendar_month),
-                          ),
-                        ],
-                      ),
-                      SizedBox(width: 25.0.w),
-                    ],
                   ),
                 ],
               ),
@@ -182,12 +225,14 @@ class MediaEntryEditor extends StatelessWidget {
                       DarkUnyoButton(
                         text: context.tr('common_cancel'),
                         maxHeight: 50,
+                        isEnabled: !isSaving,
                         onPressed: onCancel,
                       ),
                       SizedBox(width: 25.0.w),
                       LightUnyoButton(
                         text: context.tr('common_confirm'),
                         maxHeight: 50,
+                        isEnabled: !isSaving,
                         onPressed: onConfirm,
                       ),
                     ],
@@ -198,6 +243,73 @@ class MediaEntryEditor extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Free-form progress input used when the provider does not publish a total
+/// (0 or negative): the user can enter any non-negative value and it is never
+/// clamped to 0.
+class _ProgressNumberInput extends StatefulWidget {
+  final String title;
+  final int value;
+  final void Function(int) onChanged;
+
+  const _ProgressNumberInput({
+    super.key,
+    required this.title,
+    required this.value,
+    required this.onChanged,
+  });
+
+  @override
+  State<_ProgressNumberInput> createState() => _ProgressNumberInputState();
+}
+
+class _ProgressNumberInputState extends State<_ProgressNumberInput> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.value.toString());
+  }
+
+  @override
+  void didUpdateWidget(covariant _ProgressNumberInput oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.value != widget.value && _controller.text != widget.value.toString()) {
+      _controller.text = widget.value.toString();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(widget.title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w400)),
+        TextField(
+          controller: _controller,
+          keyboardType: TextInputType.number,
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+          decoration: const InputDecoration(
+            isDense: true,
+            border: OutlineInputBorder(),
+          ),
+          onChanged: (String raw) {
+            final int? parsed = int.tryParse(raw.trim());
+            if (parsed == null) return;
+            widget.onChanged(parsed < 0 ? 0 : parsed);
+          },
+        ),
+      ],
     );
   }
 }
