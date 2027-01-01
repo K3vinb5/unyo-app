@@ -57,7 +57,26 @@ flutter analyze
 - **DI**: `get_it` via `lib/core/di/locator.dart`
 - **Codegen tools**: `freezed`, `json_serializable`, `hive_ce_generator`, `auto_route`, `auto_route_generator`
 - **Key generated files**: `*.g.dart` (Hive, Freezed, JSON), `lib/generated/json/*.g.dart`, `lib/hive_registrar.g.dart`
-- **External Go binding**: The torrent server (`libmtorrentserver`) is built from `go/binding/desktop/` — cloned separately; must be compiled per-platform as a c-shared library
+- **Torrent server**: a prebuilt TorrServer program per platform under `assets/services/torrserver/`. `TorrentService` copies it to the app support directory and runs it as a separate process on port 8090
+
+## Video player (fvp/mdk)
+
+Measured with fvp 0.39.1. Check these again when upgrading it.
+
+- **One texture, created once.** Create it when the first media reports `loaded`, and keep it across media changes. Setting media while `updateTexture()` is waiting makes that call return null, which leaves a black picture. Releasing a texture that is in use stops the next media from loading.
+- **`playing` follows `onStateChanged`.** Startup goes playing, paused, playing, so a value read once, or taken from loading events only, freezes the controls.
+- **A late `invalid` event belongs to the replaced media.** Do not treat it as a failure of the new one.
+- **The test player has no picture or timing.** Run the real app for any player change, see `../unyo-docs/conventions/verification.md`.
+
+## TorrServer
+
+- Replies use snake_case (`file_stats`) and leave out empty fields.
+- It rejects lowercase base32 hashes.
+- Keep a magnet's `tr` trackers, or peers may never be found.
+
+## Episode numbers and list progress
+
+The position in an extension's list is not the episode number: lists contain extras, several dubs, gaps, and seasons that do not start at 1. Use `EpisodeNumbering` and `EpisodeList` (`lib/domain/utils/`) for labels, next/previous and the progress to record. Never use `index + 1`.
 
 ## Dependencies
 
