@@ -741,6 +741,91 @@ void main() {
       });
     });
 
+    group('freshness per title', () {
+      MediaListEntry liveOf(Manga title) => entryWith(progress: title.id == firstManga.id ? 5 : 20);
+
+      void answerPerTitle() {
+        when(() => mangaRepository.getMangaDetails(any(), any(), service: any(named: 'service'))).thenAnswer(
+          (Invocation i) async =>
+              (true, MangaDetailsModel.empty().copyWith(mediaListEntry: liveOf(i.positionalArguments.first as Manga))),
+        );
+        when(() => mangaRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+            .thenAnswer((Invocation i) async => liveOf(i.positionalArguments.first as Manga));
+      }
+
+      for (final bool fails in <bool>[false, true]) {
+        test('a title opened during another title\'s ${fails ? 'failing' : 'running'} save gets its entry', () async {
+          answerPerTitle();
+          final Completer<MediaListEntry> firstSave = Completer<MediaListEntry>();
+          when(() => mangaRepository.updateMediaListEntry(any(), any(), any(),
+              previousStatus: any(named: 'previousStatus'))).thenAnswer((Invocation i) {
+            final Manga title = i.positionalArguments[1] as Manga;
+            return title.id == firstManga.id
+                ? firstSave.future
+                : Future<MediaListEntry>.value(i.positionalArguments.first as MediaListEntry);
+          });
+          await startCubit(anilistUser, firstManga);
+          final Future<void> save = cubit.updateMediaListEntry(buildContext);
+          await pumpEventQueue();
+          mangaStreamController.add(secondManga);
+          await pumpEventQueue();
+          expect(cubit.state.mediaListEntry.progress, 20);
+
+          // The second title can be saved while the first is still running.
+          await cubit.updateMediaListEntryScore(8);
+          await cubit.updateMediaListEntry(buildContext);
+          verify(() => mangaRepository.updateMediaListEntry(
+                entryWith(progress: 20, score: 8),
+                any(that: isA<Manga>().having((Manga t) => t.id, 'id', secondManga.id)),
+                any(),
+                previousStatus: any(named: 'previousStatus'),
+              )).called(1);
+
+          if (fails) {
+            firstSave.completeError(HttpServerException(500, 'boom'));
+          } else {
+            firstSave.complete(entryWith(progress: 9));
+          }
+          await save;
+          await pumpEventQueue();
+          expect(cubit.state.selectedManga.id, secondManga.id);
+          expect(cubit.state.mediaListEntry.progress, 20);
+          expect(cubit.state.isSaving, isFalse);
+        });
+      }
+
+      test('leaving and coming back during a failing save ends with the real entry', () async {
+        answerPerTitle();
+        final Completer<MediaListEntry> failingSave = Completer<MediaListEntry>();
+        when(() => mangaRepository.updateMediaListEntry(any(), any(), any(),
+            previousStatus: any(named: 'previousStatus'))).thenAnswer((_) => failingSave.future);
+        await startCubit(anilistUser, firstManga);
+        final Future<void> save = cubit.updateMediaListEntry(buildContext);
+        await pumpEventQueue();
+        mangaStreamController.add(secondManga);
+        await pumpEventQueue();
+        mangaStreamController.add(firstManga);
+        await pumpEventQueue();
+        failingSave.completeError(HttpServerException(500, 'boom'));
+        await save;
+        await pumpEventQueue();
+        expect(cubit.state.mediaListEntry, entryWith(progress: 5));
+        expect(cubit.state.newMediaListEntry, entryWith(progress: 5));
+      });
+
+      test('a late first read keeps what was typed', () async {
+        final Completer<(bool, MangaDetails)> details = Completer<(bool, MangaDetails)>();
+        when(() => mangaRepository.getMangaDetails(any(), any(), service: any(named: 'service')))
+            .thenAnswer((_) => details.future);
+        await startCubit(anilistUser, firstManga);
+        await cubit.updateMediaListEntryScore(8);
+        details.complete((true, MangaDetailsModel.empty().copyWith(mediaListEntry: entryWith(progress: 5))));
+        await pumpEventQueue();
+        expect(cubit.state.mediaListEntry, entryWith(progress: 5));
+        expect(cubit.state.newMediaListEntry, entryWith(progress: 5, score: 8));
+      });
+    });
+
     group('captured logged user', () {
       test('a save uses the logged user captured when it started for its read and write', () async {
         final User userA = malUserWithMetadata(Service.anilist);

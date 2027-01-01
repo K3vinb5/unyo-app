@@ -712,6 +712,111 @@ void main() {
       });
     });
 
+    group('freshness per title', () {
+      MediaListEntry liveOf(Anime title) => entryWith(progress: title.id == firstAnime.id ? 5 : 20);
+
+      void answerPerTitle() {
+        when(() => animeRepository.getAnimeDetails(any(), any(), service: any(named: 'service'))).thenAnswer(
+          (Invocation i) async =>
+              (true, AnimeDetailsModel.empty().copyWith(mediaListEntry: liveOf(i.positionalArguments.first as Anime))),
+        );
+        when(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+            .thenAnswer((Invocation i) async => liveOf(i.positionalArguments.first as Anime));
+      }
+
+      for (final bool fails in <bool>[false, true]) {
+        test('a title opened during another title\'s ${fails ? 'failing' : 'running'} save gets its entry', () async {
+          answerPerTitle();
+          final Completer<MediaListEntry> firstSave = Completer<MediaListEntry>();
+          when(() => animeRepository.updateMediaListEntry(any(), any(), any(),
+              previousStatus: any(named: 'previousStatus'))).thenAnswer((Invocation i) {
+            final Anime title = i.positionalArguments[1] as Anime;
+            return title.id == firstAnime.id
+                ? firstSave.future
+                : Future<MediaListEntry>.value(i.positionalArguments.first as MediaListEntry);
+          });
+          await startCubit(anilistUser, firstAnime);
+          final Future<void> save = cubit.updateMediaListEntry(buildContext);
+          await pumpEventQueue();
+          animeStreamController.add(secondAnime);
+          await pumpEventQueue();
+          expect(cubit.state.mediaListEntry.progress, 20);
+
+          // The second title can be saved while the first is still running.
+          await cubit.updateMediaListEntryScore(8);
+          await cubit.updateMediaListEntry(buildContext);
+          verify(() => animeRepository.updateMediaListEntry(
+                entryWith(progress: 20, score: 8),
+                any(that: isA<Anime>().having((Anime t) => t.id, 'id', secondAnime.id)),
+                any(),
+                previousStatus: any(named: 'previousStatus'),
+              )).called(1);
+
+          if (fails) {
+            firstSave.completeError(HttpServerException(500, 'boom'));
+          } else {
+            firstSave.complete(entryWith(progress: 9));
+          }
+          await save;
+          await pumpEventQueue();
+          expect(cubit.state.selectedAnime.id, secondAnime.id);
+          expect(cubit.state.mediaListEntry.progress, 20);
+          expect(cubit.state.isSaving, isFalse);
+        });
+      }
+
+      test('leaving and coming back during a failing save ends with the real entry', () async {
+        answerPerTitle();
+        final Completer<MediaListEntry> failingSave = Completer<MediaListEntry>();
+        when(() => animeRepository.updateMediaListEntry(any(), any(), any(),
+            previousStatus: any(named: 'previousStatus'))).thenAnswer((_) => failingSave.future);
+        await startCubit(anilistUser, firstAnime);
+        final Future<void> save = cubit.updateMediaListEntry(buildContext);
+        await pumpEventQueue();
+        animeStreamController.add(secondAnime);
+        await pumpEventQueue();
+        animeStreamController.add(firstAnime);
+        await pumpEventQueue();
+        failingSave.completeError(HttpServerException(500, 'boom'));
+        await save;
+        await pumpEventQueue();
+        expect(cubit.state.mediaListEntry, entryWith(progress: 5));
+        expect(cubit.state.newMediaListEntry, entryWith(progress: 5));
+      });
+
+      test('a late first read keeps what was typed', () async {
+        final Completer<(bool, AnimeDetails)> details = Completer<(bool, AnimeDetails)>();
+        when(() => animeRepository.getAnimeDetails(any(), any(), service: any(named: 'service')))
+            .thenAnswer((_) => details.future);
+        await startCubit(anilistUser, firstAnime);
+        await cubit.updateMediaListEntryScore(8);
+        details.complete((true, AnimeDetailsModel.empty().copyWith(mediaListEntry: entryWith(progress: 5))));
+        await pumpEventQueue();
+        expect(cubit.state.mediaListEntry, entryWith(progress: 5));
+        expect(cubit.state.newMediaListEntry, entryWith(progress: 5, score: 8));
+      });
+
+      test('old details landing after a save by the player keep the player\'s progress', () async {
+        final StreamController<ReloadType> reloads = StreamController<ReloadType>.broadcast();
+        addTearDown(reloads.close);
+        when(() => reloadNotifier.reloadStream).thenAnswer((_) => reloads.stream);
+        when(() => mediaListEntryNotifier.currentEntryRead).thenReturn(true);
+        when(() => mediaListEntryNotifier.currentMediaListEntry).thenReturn(entryWith(progress: 6));
+        final Completer<(bool, AnimeDetails)> details = Completer<(bool, AnimeDetails)>();
+        when(() => animeRepository.getAnimeDetails(any(), any(), service: any(named: 'service')))
+            .thenAnswer((_) => details.future);
+        when(() => animeRepository.getMediaListEntry(any(), any(), ignoreCache: any(named: 'ignoreCache')))
+            .thenThrow(HttpServerException(500, 'boom'));
+        await startCubit(anilistUser, firstAnime);
+        reloads.add(ReloadType.videoMediaListEntryUpdated);
+        await pumpEventQueue();
+        details.complete((true, AnimeDetailsModel.empty().copyWith(mediaListEntry: entryWith(progress: 5))));
+        await pumpEventQueue();
+        expect(cubit.state.mediaListEntry.progress, 6);
+        expect(cubit.state.newMediaListEntry.progress, 6);
+      });
+    });
+
     group('captured logged user', () {
       test('a save uses the logged user captured when it started for its read and write', () async {
         final User userA = malUserWithMetadata(Service.anilist);

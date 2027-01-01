@@ -452,7 +452,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
       }
       _logger.i("$operation Media List Entry to $desiredMediaListEntry");
       final MediaListEntry savedEntry;
-      _listFreshness.beginWrite();
+      _listFreshness.beginWrite(savedManga.id);
       try {
         savedEntry = await _mangaRepository.updateMediaListEntry(
           desiredMediaListEntry,
@@ -461,32 +461,38 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
           previousStatus: previousStatus,
         );
       } finally {
-        _listFreshness.endWrite();
+        _listFreshness.endWrite(savedManga.id);
       }
       _reloadNotifier?.emitReload(ReloadType.homeMediaListEntryUpdated);
+      // Taken once: a newer write (from the player, or a second save after coming
+      // back to the title) makes both values below stale.
+      final ListEntryReadToken writeToken = _listFreshness.beginRead(savedManga.id);
       final MediaListEntry? freshEntry = await _readEntryAfterWrite(savedManga, savedUser);
       if (isClosed || state.selectedManga.id != savedManga.id) {
         _logger.d("Discarding save reply for manga ${savedManga.id}, the page moved on.");
         return;
       }
-      _emitMediaListEntry(savedEntry, token: _listFreshness.beginRead());
+      _emitMediaListEntry(savedEntry, token: writeToken);
       if (freshEntry != null) {
-        _emitMediaListEntry(freshEntry, token: _listFreshness.beginRead());
+        _emitMediaListEntry(freshEntry, token: writeToken);
       }
       if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
       if (!context.mounted) return;
       popRouteEffect(context);
     } on MediaLinkUnresolvedException catch (e, stackTrace) {
-      if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
-      _handleUnresolvedChange(e, stackTrace, user: savedUser, operation: operation);
+      if (!isClosed && generation == _titleGeneration && state.selectedManga.id == savedManga.id) {
+        _handleUnresolvedChange(e, stackTrace, user: savedUser, operation: operation);
+      }
       await _recoverUnreadEntry(savedUser, savedManga);
     } on HttpServerException catch (e, stackTrace) {
-      if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
-      handleError("Error updating Manga Entry:", responseBody: e.message, stackTrace: stackTrace);
+      if (!isClosed && generation == _titleGeneration && state.selectedManga.id == savedManga.id) {
+        handleError("Error updating Manga Entry:", responseBody: e.message, stackTrace: stackTrace);
+      }
       await _recoverUnreadEntry(savedUser, savedManga);
     } catch (e, stackTrace) {
-      if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
-      handleError("Error updating Manga Entry: $e", stackTrace: stackTrace);
+      if (!isClosed && generation == _titleGeneration && state.selectedManga.id == savedManga.id) {
+        handleError("Error updating Manga Entry: $e", stackTrace: stackTrace);
+      }
       await _recoverUnreadEntry(savedUser, savedManga);
     } finally {
       if (!isClosed && generation == _titleGeneration) {
@@ -509,16 +515,19 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
     try {
       _logger.i("$operation Media List Entry");
       final MediaListEntry removed;
-      _listFreshness.beginWrite();
+      _listFreshness.beginWrite(savedManga.id);
       try {
         removed = await _mangaRepository.deleteMediaListEntry(
           savedManga,
           savedUser,
         );
       } finally {
-        _listFreshness.endWrite();
+        _listFreshness.endWrite(savedManga.id);
       }
       _reloadNotifier?.emitReload(ReloadType.homeMediaListEntryUpdated);
+      // Taken once: a newer write (from the player, or a second save after coming
+      // back to the title) makes both values below stale.
+      final ListEntryReadToken writeToken = _listFreshness.beginRead(savedManga.id);
       final MediaListEntry? freshEntry = await _readEntryAfterWrite(savedManga, savedUser);
       if (isClosed || state.selectedManga.id != savedManga.id) {
         _logger.d("Discarding delete reply for manga ${savedManga.id}, the page moved on.");
@@ -527,24 +536,27 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
       final MediaListEntry empty = MediaListEntryModel.isNoStatus(removed.status)
           ? removed
           : MediaListEntryModel.empty();
-      _emitMediaListEntry(empty, token: _listFreshness.beginRead());
+      _emitMediaListEntry(empty, token: writeToken);
       if (freshEntry != null && MediaListEntryModel.isNoStatus(freshEntry.status)) {
-        _emitMediaListEntry(freshEntry, token: _listFreshness.beginRead());
+        _emitMediaListEntry(freshEntry, token: writeToken);
       }
       if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
       if (!context.mounted) return;
       popRouteEffect(context);
     } on MediaLinkUnresolvedException catch (e, stackTrace) {
-      if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
-      _handleUnresolvedChange(e, stackTrace, user: savedUser, operation: operation);
+      if (!isClosed && generation == _titleGeneration && state.selectedManga.id == savedManga.id) {
+        _handleUnresolvedChange(e, stackTrace, user: savedUser, operation: operation);
+      }
       await _recoverUnreadEntry(savedUser, savedManga);
     } on HttpServerException catch (e, stackTrace) {
-      if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
-      handleError("Error updating Manga Entry:", responseBody: e.message, stackTrace: stackTrace);
+      if (!isClosed && generation == _titleGeneration && state.selectedManga.id == savedManga.id) {
+        handleError("Error updating Manga Entry:", responseBody: e.message, stackTrace: stackTrace);
+      }
       await _recoverUnreadEntry(savedUser, savedManga);
     } catch (e, stackTrace) {
-      if (isClosed || generation != _titleGeneration || state.selectedManga.id != savedManga.id) return;
-      handleError("Error updating Manga Entry: $e", stackTrace: stackTrace);
+      if (!isClosed && generation == _titleGeneration && state.selectedManga.id == savedManga.id) {
+        handleError("Error updating Manga Entry: $e", stackTrace: stackTrace);
+      }
       await _recoverUnreadEntry(savedUser, savedManga);
     } finally {
       if (!isClosed && generation == _titleGeneration) {
@@ -555,7 +567,9 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
   }
 
   Future<void> _recoverUnreadEntry(User loggedUser, Manga requestedManga) async {
-    if (_entryReadSucceeded || isClosed) return;
+    // Also after leaving the title and coming back: the read made meanwhile was
+    // dropped as stale.
+    if (_entryReadSucceeded || isClosed || state.selectedManga.id != requestedManga.id) return;
     await _getUserMediaListEntry(loggedUser, requestedManga, ignoreCache: true);
   }
 
@@ -596,7 +610,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
   Future<bool> _ensureEntryReadForSave(Manga requestedManga, int generation, User loggedUser) async {
     if (_entryReadSucceeded) return true;
     if (requestedManga.id <= 0) return false;
-    final int readToken = _listFreshness.beginRead();
+    final ListEntryReadToken readToken = _listFreshness.beginRead(requestedManga.id);
     try {
       _logger.i("Manga list entry was not read; retrying the read before saving");
       final MediaListEntry read = await _mangaRepository.getMediaListEntry(
@@ -630,7 +644,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
   /// again with [ignoreCache] to drop a provider cache that kept the old entry.
   /// Returns null if the read fails or a newer write superseded it.
   Future<MediaListEntry?> _readEntryAfterWrite(Manga requestedManga, User loggedUser) async {
-    final int token = _listFreshness.beginRead();
+    final ListEntryReadToken token = _listFreshness.beginRead(requestedManga.id);
     try {
       final MediaListEntry fresh = await _mangaRepository.getMediaListEntry(
         requestedManga,
@@ -645,13 +659,25 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
     }
   }
 
-  void _emitMediaListEntry(MediaListEntry mediaListEntry, {required int token}) {
+  void _emitMediaListEntry(MediaListEntry mediaListEntry, {
+    required ListEntryReadToken token,
+    bool keepDraft = false,
+  }) {
     if (!_listFreshness.isFresh(token)) {
       _logger.d("Discarding stale manga list entry reply.");
       return;
     }
+    // A first read that lands while the editor is open keeps what was typed.
+    final bool rebase = keepDraft && !_entryReadSucceeded && state.newMediaListEntry != state.mediaListEntry;
+    final MediaListEntry draft = rebase
+        ? MediaListEntryEditing.mergeDraftOntoEntry(
+            current: mediaListEntry,
+            draft: state.newMediaListEntry,
+            baseline: state.mediaListEntry,
+          )
+        : mediaListEntry;
     _entryReadSucceeded = true;
-    emit(state.copyWith(mediaListEntry: mediaListEntry, newMediaListEntry: mediaListEntry));
+    emit(state.copyWith(mediaListEntry: mediaListEntry, newMediaListEntry: draft));
   }
 
   /// The viewer's entry for the title, read from the user provider so the
@@ -661,7 +687,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
     final int requestedMangaId = selectedManga.id;
     final int generation = _titleGeneration;
     final int readSequence = ++_listReadSequence;
-    final int readToken = _listFreshness.beginRead();
+    final ListEntryReadToken readToken = _listFreshness.beginRead(selectedManga.id);
     try {
       _logger.i("Fetching User Media List Entry for ${selectedManga.title.userPreferred}");
       final MediaListEntry entry = await _mangaRepository.getMediaListEntry(
@@ -677,7 +703,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
         _logger.d("Discarding manga list entry for $requestedMangaId, the page moved on.");
         return;
       }
-      _emitMediaListEntry(entry, token: readToken);
+      _emitMediaListEntry(entry, token: readToken, keepDraft: true);
     } on HttpServerException catch (e, stackTrace) {
       if (isClosed || generation != _titleGeneration || state.selectedManga.id != requestedMangaId) return;
       handleError("Error fetching User Media List entry:", responseBody: e.message, stackTrace: stackTrace);
@@ -690,7 +716,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
   Future<void> _getMangaDetails(User loggedUser, Manga selectedManga) async {
     final int requestedMangaId = selectedManga.id;
     final int generation = _titleGeneration;
-    final int readToken = _listFreshness.beginRead();
+    final ListEntryReadToken readToken = _listFreshness.beginRead(selectedManga.id);
     try {
       _logger.i("Fetching Manga Details for ${selectedManga.title.userPreferred}");
       final (bool found, MangaDetails mangaDetails) = await _mangaRepository.getMangaDetails(
@@ -720,7 +746,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState> with EffectMixin<MangaD
           loggedUser.settings.metadataService == userService &&
           userService != Service.shikimori;
       if (seedFromDetails) {
-        _emitMediaListEntry(mangaDetails.mediaListEntry, token: readToken);
+        _emitMediaListEntry(mangaDetails.mediaListEntry, token: readToken, keepDraft: true);
       } else {
         await _getUserMediaListEntry(loggedUser, selectedManga);
       }
