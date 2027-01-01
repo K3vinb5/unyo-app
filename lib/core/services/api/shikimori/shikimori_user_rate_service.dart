@@ -72,7 +72,10 @@ class ShikimoriUserRateService {
 
   /// Applies [entry] to the user's list for `targetId`.
   ///
-  /// * no unified status (the "add to list" empty entry) → `DELETE`;
+  /// A missing or unmapped status is rejected before anything is sent — an
+  /// empty status must never silently delete an entry; removals go through
+  /// [deleteEntry].
+  ///
   /// * no stored rate → `POST` create;
   /// * progress bumped by exactly one with every other field unchanged →
   ///   `POST :id/increment` (the call Shikimori's own UI uses, it also advances
@@ -84,6 +87,14 @@ class ShikimoriUserRateService {
     required ShikimoriUserRateTarget target,
     required MediaListEntry entry,
   }) async {
+    final String status = ShikimoriListStatusPolicy.toShikimori(entry.status);
+    if (status.isEmpty) {
+      throw ArgumentError.value(
+        entry.status,
+        'entry.status',
+        'Empty or unrecognised Shikimori status; use deleteEntry to remove an entry',
+      );
+    }
     return _withAuthRetry(
       user,
       (ShikimoriUserModel authorized) => _applyUpdate(
@@ -91,8 +102,37 @@ class ShikimoriUserRateService {
         targetId: targetId,
         target: target,
         entry: entry,
+        status: status,
       ),
     );
+  }
+
+  /// Removes the user's rate for `targetId`. A 404 (or a missing rate) is the
+  /// desired end state: the entry was already gone.
+  Future<MediaListEntry> deleteEntry({
+    required ShikimoriUserModel user,
+    required int targetId,
+    required ShikimoriUserRateTarget target,
+  }) async {
+    return _withAuthRetry(user, (ShikimoriUserModel authorized) async {
+      try {
+        final ShikimoriUserRateEntity? existing = await _findRate(
+          authorized,
+          targetId: targetId,
+          target: target,
+        );
+        if (existing == null) {
+          _logger.i("No Shikimori rate for $targetId to remove");
+          return MediaListEntryModel.empty();
+        }
+        _logger.i("Removing Shikimori rate ${existing.id} for $targetId");
+        await _delete(authorized, existing.id);
+      } on HttpServerException catch (e) {
+        if (e.statusCode != 404) rethrow;
+        _logger.i("Shikimori had no rate for $targetId to remove (404)");
+      }
+      return MediaListEntryModel.empty();
+    });
   }
 
   Future<MediaListEntry> _applyUpdate(
@@ -100,31 +140,37 @@ class ShikimoriUserRateService {
     required int targetId,
     required ShikimoriUserRateTarget target,
     required MediaListEntry entry,
+    required String status,
   }) async {
     final ShikimoriUserRateEntity? existing = await _findRate(user, targetId: targetId, target: target);
-    final String status = ShikimoriListStatusPolicy.toShikimori(entry.status);
-    if (status.isEmpty) {
-      if (existing == null) {
-        _logger.i("No Shikimori rate for $targetId to remove");
-        return MediaListEntryModel.empty();
-      }
-      _logger.i("Removing Shikimori rate ${existing.id} for $targetId");
-      await _delete(user, existing.id);
-      return MediaListEntryModel.empty();
-    }
     if (existing == null) {
       _logger.i("Creating Shikimori rate for $targetId as $status");
       return _toEntry(await _create(user, targetId: targetId, target: target, entry: entry, status: status), target);
     }
+    final String effectiveStatus = _statusToWrite(existing.status, entry.status, status);
     if (_isPureProgressIncrement(existing, entry, target)) {
       _logger.i("Incrementing Shikimori rate ${existing.id} for $targetId");
       return _toEntry(await _increment(user, existing.id), target);
     }
     _logger.i("Updating Shikimori rate ${existing.id} for $targetId");
     return _toEntry(
-      await _update(user, existing.id, target: target, entry: entry, status: status),
+      await _update(user, existing.id, target: target, entry: entry, status: effectiveStatus),
       target,
     );
+  }
+
+  /// The status to send on an update. A rate whose stored status folds onto the
+  /// same unified status as the edit (e.g. `rewatching` and `watching` both
+  /// read as `CURRENT`) keeps its exact stored status, so a score or progress
+  /// edit never silently downgrades a rewatch to a first watch.
+  String _statusToWrite(String existingStatus, String requestedUnified, String mappedRequestStatus) {
+    final String normalizedNew = requestedUnified.trim().toUpperCase().replaceAll(' ', '_');
+    final String existingUnified = ShikimoriListStatusPolicy.toUnified(existingStatus)
+        .trim()
+        .toUpperCase()
+        .replaceAll(' ', '_');
+    if (existingUnified == normalizedNew) return existingStatus;
+    return mappedRequestStatus;
   }
 
   /// Refreshes the stored token first when it expired, then runs [call]. A `401`
@@ -307,7 +353,12 @@ class ShikimoriUserRateService {
     return entry.progress == stored + 1 &&
         entry.progressVolumes == storedVolumes &&
         entry.score.round() == existing.score &&
-        ShikimoriListStatusPolicy.toShikimori(entry.status) == existing.status &&
+        _statusToWrite(
+              existing.status,
+              entry.status,
+              ShikimoriListStatusPolicy.toShikimori(entry.status),
+            ) ==
+            existing.status &&
         ShikimoriListStatusPolicy.rewatchesFor(unifiedStatus: entry.status, repeat: entry.repeat) ==
             existing.rewatches;
   }

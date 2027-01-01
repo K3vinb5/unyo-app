@@ -212,7 +212,7 @@ class MediaIdService {
   Future<int?> userNativeIdFor(Anime anime, Service userService) async {
     await _purgeLastSessionMisses();
     final Service provenance = MediaProvenance.ofAnime(anime);
-    if (provenance == userService) return anime.id;
+    if (provenance == userService) return _usableNativeId('${anime.id}');
 
     final _LinkResolution resolution = await _resolveTarget(
       source: provenance,

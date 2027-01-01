@@ -594,6 +594,69 @@ void main() {
       expect(query['sort'], 'asc');
     });
 
+    test('updateMediaListEntry forwards previousStatus so a rewatch status edit sends no status flag', () async {
+      wire.answers = <Object>[
+        (
+          200,
+          jsonEncode(<String, dynamic>{
+            'status': 'completed',
+            'score': 9,
+            'num_chapters_read': 12,
+            'num_volumes_read': 2,
+            'is_rereading': true,
+            'num_times_reread': 1,
+          }),
+        ),
+      ];
+
+      await repository.updateMediaListEntry(
+        entry(progress: 12, progressVolumes: 2, score: 9, repeat: 1, status: 'REPEATING'),
+        manga(),
+        malUser(),
+        previousStatus: 'REPEATING',
+      );
+
+      final Map<String, String> fields = wire.requests.single.bodyFields;
+      expect(fields.containsKey('status'), isFalse);
+      expect(fields.containsKey('is_rereading'), isFalse);
+      expect(fields['score'], '9');
+      expect(fields['num_chapters_read'], '12');
+      expect(fields['num_volumes_read'], '2');
+    });
+
+    test('deleteMediaListEntry removes the manga entry and returns the empty entry', () async {
+      wire.answers = <Object>[(204, '')];
+
+      final MediaListEntry deleted = await repository.deleteMediaListEntry(manga(), malUser());
+
+      expect(MediaListEntryModel.isNoStatus(deleted.status), isTrue);
+      final RecordedMalRequest request = wire.requests.single;
+      expect(request.method, 'DELETE');
+      expect(request.url.toString(), '${config.malApiBase}/manga/30002/my_list_status');
+    });
+
+    test('a 404 on deleteMediaListEntry counts as already deleted', () async {
+      wire.answers = <Object>[(404, '{}')];
+
+      final MediaListEntry deleted = await repository.deleteMediaListEntry(manga(), malUser());
+
+      expect(MediaListEntryModel.isNoStatus(deleted.status), isTrue);
+      expect(wire.requests, hasLength(1));
+    });
+
+    test('a non-MyAnimeList account degrades to the empty entry without any request', () async {
+      final MediaListEntry read = await repository.getMediaListEntry(manga(), UserModel.empty());
+      final MediaListEntry written = await repository.updateMediaListEntry(
+        entry(progress: 1),
+        manga(),
+        UserModel.empty(),
+      );
+
+      expect(read.status, MediaListEntryModel.empty().status);
+      expect(written.status, MediaListEntryModel.empty().status);
+      expect(wire.requests, isEmpty);
+    });
+
     test(
       'the NSFW setting drives sfw on the Jikan feeds and nsfw nowhere',
       () async {

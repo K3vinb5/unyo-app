@@ -26,6 +26,10 @@ import 'package:unyo/data/models/shikimori/media/shikimori_anime_model.dart';
 import 'package:unyo/data/models/shikimori/media/shikimori_list_status_policy.dart';
 import 'package:unyo/data/models/shikimori/media/shikimori_manga_model.dart';
 import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
+import 'package:unyo/data/oauth/oauth_callback_handler.dart';
+import 'package:unyo/data/oauth/oauth_callback_page.dart';
+import 'package:unyo/data/oauth/oauth_login_coordinator.dart';
+import 'package:unyo/data/oauth/oauth_state.dart';
 import 'package:unyo/data/repositories/repository_mixin.dart';
 import 'package:unyo/data/repositories/user_box_removal.dart';
 import 'package:unyo/data/repositories/user_provider_reconciliation.dart';
@@ -81,11 +85,65 @@ class UserRepositoryShikimori with RepositoryMixin implements UserRepository {
   /// [_closeLoginServer], and replaced by the next [attemptCreateUser].
   Timer? _loginServerTimer;
 
+  /// The login attempt currently in flight, or `null` once it ends.
+  OAuthLoginAttempt? _attempt;
+
+  /// Global owner: only one provider may own a login attempt at a time.
+  late final OAuthLoginCoordinator _coordinator;
+
+  /// Creates a fresh random `state` for each attempt (injectable for tests).
+  final String Function() _generateState;
+
+  /// Reports a cancelled OAuth consent (`?error=...`) to the app.
+  final StreamController<String> _loginCancellations = StreamController<String>.broadcast();
+
+  Stream<String>? get loginCancellations => _loginCancellations.stream;
+
+  /// Reports cancellations, exchange failures and timeouts with their provider.
+  final StreamController<OAuthLoginNotice> _loginNotices =
+      StreamController<OAuthLoginNotice>.broadcast();
+
+  Stream<OAuthLoginNotice>? get loginNotices => _loginNotices.stream;
+
+  late final OAuthCallbackHandler _loginCallbackHandler = OAuthCallbackHandler(
+    providerName: OAuthCallbackPage.shikimoriProviderName,
+    logger: _logger,
+    currentAttempt: () => _currentAttempt,
+    redirectPath: Uri.parse(config.shikimoriRedirectUri).path,
+    onLoginSucceeded: _handleLoginSucceeded,
+    onLoginCancelled: _handleLoginCancelled,
+    onLoginFailed: _handleLoginFailed,
+  );
+
   UserRepositoryShikimori(
     this._newUserNotifier,
     this._loggedUserNotifier, {
     Duration loginServerTimeout = const Duration(minutes: 10),
-  }) : _loginServerTimeout = loginServerTimeout;
+    String Function()? generateState,
+    OAuthLoginCoordinator? coordinator,
+  })  : _loginServerTimeout = loginServerTimeout,
+        _generateState = generateState ?? OAuthState.generate,
+        _coordinator = coordinator ?? OAuthLoginCoordinator.resolve();
+
+  OAuthLoginAttempt? get _currentAttempt {
+    final OAuthLoginAttempt? attempt = _attempt;
+    return _coordinator.isCurrent(attempt) ? attempt : null;
+  }
+
+  bool _isCurrent(OAuthLoginAttempt? attempt) => _coordinator.isCurrent(attempt);
+
+  void _ensureCurrent(OAuthLoginAttempt? attempt) {
+    if (attempt != null && !_isCurrent(attempt)) {
+      throw const OAuthAttemptSuperseded();
+    }
+  }
+
+  void _notify(OAuthLoginNoticeType type) {
+    _loginNotices.add(OAuthLoginNotice(
+      provider: OAuthCallbackPage.shikimoriProviderName,
+      type: type,
+    ));
+  }
 
   @override
   Future<List<User>> fetchAllLoggedInUsers() async {
@@ -103,23 +161,32 @@ class UserRepositoryShikimori with RepositoryMixin implements UserRepository {
   @override
   Future<void> attemptCreateUser() async {
     _logger.i("Creating Shikimori user");
-    // LoginCubit re-invokes this on every dialog confirm: close the previous
-    // shared listener first, or it stays bound forever and its timer would
-    // later close the new one.
-    await _closeLoginServer();
-    try {
-      _logger.d("Opening Shikimori login server at ${config.shikimoriRedirectUri}");
-      _server = await shelfio.serve(_handleLoginRequest, 'localhost', 9999, shared: true);
-      _loginServerTimer = Timer(_loginServerTimeout, () {
-        _logger.i("Shikimori login server timed out, closing it");
-        unawaited(_closeLoginServer());
-      });
-    } catch (e, stackTrace) {
-      _logger.e("Error attempting to open server: $e", stackTrace: stackTrace);
-      await _launchAuthorizationPage();
-      rethrow;
-    }
-    await _launchAuthorizationPage();
+    final String state = _generateState();
+    final OAuthLoginAttempt attempt = await _coordinator.start(
+      provider: OAuthCallbackPage.shikimoriProviderName,
+      state: state,
+      cancel: _cancelActiveLogin,
+      bind: (OAuthLoginAttempt attempt) async {
+        _attempt = attempt;
+        _logger.d("Opening Shikimori login server at ${config.shikimoriRedirectUri}");
+        try {
+          // Only one provider owns a login at a time (dropped `shared: true`),
+          // so the callback can never be load-balanced to a stale listener.
+          _server = await bindCallbackServerWithRetry(
+            () => shelfio.serve(_handleLoginRequest, 'localhost', 9999),
+          );
+        } catch (e, stackTrace) {
+          _logger.e("Error attempting to open server: $e", stackTrace: stackTrace);
+          // Binding failed: the browser has nowhere to redirect to, so it is
+          // not opened. The rethrow lets LoginCubit report the failure.
+          _attempt = null;
+          await _closeLoginServer();
+          rethrow;
+        }
+        _loginServerTimer = Timer(_loginServerTimeout, () => _onLoginTimeout(attempt));
+      },
+    );
+    await _launchAuthorizationPage(attempt);
   }
 
   @override
@@ -320,22 +387,24 @@ class UserRepositoryShikimori with RepositoryMixin implements UserRepository {
     return response;
   }
 
-  Future<void> _launchAuthorizationPage() async {
-    _logger.i("Launching Shikimori authorization URL: ${config.shikimoriOAuthUrl}");
-    if (await canLaunchUrl(Uri.parse(config.shikimoriOAuthUrl))) {
-      await launchUrl(Uri.parse(config.shikimoriOAuthUrl));
+  Future<void> _launchAuthorizationPage(OAuthLoginAttempt attempt) async {
+    if (!_isCurrent(attempt)) return;
+    final Uri authUri = config.shikimoriAuthorizationUri(attempt.state);
+    // Never log the authorization URL query: it carries the CSRF `state`.
+    _logger.i("Launching the Shikimori authorization page");
+    if (await canLaunchUrl(authUri)) {
+      await launchUrl(authUri);
     } else {
-      _logger.e("Could not launch ${config.shikimoriOAuthUrl}");
+      _logger.e("Could not launch the Shikimori authorization page");
     }
   }
 
   /// Closes the OAuth callback server and cancels the abandonment timer.
   ///
   /// Safe before a server was ever started and safe to call any number of
-  /// times. The socket close is returned rather than awaited by the callers
-  /// inside [_handleLoginRequest]/the timer: `HttpServer.close()` (force: false)
-  /// waits for the in-flight response, so awaiting it from the handler would
-  /// deadlock until the client gave up.
+  /// times. In this Dart version `HttpServer.close()` stops accepting new
+  /// connections without waiting for active responses, so awaiting it does not
+  /// deadlock on an in-flight callback.
   Future<void> _closeLoginServer() {
     _loginServerTimer?.cancel();
     _loginServerTimer = null;
@@ -349,45 +418,89 @@ class UserRepositoryShikimori with RepositoryMixin implements UserRepository {
 
   /// Closes the OAuth callback server early. Safe before the login server was
   /// started and idempotent; used by tests/teardown.
-  Future<void> closeLoginServer() => _closeLoginServer();
-
-  Future<shelf.Response> _handleLoginRequest(shelf.Request request) async {
-    try {
-      _logger.i("Handling login request from Shikimori at ${request.requestedUri.path}");
-      final String? code = request.requestedUri.queryParameters['code'];
-      if (code == null || code.isEmpty) {
-        // WP #163: a favicon/probe/mistyped URL is not a login attempt. Answer
-        // 400 and keep serving — closing here killed the OAuth redirect.
-        return shelf.Response.badRequest(
-          body: "Shikimori did not send an authorization code: ${request.requestedUri.query}",
-        );
-      }
-      await createUserFromAccessCode(code);
-    } catch (e, stackTrace) {
-      // Keep serving on a failed exchange: the redirect can be replayed.
-      _logger.e("Error Handling login request: $e", stackTrace: stackTrace);
-      return shelf.Response.internalServerError(
-        body: "Something went wrong D:, please verify your internet connection and try again",
-      );
+  Future<void> closeLoginServer() async {
+    final OAuthLoginAttempt? attempt = _attempt;
+    _attempt = null;
+    if (attempt != null) {
+      _coordinator.finish(attempt);
     }
-    _logger.i("Closing Shikimori login server");
+    await _closeLoginServer();
+  }
+
+  Future<void> _cancelActiveLogin() async {
+    _attempt = null;
+    await _closeLoginServer();
+  }
+
+  void _onLoginTimeout(OAuthLoginAttempt attempt) {
+    unawaited(_handleLoginTimeout(attempt));
+  }
+
+  Future<void> _handleLoginTimeout(OAuthLoginAttempt attempt) async {
+    if (!_isCurrent(attempt)) return;
+    final Future<void>? exchangeDone = attempt.exchangeDone;
+    if (exchangeDone != null) {
+      // Let the exchange that was already running settle before timing out.
+      await exchangeDone;
+      if (!_isCurrent(attempt)) return;
+    }
+    _logger.i("Shikimori login server timed out, closing it");
+    _coordinator.finish(attempt);
+    _attempt = null;
+    if (!attempt.failedNotified) {
+      _notify(OAuthLoginNoticeType.timedOut);
+    }
+    await _closeLoginServer();
+  }
+
+  void _handleLoginSucceeded(OAuthLoginAttempt attempt) {
+    if (!_isCurrent(attempt)) return;
+    // A completed login consumes the attempt: a replayed callback with the old
+    // state must not add a second account.
+    _coordinator.finish(attempt);
+    _attempt = null;
     unawaited(_closeLoginServer());
-    return shelf.Response.ok('Authorization successful. You can close this window.');
+  }
+
+  void _handleLoginCancelled(OAuthLoginAttempt attempt, String error) {
+    if (!_isCurrent(attempt)) return;
+    _coordinator.finish(attempt);
+    _attempt = null;
+    _notify(OAuthLoginNoticeType.cancelled);
+    _loginCancellations.add(error);
+    unawaited(_closeLoginServer());
+  }
+
+  void _handleLoginFailed(OAuthLoginAttempt attempt) {
+    if (!_isCurrent(attempt)) return;
+    _notify(OAuthLoginNoticeType.failed);
+  }
+
+  Future<shelf.Response> _handleLoginRequest(shelf.Request request) {
+    return _loginCallbackHandler.handle(
+      request,
+      (String code, OAuthLoginAttempt attempt) =>
+          createUserFromAccessCode(code, attempt: attempt),
+    );
   }
 
   /// Completes OAuth account creation from the redirect [accessCode]: exchanges
   /// it for tokens, reads the viewer and saves the new row.
   @visibleForTesting
-  Future<void> createUserFromAccessCode(String accessCode) async {
+  Future<void> createUserFromAccessCode(String accessCode, {OAuthLoginAttempt? attempt}) async {
+    _ensureCurrent(attempt);
     _logger.i("Exchanging the Shikimori authorization code");
     final ShikimoriTokenEntity token = await _authService.exchangeAuthorizationCode(accessCode);
+    _ensureCurrent(attempt);
     final ShikimoriUserModel viewer = await _viewer(
       token: token,
       expiresAt: _authService.expiresAtFor(token),
     );
+    _ensureCurrent(attempt);
     // Account creation is the only path allowed to insert a row: a stale
     // in-flight update must never resurrect an unlinked account.
     _shikimoriUsersBox = await Hive.openBox<ShikimoriUserModel>(usersBoxName);
+    _ensureCurrent(attempt);
     await _shikimoriUsersBox.put(viewer.name, viewer);
     _logger.i("Adding new user ${viewer.name} to the registered shikimori users");
     _loggedUserNotifier.updateUser(viewer);

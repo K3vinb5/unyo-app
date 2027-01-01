@@ -241,6 +241,27 @@ void main() {
       expect(wire.requests, isEmpty);
     });
 
+    test('deleteMediaListEntry removes the anime entry and returns the empty entry', () async {
+      wire.answers = <Object>[(204, '')];
+
+      final MediaListEntry deleted = await repository.deleteMediaListEntry(anime(), malUser());
+
+      expect(MediaListEntryModel.isNoStatus(deleted.status), isTrue);
+      final RecordedMalRequest request = wire.requests.single;
+      expect(request.method, 'DELETE');
+      expect(request.url.toString(), '${config.malApiBase}/anime/58514/my_list_status');
+      expect(request.headers['authorization'], 'Bearer stored-access');
+    });
+
+    test('a 404 on deleteMediaListEntry counts as already deleted', () async {
+      wire.answers = <Object>[(404, '{}')];
+
+      final MediaListEntry deleted = await repository.deleteMediaListEntry(anime(), malUser());
+
+      expect(MediaListEntryModel.isNoStatus(deleted.status), isTrue);
+      expect(wire.requests, hasLength(1));
+    });
+
     test('a non-MyAnimeList account degrades to the empty entry without any request', () async {
       final MediaListEntry read = await repository.getMediaListEntry(anime(), UserModel.empty());
       final MediaListEntry written = await repository.updateMediaListEntry(

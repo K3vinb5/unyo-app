@@ -33,6 +33,7 @@ class MangaCubit extends Cubit<MangaState> with EffectMixin<MangaState> {
   bool _refreshInFlight = false;
   bool _refreshQueued = false;
   bool _queuedProviderSwitch = false;
+
   final Logger _logger = sl<Logger>();
 
   MangaCubit(

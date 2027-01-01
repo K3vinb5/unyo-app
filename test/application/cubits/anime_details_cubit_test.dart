@@ -716,6 +716,7 @@ void main() {
       ));
       await pumpEventQueue();
 
+      await cubit.updateMediaListEntryStatus('Current');
       await cubit.updateMediaListEntry(MockBuildContext());
 
       final List<ShowSnackbarEffect> snackbars = snackbarsOf(cubit.state);
@@ -776,6 +777,7 @@ void main() {
       );
       await pumpEventQueue();
       // A stale entry can hold more progress than the resolved count.
+      await cubit.updateMediaListEntryStatus('Current');
       await cubit.updateMediaListEntryProgress(40);
 
       await cubit.updateMediaListEntry(buildContext);

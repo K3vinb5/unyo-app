@@ -138,6 +138,19 @@ void main() {
   });
 
   group('HomeCubit continue watching/reading', () {
+    test('a media list entry reload refreshes both watching and reading lists with ignoreCache', () async {
+      cubit = buildCubit();
+      userStreamController.add(malUser());
+      await pumpEventQueue();
+      clearInteractions(userRepository);
+
+      reloadStreamController.add(ReloadType.homeMediaListEntryUpdated);
+      await pumpEventQueue();
+
+      verify(() => userRepository.getUserWatchingList(any(), ignoreCache: true)).called(1);
+      verify(() => userRepository.getUserReadingList(any(), ignoreCache: true)).called(1);
+    });
+
     test('a MalUserModel on the logged-user stream fetches both lists and fills the rows', () async {
       cubit = buildCubit();
       userStreamController.add(malUser());

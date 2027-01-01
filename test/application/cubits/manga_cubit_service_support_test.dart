@@ -6,6 +6,7 @@ import 'package:mocktail/mocktail.dart';
 
 // Internal dependencies
 import 'package:unyo/application/cubits/manga_cubit.dart';
+import 'package:unyo/application/effects/app_effects.dart';
 import 'package:unyo/core/di/locator.dart';
 import 'package:unyo/core/enums/service.dart';
 import 'package:unyo/core/notification/manga_genres_notifier.dart';
@@ -118,6 +119,11 @@ void main() {
       expect(cubit.state.trending.$2, isEmpty);
       verifyNever(() => mangaRepository.getTrendingMangas(any(), any(), ignoreCache: any(named: 'ignoreCache')));
       verifyNever(() => mangaRepository.getPopularMangas(any(), any(), ignoreCache: any(named: 'ignoreCache')));
+      expect(
+        cubit.state.effects.whereType<ShowWidgetDialogEffect>(),
+        isEmpty,
+        reason: 'the Manga screen renders the unsupported-provider message itself, so no dialog is queued',
+      );
     });
 
     test('a reload after switching back to AniList clears the unavailable state and fetches', () async {
@@ -174,6 +180,7 @@ void main() {
       expect(cubit.state.trending.$2, isEmpty, reason: 'the previous provider\'s rows must not survive the switch');
       verifyNever(() => mangaRepository.getPopularMangas(1, any(), ignoreCache: true));
     });
+
   });
 
   group('MangaCubit browse banners', () {

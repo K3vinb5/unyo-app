@@ -391,6 +391,28 @@ class AnimeRepositoryFactory implements AnimeRepository {
     }
   }
 
+  /// The explicit delete route (WP #167): the editor's trash action is its only
+  /// caller, and the save path never reaches it.
+  @override
+  Future<MediaListEntry> deleteMediaListEntry(Anime selectedAnime, User loggedUser) async {
+    final Anime userRecord = await _asUserProviderRecord(selectedAnime, loggedUser, operation: "delete");
+    switch (loggedUser.settings.userService) {
+      case Service.anilist:
+        _logger.i("Removing Media List Entry of ${selectedAnime.title.userPreferred} on Anilist");
+        return _animeRepositoryAnilist.deleteMediaListEntry(userRecord, loggedUser);
+      case Service.shikimori:
+        _logger.i("Removing Media List Entry of ${selectedAnime.title.userPreferred} on Shikimori");
+        return _animeRepositoryShikimori.deleteMediaListEntry(userRecord, loggedUser);
+      case Service.mal:
+        _logger.i("Removing Media List Entry of ${selectedAnime.title.userPreferred} on MyAnimeList");
+        return _animeRepositoryMal.deleteMediaListEntry(userRecord, loggedUser);
+      case Service.kitsu:
+      case Service.simkl:
+        _logger.i("Removing a list entry is not available on ${loggedUser.settings.userService.name}");
+        return MediaListEntryModel.empty();
+    }
+  }
+
   @override
   Future<MediaListEntry> getMediaListEntry(
     Anime selectedAnime,
@@ -453,8 +475,11 @@ class AnimeRepositoryFactory implements AnimeRepository {
   /// Null when the record cannot be translated to the user provider.
   Future<Anime?> _asUserProviderRecordOrNull(Anime selectedAnime, User loggedUser, {required String operation}) async {
     // Identity path: the record already is the user provider's own, so it is
-    // passed through untouched (never copied, never re-addressed).
-    if (MediaProvenance.ofAnime(selectedAnime) == loggedUser.settings.userService) return selectedAnime;
+    // passed through untouched (never copied, never re-addressed). A non-positive
+    // id addresses no entry, so it is refused instead of sent to the provider.
+    if (MediaProvenance.ofAnime(selectedAnime) == loggedUser.settings.userService) {
+      return selectedAnime.id > 0 ? selectedAnime : null;
+    }
     final int? nativeId = await _mediaIdService.userNativeIdFor(selectedAnime, loggedUser.settings.userService);
     if (nativeId == null) {
       _logger.w(

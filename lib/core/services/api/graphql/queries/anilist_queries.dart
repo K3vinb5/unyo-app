@@ -448,7 +448,7 @@ query Page(\$type: MediaType, \$mediaId: Int, \$page: Int, \$perPage: Int) {
     }
     mediaListEntry {
       progress
-      score
+      score(format: POINT_10_DECIMAL)
       repeat
       status
       startedAt {
@@ -475,8 +475,9 @@ const mediaListEntryQuery =
 query Page(\$mediaId: Int) {
   Media(id: \$mediaId) {
     mediaListEntry {
+      id
       progress
-      score
+      score(format: POINT_10_DECIMAL)
       repeat
       status
       startedAt {
@@ -495,6 +496,20 @@ query Page(\$mediaId: Int) {
   }
 }
 ''';
+/// Removes the viewer's list entry (WP #167).
+///
+/// `SaveMediaListEntry` cannot delete: its `status` is an enum, and omitting a
+/// field means "leave it alone", so a removal is this separate mutation. It is
+/// addressed by the *list entry* id — the one [mediaListEntryQuery] now selects.
+const deleteMediaListEntryQuery =
+'''
+mutation DeleteMediaListEntry(\$id: Int) {
+  DeleteMediaListEntry(id: \$id) {
+    deleted
+  }
+}
+''';
+
 // {
 //   "page": 1,
 //   "perPage": 5,
@@ -569,11 +584,11 @@ query (
 // }
 const updateMediaEntryQuery =
 '''
-mutation SaveMediaListEntry(\$mediaId: Int, \$progress: Int, \$progressVolumes: Int, \$repeat: Int, \$score: Float, \$startedAt: FuzzyDateInput, \$completedAt: FuzzyDateInput, \$status: MediaListStatus) {
-  SaveMediaListEntry(mediaId: \$mediaId, progress: \$progress, progressVolumes: \$progressVolumes, repeat: \$repeat, score: \$score, startedAt: \$startedAt, completedAt: \$completedAt, status: \$status) {
+mutation SaveMediaListEntry(\$mediaId: Int, \$progress: Int, \$progressVolumes: Int, \$repeat: Int, \$scoreRaw: Int, \$startedAt: FuzzyDateInput, \$completedAt: FuzzyDateInput, \$status: MediaListStatus) {
+  SaveMediaListEntry(mediaId: \$mediaId, progress: \$progress, progressVolumes: \$progressVolumes, repeat: \$repeat, scoreRaw: \$scoreRaw, startedAt: \$startedAt, completedAt: \$completedAt, status: \$status) {
     progress
     repeat
-    score
+    score(format: POINT_10_DECIMAL)
     status
     startedAt {
       day

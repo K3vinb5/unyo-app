@@ -27,6 +27,7 @@ import 'package:unyo/core/theme/theme_service.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
 import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
+import 'package:unyo/data/oauth/oauth_login_coordinator.dart';
 import 'package:unyo/data/repositories/repositories.dart';
 import 'package:unyo/domain/entities/user/settings.dart';
 import 'package:unyo/domain/entities/user/user.dart';
@@ -422,9 +423,10 @@ void main() {
 
   group('MyAnimeList login cancellation and bind failure reporting', () {
     test('a cancellation from the callback is reported as a snackbar effect', () async {
-      final StreamController<String> cancellations = StreamController<String>.broadcast();
-      addTearDown(cancellations.close);
-      when(() => malRepo.loginCancellations).thenAnswer((_) => cancellations.stream);
+      final StreamController<OAuthLoginNotice> notices =
+          StreamController<OAuthLoginNotice>.broadcast();
+      addTearDown(notices.close);
+      when(() => malRepo.loginNotices).thenAnswer((_) => notices.stream);
       await cubit.close();
       cubit = LoginCubit(
         localRepo,
@@ -437,15 +439,96 @@ void main() {
         themeService,
       );
 
-      cancellations.add('access_denied');
+      notices.add(const OAuthLoginNotice(
+        provider: 'MyAnimeList',
+        type: OAuthLoginNoticeType.cancelled,
+      ));
       await pumpEventQueue();
 
-      expect(
-        cubit.state.effects.whereType<ShowSnackbarEffect>().any(
-              (ShowSnackbarEffect effect) => effect.titleKey == 'error_login_cancelled',
-            ),
-        isTrue,
+      final ShowSnackbarEffect effect = cubit.state.effects
+          .whereType<ShowSnackbarEffect>()
+          .firstWhere((ShowSnackbarEffect effect) => effect.titleKey == 'error_login_cancelled');
+      expect(effect.titleArgs, <String, String>{'provider': 'MyAnimeList'});
+    });
+
+    test('AniList and Shikimori callbacks also report a cancellation to the app', () async {
+      final StreamController<OAuthLoginNotice> anilistNotices =
+          StreamController<OAuthLoginNotice>.broadcast();
+      final StreamController<OAuthLoginNotice> shikimoriNotices =
+          StreamController<OAuthLoginNotice>.broadcast();
+      addTearDown(anilistNotices.close);
+      addTearDown(shikimoriNotices.close);
+      when(() => anilistRepo.loginNotices).thenAnswer((_) => anilistNotices.stream);
+      when(() => shikimoriRepo.loginNotices).thenAnswer((_) => shikimoriNotices.stream);
+      await cubit.close();
+      cubit = LoginCubit(
+        localRepo,
+        loggedUser,
+        newUser,
+        anilistRepo,
+        shikimoriRepo,
+        malRepo,
+        colorImageService,
+        themeService,
       );
+
+      anilistNotices.add(const OAuthLoginNotice(
+        provider: 'AniList',
+        type: OAuthLoginNoticeType.cancelled,
+      ));
+      shikimoriNotices.add(const OAuthLoginNotice(
+        provider: 'Shikimori',
+        type: OAuthLoginNoticeType.cancelled,
+      ));
+      await pumpEventQueue();
+
+      final List<ShowSnackbarEffect> effects = cubit.state.effects
+          .whereType<ShowSnackbarEffect>()
+          .where((ShowSnackbarEffect effect) => effect.titleKey == 'error_login_cancelled')
+          .toList();
+      expect(effects, hasLength(2));
+      expect(
+        effects.map((ShowSnackbarEffect effect) => effect.titleArgs?['provider']).toSet(),
+        <String>{'AniList', 'Shikimori'},
+      );
+    });
+
+    test('a failed exchange and a timeout reach the app with their provider', () async {
+      final StreamController<OAuthLoginNotice> notices =
+          StreamController<OAuthLoginNotice>.broadcast();
+      addTearDown(notices.close);
+      when(() => anilistRepo.loginNotices).thenAnswer((_) => notices.stream);
+      await cubit.close();
+      cubit = LoginCubit(
+        localRepo,
+        loggedUser,
+        newUser,
+        anilistRepo,
+        shikimoriRepo,
+        malRepo,
+        colorImageService,
+        themeService,
+      );
+
+      notices.add(const OAuthLoginNotice(
+        provider: 'AniList',
+        type: OAuthLoginNoticeType.failed,
+      ));
+      notices.add(const OAuthLoginNotice(
+        provider: 'AniList',
+        type: OAuthLoginNoticeType.timedOut,
+      ));
+      await pumpEventQueue();
+
+      final List<ShowSnackbarEffect> effects = cubit.state.effects
+          .whereType<ShowSnackbarEffect>()
+          .toList();
+      final ShowSnackbarEffect failed = effects
+          .firstWhere((ShowSnackbarEffect effect) => effect.titleKey == 'error_login_failed');
+      final ShowSnackbarEffect timedOut = effects
+          .firstWhere((ShowSnackbarEffect effect) => effect.titleKey == 'error_login_timed_out');
+      expect(failed.titleArgs, <String, String>{'provider': 'AniList'});
+      expect(timedOut.titleArgs, <String, String>{'provider': 'AniList'});
     });
 
     test('a callback port bind failure is reported in the app', () async {

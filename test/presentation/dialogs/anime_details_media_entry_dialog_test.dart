@@ -10,6 +10,7 @@ import 'package:unyo/application/states/anime_details_state.dart';
 import 'package:unyo/core/enums/service.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
+import 'package:unyo/data/models/shikimori/user/shikimori_user_model.dart';
 import 'package:unyo/domain/entities/list/media_list.dart';
 import 'package:unyo/domain/entities/list/media_list_entry.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
@@ -42,6 +43,18 @@ AnimeDetailsState stateFor(User user) => AnimeDetailsState(
       selectedAnimeResultIndex: 0,
       extensionEpisodeResults: [],
       extensionVideoResults: [],
+    );
+
+ShikimoriUserModel shikimoriUser() => const ShikimoriUserModel(
+      id: '23456789',
+      name: 'shiki',
+      settings: SettingsModel(userService: Service.shikimori),
+      avatarImage: '',
+      bannerImage: '',
+      accessToken: '',
+      refreshToken: '',
+      accessTokenExpiresAt: '',
+      profileUrl: '',
     );
 
 MalUserModel malUser() => MalUserModel(
@@ -91,6 +104,13 @@ Future<void> pumpDialog(WidgetTester tester, AnimeDetailsState state) async {
 void main() {
   testWidgets('the date controls are hidden for a MyAnimeList account', (WidgetTester tester) async {
     await pumpDialog(tester, stateFor(malUser()));
+
+    expect(find.text('Started At:'), findsNothing);
+    expect(find.text('Completed At:'), findsNothing);
+  });
+
+  testWidgets('the date controls are hidden for a Shikimori account', (WidgetTester tester) async {
+    await pumpDialog(tester, stateFor(shikimoriUser()));
 
     expect(find.text('Started At:'), findsNothing);
     expect(find.text('Completed At:'), findsNothing);

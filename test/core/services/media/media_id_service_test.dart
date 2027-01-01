@@ -521,6 +521,13 @@ void main() {
       expect(lookup.probeCalls, 0);
     });
 
+    test('the identity path refuses non-positive anime ids', () async {
+      expect(await service.userNativeIdFor(anilistAnime(id: 0), Service.anilist), isNull);
+      expect(await service.userNativeIdFor(anilistAnime(id: -1), Service.anilist), isNull);
+      expect(aniZip.calls, 0);
+      expect(lookup.probeCalls, 0);
+    });
+
     test('null instead of a guessed id when no step of the chain verifies one', () async {
       lookup.searchResults = <MediaLinkCandidate>[candidate('55555')];
 
