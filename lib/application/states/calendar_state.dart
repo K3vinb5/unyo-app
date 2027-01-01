@@ -12,6 +12,7 @@ abstract class CalendarState with _$CalendarState implements HasEffects{
     required Map<String, List<Anime>> animeCalendarReleases,
     required User loggedUser,
     required bool isLoading,
+    @Default(false) bool failed,
     @Default(<AppEffect>[]) List<AppEffect> effects,
   }) = _CalendarState;
 

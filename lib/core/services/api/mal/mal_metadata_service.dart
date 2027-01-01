@@ -160,8 +160,8 @@ class MalMetadataService {
     http.Client? client,
     JikanRateLimiter? jikanRateLimiter,
     this.requestTimeout = config.malRequestTimeout,
-  })  : _client = client ?? http.Client(),
-        _jikanRateLimiter = jikanRateLimiter ?? JikanRateLimiter();
+  }) : _client = client ?? http.Client(),
+       _jikanRateLimiter = jikanRateLimiter ?? JikanRateLimiter();
 
   // ------------------------------------------------------------------ anime
 
@@ -176,7 +176,10 @@ class MalMetadataService {
     int page = 1,
     int limit = defaultLimit,
   }) async {
-    _validateRankingType(rankingType, MalMetadataVocabularies.animeRankingTypes);
+    _validateRankingType(
+      rankingType,
+      MalMetadataVocabularies.animeRankingTypes,
+    );
     final Uri uri = _listUri(
       path: 'anime/ranking',
       query: <String, String>{
@@ -196,14 +199,27 @@ class MalMetadataService {
   /// first ([_authorizedUser]) so `my_list_status` reflects the viewer's own
   /// entry, and a `401` mid-flight forces one refresh and one repeat
   /// ([_getAuthorizedJson]).
-  Future<MalAnimeNode> getAnimeDetails(int id, [MalUserModel? user]) async {
+  Future<({MalAnimeNode node, bool authenticated})> getAnimeDetails(
+    int id, [
+    MalUserModel? user,
+  ]) async {
     _validateId(id);
-    final Uri uri = Uri.parse('${config.malApiBase}/anime/$id')
-        .replace(queryParameters: <String, String>{'fields': animeDetailsFields});
-    return MalAnimeNode.fromJson(
-      user == null
-          ? await _getJson(uri, reason: 'GET anime/$id details')
-          : await _getAuthorizedJson(uri, user: user, reason: 'GET anime/$id details'),
+    final Uri uri = Uri.parse(
+      '${config.malApiBase}/anime/$id',
+    ).replace(queryParameters: <String, String>{'fields': animeDetailsFields});
+    final ({Map<String, dynamic> json, bool authenticated}) reply = user == null
+        ? (
+            json: await _getJson(uri, reason: 'GET anime/$id details'),
+            authenticated: false,
+          )
+        : await _getAuthorizedJson(
+            uri,
+            user: user,
+            reason: 'GET anime/$id details',
+          );
+    return (
+      node: MalAnimeNode.fromJson(reply.json),
+      authenticated: reply.authenticated,
     );
   }
 
@@ -223,7 +239,10 @@ class MalMetadataService {
     int page = 1,
     int limit = defaultLimit,
   }) async {
-    _validateRankingType(rankingType, MalMetadataVocabularies.mangaRankingTypes);
+    _validateRankingType(
+      rankingType,
+      MalMetadataVocabularies.mangaRankingTypes,
+    );
     final Uri uri = _listUri(
       path: 'manga/ranking',
       query: <String, String>{
@@ -239,14 +258,27 @@ class MalMetadataService {
 
   /// `GET /manga/{id}` with the full details field set (authenticated when
   /// [user] is a usable MAL account — see [getAnimeDetails]).
-  Future<MalMangaNode> getMangaDetails(int id, [MalUserModel? user]) async {
+  Future<({MalMangaNode node, bool authenticated})> getMangaDetails(
+    int id, [
+    MalUserModel? user,
+  ]) async {
     _validateId(id);
-    final Uri uri = Uri.parse('${config.malApiBase}/manga/$id')
-        .replace(queryParameters: <String, String>{'fields': mangaDetailsFields});
-    return MalMangaNode.fromJson(
-      user == null
-          ? await _getJson(uri, reason: 'GET manga/$id details')
-          : await _getAuthorizedJson(uri, user: user, reason: 'GET manga/$id details'),
+    final Uri uri = Uri.parse(
+      '${config.malApiBase}/manga/$id',
+    ).replace(queryParameters: <String, String>{'fields': mangaDetailsFields});
+    final ({Map<String, dynamic> json, bool authenticated}) reply = user == null
+        ? (
+            json: await _getJson(uri, reason: 'GET manga/$id details'),
+            authenticated: false,
+          )
+        : await _getAuthorizedJson(
+            uri,
+            user: user,
+            reason: 'GET manga/$id details',
+          );
+    return (
+      node: MalMangaNode.fromJson(reply.json),
+      authenticated: reply.authenticated,
     );
   }
 
@@ -361,11 +393,15 @@ class MalMetadataService {
         if (nsfwAllowed == false) 'sfw': 'true',
       },
     );
-    return JikanMediaListEntity.fromJson(await _getJikanJson(uri, reason: reason));
+    return JikanMediaListEntity.fromJson(
+      await _getJikanJson(uri, reason: reason),
+    );
   }
 
   Uri _listUri({required String path, required Map<String, String> query}) {
-    return Uri.parse('${config.malApiBase}/$path').replace(queryParameters: query);
+    return Uri.parse(
+      '${config.malApiBase}/$path',
+    ).replace(queryParameters: query);
   }
 
   /// `page`/`limit` → `limit`/`offset` (offset is `(page - 1) * limit`).
@@ -417,7 +453,8 @@ class MalMetadataService {
   Future<MalUserModel?> _authorizedUser(MalUserModel? user) async {
     if (user == null || user.accessToken.trim().isEmpty) return null;
     try {
-      final MalUserModel refreshed = await _userRepository.ensureFreshAccessToken(user);
+      final MalUserModel refreshed = await _userRepository
+          .ensureFreshAccessToken(user, force: false);
       if (_authService.isAccessTokenExpired(refreshed)) {
         _logger.w(
           "MyAnimeList access token for ${user.name} is still expired (no refresh token stored), "
@@ -449,36 +486,62 @@ class MalMetadataService {
   ///   shape (`node.id <= 0` → `(false, empty)`). No third request: a pair of
   ///   401s means the account is broken, not that the same token deserves
   ///   another try.
-  Future<Map<String, dynamic>> _getAuthorizedJson(
+  Future<({Map<String, dynamic> json, bool authenticated})> _getAuthorizedJson(
     Uri uri, {
     required String reason,
     required MalUserModel user,
   }) async {
     final MalUserModel? authorized = await _authorizedUser(user);
-    if (authorized == null) return _getJson(uri, reason: reason);
+    if (authorized == null) {
+      return (json: await _getJson(uri, reason: reason), authenticated: false);
+    }
     try {
-      return await _getJson(uri, user: authorized, reason: reason);
+      return (
+        json: await _getJson(uri, user: authorized, reason: reason),
+        authenticated: true,
+      );
     } on HttpServerException catch (e) {
       if (e.statusCode != 401) rethrow;
-      _logger.w("MyAnimeList answered 401 on $reason, refreshing the token and retrying once");
+      _logger.w(
+        "MyAnimeList answered 401 on $reason, refreshing the token and retrying once",
+      );
       final MalUserModel? retried = await _forceRefresh(authorized);
-      if (retried == null) return _getJson(uri, reason: reason);
+      if (retried == null) {
+        return (
+          json: await _getJson(uri, reason: reason),
+          authenticated: false,
+        );
+      }
       try {
-        return await _getJson(uri, user: retried, reason: reason);
+        return (
+          json: await _getJson(uri, user: retried, reason: reason),
+          authenticated: true,
+        );
       } on HttpServerException catch (retry) {
         if (retry.statusCode != 401) rethrow;
-        _logger.w("MyAnimeList answered 401 again after the refresh, degrading $reason");
-        return const <String, dynamic>{};
+        _logger.w(
+          "MyAnimeList answered 401 again after the refresh, degrading $reason",
+        );
+        return (json: const <String, dynamic>{}, authenticated: false);
       }
     }
   }
 
-  /// Force-refresh through the same helper the first attempt uses: an empty
-  /// expiry makes `ensureFreshAccessToken` rotate unconditionally (the real
-  /// `MalAuthService.isAccessTokenExpired` treats an unparseable expiry as
-  /// expired) and re-persist the pair.
-  Future<MalUserModel?> _forceRefresh(MalUserModel user) {
-    return _authorizedUser(user.copyWith(accessTokenExpiresAt: ''));
+  /// Force-refresh through the same helper the first attempt uses, explicitly
+  /// forcing (`force: true`) so a clock-valid but revoked token always rotates
+  /// and re-persists.
+  Future<MalUserModel?> _forceRefresh(MalUserModel user) async {
+    try {
+      final MalUserModel refreshed = await _userRepository
+          .ensureFreshAccessToken(user, force: true);
+      if (_authService.isAccessTokenExpired(refreshed)) return null;
+      return refreshed;
+    } on MalAuthException catch (e) {
+      _logger.w(
+        "MyAnimeList token refresh for ${user.name} failed ($e), reading anonymously",
+      );
+      return null;
+    }
   }
 
   /// MAL v2 headers: the public client id **always** (an anonymous v2 read
@@ -498,7 +561,11 @@ class MalMetadataService {
     MalUserModel? user,
   }) async {
     await _rateLimiter.acquire(reason: reason);
-    final http.Response response = await _get(uri, headers: _headers(user), reason: reason);
+    final http.Response response = await _get(
+      uri,
+      headers: _headers(user),
+      reason: reason,
+    );
     _expectOk(response);
     return jsonDecode(response.body) as Map<String, dynamic>;
   }
@@ -517,7 +584,9 @@ class MalMetadataService {
       return await _client.get(uri, headers: headers).timeout(requestTimeout);
     } on TimeoutException {
       _logger.e("$reason timed out after ${requestTimeout.inSeconds} s ($uri)");
-      throw HttpTimeoutException("$reason timed out after ${requestTimeout.inSeconds} s");
+      throw HttpTimeoutException(
+        "$reason timed out after ${requestTimeout.inSeconds} s",
+      );
     } on SocketException catch (e) {
       _logger.e("$reason hit a socket error ($uri): $e");
       throw HttpNetworkException("$reason failed: ${e.message}");
@@ -531,7 +600,10 @@ class MalMetadataService {
   /// retry after Jikan's 429 (its documented failure mode). A second 429 is
   /// surfaced as an ordinary [HttpServerException] and the caller degrades to
   /// an empty page — never a hot retry loop.
-  Future<Map<String, dynamic>> _getJikanJson(Uri uri, {required String reason}) async {
+  Future<Map<String, dynamic>> _getJikanJson(
+    Uri uri, {
+    required String reason,
+  }) async {
     await _jikanRateLimiter.acquire(reason: reason);
     http.Response response = await _get(uri, reason: reason);
     if (response.statusCode == 429) {
@@ -551,7 +623,11 @@ class MalMetadataService {
 
   void _validateId(int id) {
     if (id <= 0) {
-      throw ArgumentError.value(id, 'id', 'MAL media ids are positive integers');
+      throw ArgumentError.value(
+        id,
+        'id',
+        'MAL media ids are positive integers',
+      );
     }
   }
 

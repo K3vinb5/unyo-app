@@ -3,6 +3,7 @@ import 'package:logger/logger.dart';
 
 // Internal dependencies
 import 'package:unyo/core/di/locator.dart';
+import 'package:unyo/core/services/api/http/http_exception.dart';
 import 'package:unyo/core/enums/service.dart';
 import 'package:unyo/core/services/media/media_link_candidate.dart';
 import 'package:unyo/core/services/media/media_link_proposal.dart';
@@ -53,7 +54,10 @@ abstract class MediaMappingLookup {
   Future<MediaLinkCandidate?> lookupByMalId(Service target, int malId);
 
   /// Title search on [target], ranked best-first.
-  Future<List<MediaLinkCandidate>> searchCandidates(Service target, String title);
+  Future<List<MediaLinkCandidate>> searchCandidates(
+    Service target,
+    String title,
+  );
 }
 
 /// Fan-out over the provider legs of the mapping chain (WP #61 "provider
@@ -73,14 +77,20 @@ class CompositeMediaMappingLookup implements MediaMappingLookup {
   @override
   Future<MediaLinkCandidate?> lookupByMalId(Service target, int malId) async {
     for (final MediaMappingLookup leg in legs) {
-      final MediaLinkCandidate? candidate = await leg.lookupByMalId(target, malId);
+      final MediaLinkCandidate? candidate = await leg.lookupByMalId(
+        target,
+        malId,
+      );
       if (candidate != null) return candidate;
     }
     return null;
   }
 
   @override
-  Future<List<MediaLinkCandidate>> searchCandidates(Service target, String title) async {
+  Future<List<MediaLinkCandidate>> searchCandidates(
+    Service target,
+    String title,
+  ) async {
     final List<MediaLinkCandidate> candidates = <MediaLinkCandidate>[];
     for (final MediaMappingLookup leg in legs) {
       candidates.addAll(await leg.searchCandidates(target, title));
@@ -95,7 +105,10 @@ class _LinkResolution {
   final IdMapping? mapping;
   final List<MediaLinkCandidate> candidates;
 
-  const _LinkResolution({this.mapping, this.candidates = const <MediaLinkCandidate>[]});
+  const _LinkResolution({
+    this.mapping,
+    this.candidates = const <MediaLinkCandidate>[],
+  });
 }
 
 /// Bridges providers through the MAL id pivot (WP #61 decision 1 + 4).
@@ -130,9 +143,9 @@ class MediaIdService {
     required MediaIdCache cache,
     AniZipIdLookup? aniZipLookup,
     MediaMappingLookup? mappingLookup,
-  })  : _cache = cache,
-        _aniZipLookup = aniZipLookup,
-        _mappingLookup = mappingLookup;
+  }) : _cache = cache,
+       _aniZipLookup = aniZipLookup,
+       _mappingLookup = mappingLookup;
 
   /// Which record the details page must query, and whether the entry still has
   /// to be linked by the user.
@@ -140,7 +153,8 @@ class MediaIdService {
     await _purgeLastSessionMisses();
     final Service metadataService = loggedUser.settings.metadataService;
     final Service provenance = MediaProvenance.ofAnime(anime);
-    if (provenance == metadataService) return MediaDetailsSource(anime: anime, service: provenance);
+    if (provenance == metadataService)
+      return MediaDetailsSource(anime: anime, service: provenance);
 
     final _LinkResolution resolution = await _resolveTarget(
       source: provenance,
@@ -150,7 +164,9 @@ class MediaIdService {
       knownMalId: anime.idMal,
     );
     final IdMapping? mapping = resolution.mapping;
-    if (mapping != null && mapping.isResolved && mapping.service == metadataService) {
+    if (mapping != null &&
+        mapping.isResolved &&
+        mapping.service == metadataService) {
       final int? targetNativeId = _usableNativeId(mapping.nativeId);
       if (targetNativeId != null) {
         return MediaDetailsSource(
@@ -174,7 +190,12 @@ class MediaIdService {
         "Cached ${mapping.service.name} row '${mapping.nativeId}' has no usable native id, "
         "treating the ${provenance.name}:${anime.id} link as unresolved",
       );
-      await _forgetUnusableLink(provenance, '${anime.id}', mapping.service, mapping.nativeId);
+      await _forgetUnusableLink(
+        provenance,
+        '${anime.id}',
+        mapping.service,
+        mapping.nativeId,
+      );
     }
 
     // Unresolved, or waiting for a confirmation: the page keeps the record's own
@@ -217,12 +238,47 @@ class MediaIdService {
       knownMalId: anime.idMal,
     );
     final IdMapping? mapping = resolution.mapping;
-    if (mapping == null || !mapping.isResolved || mapping.service != userService) {
-      _logger.w("Cannot resolve ${provenance.name}:${anime.id} to ${userService.name}");
+    if (mapping == null ||
+        !mapping.isResolved ||
+        mapping.service != userService) {
+      _logger.w(
+        "Cannot resolve ${provenance.name}:${anime.id} to ${userService.name}",
+      );
       return null;
     }
-    _logger.i("Resolved ${provenance.name}:${anime.id} to ${userService.name}:${mapping.nativeId}");
+    _logger.i(
+      "Resolved ${provenance.name}:${anime.id} to ${userService.name}:${mapping.nativeId}",
+    );
     return _usableNativeId(mapping.nativeId);
+  }
+
+  /// [anime]'s native id on [target] from the cache only — never a network
+  /// request or title search. Used for extension-choice lookups across a
+  /// metadata-provider switch.
+  Future<int?> cachedNativeIdForAnime(Anime anime, Service target) async {
+    final Service provenance = MediaProvenance.ofAnime(anime);
+    if (provenance == target) return _usableNativeId('${anime.id}');
+    final IdMapping? sourceMapping = await _cache.getByNativeId(
+      provenance,
+      '${anime.id}',
+    );
+    if (sourceMapping == null) return null;
+    if (sourceMapping.linkedService == target &&
+        sourceMapping.linkedNativeId != null) {
+      return _usableNativeId(sourceMapping.linkedNativeId);
+    }
+    if (sourceMapping.hasPivot) {
+      final IdMapping? targetMapping = await _cache.getByMalId(
+        target,
+        sourceMapping.malId!,
+      );
+      if (targetMapping != null &&
+          targetMapping.isResolved &&
+          targetMapping.service == target) {
+        return _usableNativeId(targetMapping.nativeId);
+      }
+    }
+    return null;
   }
 
   /// [manga]'s native id on [target], or null when no id carried by the
@@ -265,32 +321,41 @@ class MediaIdService {
       );
       return;
     }
-    await _cache.put(IdMapping(
-      service: candidate.service,
-      nativeId: candidate.nativeId,
-      malId: candidate.malId,
-      state: IdMappingState.confirmed,
-      source: IdMappingSource.titleSearch,
-    ));
-    await _cache.put(IdMapping(
-      service: source,
-      nativeId: nativeId,
-      malId: candidate.malId,
-      state: IdMappingState.confirmed,
-      source: IdMappingSource.titleSearch,
-      linkedService: candidate.service,
-      linkedNativeId: candidate.nativeId,
-    ));
+    await _cache.put(
+      IdMapping(
+        service: candidate.service,
+        nativeId: candidate.nativeId,
+        malId: candidate.malId,
+        state: IdMappingState.confirmed,
+        source: IdMappingSource.titleSearch,
+      ),
+    );
+    await _cache.put(
+      IdMapping(
+        service: source,
+        nativeId: nativeId,
+        malId: candidate.malId,
+        state: IdMappingState.confirmed,
+        source: IdMappingSource.titleSearch,
+        linkedService: candidate.service,
+        linkedNativeId: candidate.nativeId,
+      ),
+    );
   }
 
   /// "None of these": the entry stays unresolved and nothing is linked.
-  Future<void> declineLink({required Service source, required String nativeId}) async {
-    await _cache.put(IdMapping(
-      service: source,
-      nativeId: nativeId,
-      state: IdMappingState.unresolved,
-      source: IdMappingSource.titleSearch,
-    ));
+  Future<void> declineLink({
+    required Service source,
+    required String nativeId,
+  }) async {
+    await _cache.put(
+      IdMapping(
+        service: source,
+        nativeId: nativeId,
+        state: IdMappingState.unresolved,
+        source: IdMappingSource.titleSearch,
+      ),
+    );
   }
 
   /// Drops a remembered miss (or link) and re-arms the prompt, so the manual
@@ -301,10 +366,17 @@ class MediaIdService {
     required Service target,
   }) async {
     await _cache.remove(source, nativeId);
-    _promptedLinks.remove(MediaLinkProposal.entryKeyFor(source: source, nativeId: nativeId, target: target));
+    _promptedLinks.remove(
+      MediaLinkProposal.entryKeyFor(
+        source: source,
+        nativeId: nativeId,
+        target: target,
+      ),
+    );
   }
 
-  Future<void> _purgeLastSessionMisses() => _lastSessionPurge ??= _cache.purgeUnresolved();
+  Future<void> _purgeLastSessionMisses() =>
+      _lastSessionPurge ??= _cache.purgeUnresolved();
 
   Future<_LinkResolution> _resolveTarget({
     required Service source,
@@ -313,7 +385,10 @@ class MediaIdService {
     required String title,
     int? knownMalId,
   }) async {
-    final IdMapping? sourceMapping = await _cache.getByNativeId(source, nativeId);
+    final IdMapping? sourceMapping = await _cache.getByNativeId(
+      source,
+      nativeId,
+    );
 
     // An unresolved row written this session means "already asked / already
     // failed": do not nag again, just fall back.
@@ -322,19 +397,47 @@ class MediaIdService {
     }
 
     // A link the user already confirmed for this target provider.
-    if (sourceMapping != null && sourceMapping.linkedService == target && sourceMapping.linkedNativeId != null) {
-      return _LinkResolution(mapping: await _confirmedLink(sourceMapping, target));
+    if (sourceMapping != null &&
+        sourceMapping.linkedService == target &&
+        sourceMapping.linkedNativeId != null) {
+      return _LinkResolution(
+        mapping: await _confirmedLink(sourceMapping, target),
+      );
     }
 
-    final int? pivot = await _pivotFor(source, nativeId, sourceMapping, knownMalId);
-    if (pivot != null) {
-      final IdMapping? targetMapping = await _mappingForPivot(source, nativeId, target, pivot);
-      if (targetMapping != null) return _LinkResolution(mapping: targetMapping);
-    }
+    try {
+      final int? pivot = await _pivotFor(
+        source,
+        nativeId,
+        sourceMapping,
+        knownMalId,
+      );
+      if (pivot != null) {
+        final IdMapping? targetMapping = await _mappingForPivot(
+          source,
+          nativeId,
+          target,
+          pivot,
+        );
+        if (targetMapping != null)
+          return _LinkResolution(mapping: targetMapping);
+      }
 
-    // Step 3: heuristic title search, gated behind a user confirmation.
-    final List<MediaLinkCandidate> candidates = await _titleSearch(target, title);
-    if (candidates.isNotEmpty) return _LinkResolution(candidates: candidates);
+      // Step 3: heuristic title search, gated behind a user confirmation.
+      final List<MediaLinkCandidate> candidates = await _titleSearch(
+        target,
+        title,
+      );
+      if (candidates.isNotEmpty) return _LinkResolution(candidates: candidates);
+    } on HttpException catch (e) {
+      // A transport failure is not a proved miss: never cache it as
+      // `unresolved`, so the next open retries instead of staying poisoned.
+      _logger.w(
+        "Mapping resolution for ${source.name}:$nativeId to ${target.name} failed ($e); "
+        "not caching an unresolved row",
+      );
+      return const _LinkResolution();
+    }
 
     final IdMapping unresolved = IdMapping(
       service: source,
@@ -360,19 +463,22 @@ class MediaIdService {
     // later write would follow that poisoned pivot. Rewriting the row heals it.
     if (knownMalId != null && knownMalId > 0) {
       if (sourceMapping == null || sourceMapping.malId != knownMalId) {
-        await _cache.put(IdMapping(
-          service: source,
-          nativeId: nativeId,
-          malId: knownMalId,
-          state: IdMappingState.authoritative,
-          source: IdMappingSource.providerField,
-          linkedService: sourceMapping?.linkedService,
-          linkedNativeId: sourceMapping?.linkedNativeId,
-        ));
+        await _cache.put(
+          IdMapping(
+            service: source,
+            nativeId: nativeId,
+            malId: knownMalId,
+            state: IdMappingState.authoritative,
+            source: IdMappingSource.providerField,
+            linkedService: sourceMapping?.linkedService,
+            linkedNativeId: sourceMapping?.linkedNativeId,
+          ),
+        );
       }
       return knownMalId;
     }
-    if (sourceMapping != null && sourceMapping.hasPivot) return sourceMapping.malId;
+    if (sourceMapping != null && sourceMapping.hasPivot)
+      return sourceMapping.malId;
     return _pivotFromAniZip(source, nativeId);
   }
 
@@ -386,27 +492,34 @@ class MediaIdService {
   ) async {
     IdMapping? targetMapping = await _cache.getByMalId(target, pivot);
     if (targetMapping == null || !targetMapping.isResolved) {
-      targetMapping = await _probeTarget(target, pivot) ?? await _aniZipTarget(target, pivot);
+      targetMapping =
+          await _probeTarget(target, pivot) ??
+          await _aniZipTarget(target, pivot);
       if (targetMapping == null) {
         _logger.w("No verified ${target.name} entry for MAL $pivot");
         return null;
       }
       await _cache.put(targetMapping);
     }
-    await _cache.put(IdMapping(
-      service: source,
-      nativeId: nativeId,
-      malId: pivot,
-      state: targetMapping.state,
-      source: targetMapping.source,
-    ));
+    await _cache.put(
+      IdMapping(
+        service: source,
+        nativeId: nativeId,
+        malId: pivot,
+        state: targetMapping.state,
+        source: targetMapping.source,
+      ),
+    );
     return targetMapping;
   }
 
   /// The target provider's own record for [pivot]: a probe that verified the
   /// record's own `malId` field. Provider field, so the strongest step.
   Future<IdMapping?> _probeTarget(Service target, int pivot) async {
-    final MediaLinkCandidate? probed = await _mappingLookup?.lookupByMalId(target, pivot);
+    final MediaLinkCandidate? probed = await _mappingLookup?.lookupByMalId(
+      target,
+      pivot,
+    );
     if (probed == null) return null;
     return IdMapping(
       service: target,
@@ -439,7 +552,10 @@ class MediaIdService {
   }
 
   /// Rebuilds the target row of a link the user confirmed earlier.
-  Future<IdMapping> _confirmedLink(IdMapping sourceMapping, Service target) async {
+  Future<IdMapping> _confirmedLink(
+    IdMapping sourceMapping,
+    Service target,
+  ) async {
     final IdMapping linked = IdMapping(
       service: target,
       nativeId: sourceMapping.linkedNativeId!,
@@ -447,7 +563,10 @@ class MediaIdService {
       state: sourceMapping.state,
       source: sourceMapping.source,
     );
-    final IdMapping? cached = await _cache.getByNativeId(target, linked.nativeId);
+    final IdMapping? cached = await _cache.getByNativeId(
+      target,
+      linked.nativeId,
+    );
     if (cached != null && cached.isResolved) return cached;
     await _cache.put(linked);
     return linked;
@@ -467,22 +586,32 @@ class MediaIdService {
     String targetNativeId,
   ) async {
     final IdMapping? sourceRow = await _cache.getByNativeId(source, nativeId);
-    if (sourceRow != null && sourceRow.linkedService == target && sourceRow.linkedNativeId != null) {
-      await _cache.put(IdMapping(
-        service: sourceRow.service,
-        nativeId: sourceRow.nativeId,
-        malId: sourceRow.malId,
-        state: sourceRow.state,
-        source: sourceRow.source,
-      ));
+    if (sourceRow != null &&
+        sourceRow.linkedService == target &&
+        sourceRow.linkedNativeId != null) {
+      await _cache.put(
+        IdMapping(
+          service: sourceRow.service,
+          nativeId: sourceRow.nativeId,
+          malId: sourceRow.malId,
+          state: sourceRow.state,
+          source: sourceRow.source,
+        ),
+      );
     }
     await _cache.remove(target, targetNativeId);
   }
 
-  Future<List<MediaLinkCandidate>> _titleSearch(Service target, String title) async {
+  Future<List<MediaLinkCandidate>> _titleSearch(
+    Service target,
+    String title,
+  ) async {
     final MediaMappingLookup? lookup = _mappingLookup;
     if (lookup == null) return const <MediaLinkCandidate>[];
-    final List<MediaLinkCandidate> candidates = await lookup.searchCandidates(target, title);
+    final List<MediaLinkCandidate> candidates = await lookup.searchCandidates(
+      target,
+      title,
+    );
     return candidates.take(maxTitleSearchCandidates).toList(growable: false);
   }
 

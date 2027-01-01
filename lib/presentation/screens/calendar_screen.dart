@@ -16,23 +16,22 @@ import 'package:unyo/presentation/widgets/skeleton/skeletons.dart';
 import 'package:unyo/presentation/widgets/styled/media_card.dart';
 import 'package:unyo/presentation/widgets/text/texts.dart';
 import 'package:unyo/presentation/widgets/text/media_title_text.dart';
+import 'package:unyo/presentation/widgets/styled/catalogue_error_retry.dart';
 
 @RoutePage()
 class CalendarScreen extends StatelessWidget {
-
   const CalendarScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
     return BlocProvider(
-        create: (context) => sl<CalendarCubit>(),
-        child: const _CalendarListener()
+      create: (context) => sl<CalendarCubit>(),
+      child: const _CalendarListener(),
     );
   }
 }
 
 class _CalendarListener extends StatelessWidget {
-
   const _CalendarListener();
 
   @override
@@ -43,9 +42,7 @@ class _CalendarListener extends StatelessWidget {
           sl<AppEffectHandler>().handleEffects(
             context,
             state.effects,
-            context
-                .read<CalendarCubit>()
-                .clearEffects,
+            context.read<CalendarCubit>().clearEffects,
           );
         }
       },
@@ -55,7 +52,6 @@ class _CalendarListener extends StatelessWidget {
 }
 
 class _CalendarView extends StatefulWidget {
-
   const _CalendarView();
 
   @override
@@ -64,7 +60,6 @@ class _CalendarView extends StatefulWidget {
 
 class _CalendarViewState extends State<_CalendarView>
     with TickerProviderStateMixin {
-
   @override
   Widget build(BuildContext context) {
     return BlocBuilder<CalendarCubit, CalendarState>(
@@ -83,7 +78,8 @@ class _CalendarViewState extends State<_CalendarView>
                 children: [
                   const SizedBox(width: 5),
                   IconButton(
-                    onPressed: () => context.read<CalendarCubit>().popScreen(context),
+                    onPressed: () =>
+                        context.read<CalendarCubit>().popScreen(context),
                     icon: Icon(
                       key: const ValueKey('back-button'),
                       Icons.arrow_back_ios_new_rounded,
@@ -113,44 +109,50 @@ class _CalendarViewState extends State<_CalendarView>
               ),
             ),
             const SizedBox(height: 20),
+            if (state.failed)
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: 15.0.w),
+                child: CatalogueErrorRetry(
+                  compact: true,
+                  onRetry: () => context.read<CalendarCubit>().retry(),
+                ),
+              ),
             SizedBox(
               width: double.infinity,
               height: 50,
               child: state.isLoading
                   ? const DateTabRowSkeleton()
                   : SizedBox(
-                child: TabBar(
-                  labelColor: Colors.white,
-                  dividerColor: ColorScheme.of(
-                    context,
-                  ).secondary.withValues(alpha: 0.5),
-                  indicatorColor: ColorScheme.of(context).primary,
-                  unselectedLabelColor: Colors.grey,
-                  isScrollable: true,
-                  controller: tabController,
-                  tabs: [
-                    ...state.animeCalendarReleases
-                        .entries
-                        .map((entry) {
-                      final String label = context.tr(
-                        'common_tab_label_count',
-                        namedArgs: <String, String>{
-                          'title': entry.key,
-                          'count': '${entry.value.length}',
-                        },
-                      );
-                      return Tooltip(
-                        waitDuration: const Duration(milliseconds: 1000),
-                        message: label,
-                        child: SizedBox(
-                          width: 170,
-                          child: Tab(text: label),
-                        ),
-                      );
-                    }),
-                  ],
-                ),
-              ),
+                      child: TabBar(
+                        labelColor: Colors.white,
+                        dividerColor: ColorScheme.of(
+                          context,
+                        ).secondary.withValues(alpha: 0.5),
+                        indicatorColor: ColorScheme.of(context).primary,
+                        unselectedLabelColor: Colors.grey,
+                        isScrollable: true,
+                        controller: tabController,
+                        tabs: [
+                          ...state.animeCalendarReleases.entries.map((entry) {
+                            final String label = context.tr(
+                              'common_tab_label_count',
+                              namedArgs: <String, String>{
+                                'title': entry.key,
+                                'count': '${entry.value.length}',
+                              },
+                            );
+                            return Tooltip(
+                              waitDuration: const Duration(milliseconds: 1000),
+                              message: label,
+                              child: SizedBox(
+                                width: 170,
+                                child: Tab(text: label),
+                              ),
+                            );
+                          }),
+                        ],
+                      ),
+                    ),
             ),
             SizedBox(
               height: 1.sh - 135,
@@ -163,40 +165,40 @@ class _CalendarViewState extends State<_CalendarView>
                 child: state.isLoading
                     ? const MediaGridSkeleton()
                     : TabBarView(
-                  controller: tabController,
-                  children: [
-                    ...state.animeCalendarReleases
-                        .entries
-                        .map((entry) {
-                      return GridView.builder(
-                        scrollDirection: Axis.vertical,
-                        gridDelegate: mediaGridDelegate,
-                        itemCount:
-                        entry.value.length,
-                        itemBuilder:
-                            (context, index) => SizedBox(
-                          width: 165,
-                          child: MediaCard(
-                            title: displayMediaTitle(entry.value[index].title),
-                            score:
-                            entry.value[index].averageScore,
-                            coverImage:
-                            entry.value[index].coverImage,
-                            onPressed: () => context.read<CalendarCubit>().navigateToAnimeDetails(entry.value[index], const MediaListModel(name: "Calendar", mediaType: MediaType.anime)),
-                            status:
-                            entry.value[index].status,
-                            year:
-                            entry.value[index].startDate,
-                            format:
-                            entry.value[index].format,
-                            tag:
-                            "Calendar-${entry.value[index].id}",
-                          ),
-                        ),
-                      );
-                    }),
-                  ],
-                ),
+                        controller: tabController,
+                        children: [
+                          ...state.animeCalendarReleases.entries.map((entry) {
+                            return GridView.builder(
+                              scrollDirection: Axis.vertical,
+                              gridDelegate: mediaGridDelegate,
+                              itemCount: entry.value.length,
+                              itemBuilder: (context, index) => SizedBox(
+                                width: 165,
+                                child: MediaCard(
+                                  title: displayMediaTitle(
+                                    entry.value[index].title,
+                                  ),
+                                  score: entry.value[index].averageScore,
+                                  coverImage: entry.value[index].coverImage,
+                                  onPressed: () => context
+                                      .read<CalendarCubit>()
+                                      .navigateToAnimeDetails(
+                                        entry.value[index],
+                                        const MediaListModel(
+                                          name: "Calendar",
+                                          mediaType: MediaType.anime,
+                                        ),
+                                      ),
+                                  status: entry.value[index].status,
+                                  year: entry.value[index].startDate,
+                                  format: entry.value[index].format,
+                                  tag: "Calendar-${entry.value[index].id}",
+                                ),
+                              ),
+                            );
+                          }),
+                        ],
+                      ),
               ),
             ),
           ],

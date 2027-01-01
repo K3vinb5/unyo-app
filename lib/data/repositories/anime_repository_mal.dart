@@ -328,15 +328,17 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
     }
     final MalUserModel? account = _malAccount(loggedUser);
     try {
-      final MalAnimeNode node = await _metadataService.getAnimeDetails(
-        selectedAnime.id,
-        account,
-      );
+      final ({MalAnimeNode node, bool authenticated}) reply =
+          await _metadataService.getAnimeDetails(selectedAnime.id, account);
+      final MalAnimeNode node = reply.node;
       if (node.id <= 0) {
         _logger.w("MyAnimeList answered no anime for ${selectedAnime.id}");
         return (false, MalAnimeDetailsModel.empty());
       }
-      return (true, MalAnimeDetailsModel.fromNode(node));
+      return (
+        true,
+        MalAnimeDetailsModel.fromNode(node, authenticated: reply.authenticated),
+      );
     } on HttpServerException catch (e) {
       _logger.e(
         "MyAnimeList details for ${selectedAnime.id} failed (${e.statusCode})",
@@ -392,7 +394,7 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
         : MalMetadataVocabularies.genreIdsFor(selectedGenres, manga: false);
     final ({String orderBy, String direction})? order =
         MalMetadataVocabularies.orderFor(sort);
-    final (bool _, List<Anime> results) = await _jikanAnimes(
+    final (bool ok, List<Anime> results) = await _jikanAnimes(
       q: query.trim().isEmpty ? null : query.trim(),
       status: _wireChoice(
         selectedAiringStatus,
@@ -409,6 +411,9 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
       loggedUser: loggedUser,
       reason: 'anime search',
     );
+    if (!ok) {
+      throw HttpRequestException("MyAnimeList anime search failed");
+    }
     return results;
   }
 
@@ -501,13 +506,19 @@ class AnimeRepositoryMal with RepositoryMixin implements AnimeRepository {
           "Jikan schedules for $weekday failed (${e.statusCode}); stopping at the first failure and keeping "
           "${dated.length} entries from the days already fetched",
         );
-        break;
+        throw CalendarFetchException(
+          _groupByWeekday(dated, loggedUser),
+          "Jikan schedules for $weekday failed (${e.statusCode})",
+        );
       } on HttpException catch (e) {
         _logger.w(
           "Jikan schedules for $weekday failed (${e.message}); stopping at the first failure and keeping "
           "${dated.length} entries from the days already fetched",
         );
-        break;
+        throw CalendarFetchException(
+          _groupByWeekday(dated, loggedUser),
+          "Jikan schedules for $weekday failed (${e.message})",
+        );
       }
     }
     return _groupByWeekday(dated, loggedUser);

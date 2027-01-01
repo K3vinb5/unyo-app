@@ -21,6 +21,7 @@ _MalMangaDetailsModel _$MalMangaDetailsModelFromJson(
             const MediaCharacterConverter().fromJson(e as Map<String, dynamic>),
       )
       .toList(),
+  entryAuthenticated: json['entryAuthenticated'] as bool? ?? false,
 );
 
 Map<String, dynamic> _$MalMangaDetailsModelToJson(
@@ -35,4 +36,5 @@ Map<String, dynamic> _$MalMangaDetailsModelToJson(
   'characters': instance.characters
       .map(const MediaCharacterConverter().toJson)
       .toList(),
+  'entryAuthenticated': instance.entryAuthenticated,
 };

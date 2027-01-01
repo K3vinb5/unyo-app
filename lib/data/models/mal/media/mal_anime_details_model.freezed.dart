@@ -15,7 +15,7 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$MalAnimeDetailsModel {
 
-@MediaListEntryConverter() MediaListEntry get mediaListEntry;@AnimeConverter() List<Anime> get recommendedAnimes;@MediaCharacterConverter() List<MediaCharacter> get characters;
+@MediaListEntryConverter() MediaListEntry get mediaListEntry;@AnimeConverter() List<Anime> get recommendedAnimes;@MediaCharacterConverter() List<MediaCharacter> get characters; bool get entryAuthenticated;
 /// Create a copy of MalAnimeDetailsModel
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -28,16 +28,16 @@ $MalAnimeDetailsModelCopyWith<MalAnimeDetailsModel> get copyWith => _$MalAnimeDe
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is MalAnimeDetailsModel&&(identical(other.mediaListEntry, mediaListEntry) || other.mediaListEntry == mediaListEntry)&&const DeepCollectionEquality().equals(other.recommendedAnimes, recommendedAnimes)&&const DeepCollectionEquality().equals(other.characters, characters));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is MalAnimeDetailsModel&&(identical(other.mediaListEntry, mediaListEntry) || other.mediaListEntry == mediaListEntry)&&const DeepCollectionEquality().equals(other.recommendedAnimes, recommendedAnimes)&&const DeepCollectionEquality().equals(other.characters, characters)&&(identical(other.entryAuthenticated, entryAuthenticated) || other.entryAuthenticated == entryAuthenticated));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
-int get hashCode => Object.hash(runtimeType,mediaListEntry,const DeepCollectionEquality().hash(recommendedAnimes),const DeepCollectionEquality().hash(characters));
+int get hashCode => Object.hash(runtimeType,mediaListEntry,const DeepCollectionEquality().hash(recommendedAnimes),const DeepCollectionEquality().hash(characters),entryAuthenticated);
 
 @override
 String toString() {
-  return 'MalAnimeDetailsModel(mediaListEntry: $mediaListEntry, recommendedAnimes: $recommendedAnimes, characters: $characters)';
+  return 'MalAnimeDetailsModel(mediaListEntry: $mediaListEntry, recommendedAnimes: $recommendedAnimes, characters: $characters, entryAuthenticated: $entryAuthenticated)';
 }
 
 
@@ -48,7 +48,7 @@ abstract mixin class $MalAnimeDetailsModelCopyWith<$Res>  {
   factory $MalAnimeDetailsModelCopyWith(MalAnimeDetailsModel value, $Res Function(MalAnimeDetailsModel) _then) = _$MalAnimeDetailsModelCopyWithImpl;
 @useResult
 $Res call({
-@MediaListEntryConverter() MediaListEntry mediaListEntry,@AnimeConverter() List<Anime> recommendedAnimes,@MediaCharacterConverter() List<MediaCharacter> characters
+@MediaListEntryConverter() MediaListEntry mediaListEntry,@AnimeConverter() List<Anime> recommendedAnimes,@MediaCharacterConverter() List<MediaCharacter> characters, bool entryAuthenticated
 });
 
 
@@ -65,12 +65,13 @@ class _$MalAnimeDetailsModelCopyWithImpl<$Res>
 
 /// Create a copy of MalAnimeDetailsModel
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? mediaListEntry = null,Object? recommendedAnimes = null,Object? characters = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? mediaListEntry = null,Object? recommendedAnimes = null,Object? characters = null,Object? entryAuthenticated = null,}) {
   return _then(_self.copyWith(
 mediaListEntry: null == mediaListEntry ? _self.mediaListEntry : mediaListEntry // ignore: cast_nullable_to_non_nullable
 as MediaListEntry,recommendedAnimes: null == recommendedAnimes ? _self.recommendedAnimes : recommendedAnimes // ignore: cast_nullable_to_non_nullable
 as List<Anime>,characters: null == characters ? _self.characters : characters // ignore: cast_nullable_to_non_nullable
-as List<MediaCharacter>,
+as List<MediaCharacter>,entryAuthenticated: null == entryAuthenticated ? _self.entryAuthenticated : entryAuthenticated // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 
@@ -155,10 +156,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function(@MediaListEntryConverter()  MediaListEntry mediaListEntry, @AnimeConverter()  List<Anime> recommendedAnimes, @MediaCharacterConverter()  List<MediaCharacter> characters)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function(@MediaListEntryConverter()  MediaListEntry mediaListEntry, @AnimeConverter()  List<Anime> recommendedAnimes, @MediaCharacterConverter()  List<MediaCharacter> characters,  bool entryAuthenticated)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _MalAnimeDetailsModel() when $default != null:
-return $default(_that.mediaListEntry,_that.recommendedAnimes,_that.characters);case _:
+return $default(_that.mediaListEntry,_that.recommendedAnimes,_that.characters,_that.entryAuthenticated);case _:
   return orElse();
 
 }
@@ -176,10 +177,10 @@ return $default(_that.mediaListEntry,_that.recommendedAnimes,_that.characters);c
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function(@MediaListEntryConverter()  MediaListEntry mediaListEntry, @AnimeConverter()  List<Anime> recommendedAnimes, @MediaCharacterConverter()  List<MediaCharacter> characters)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function(@MediaListEntryConverter()  MediaListEntry mediaListEntry, @AnimeConverter()  List<Anime> recommendedAnimes, @MediaCharacterConverter()  List<MediaCharacter> characters,  bool entryAuthenticated)  $default,) {final _that = this;
 switch (_that) {
 case _MalAnimeDetailsModel():
-return $default(_that.mediaListEntry,_that.recommendedAnimes,_that.characters);case _:
+return $default(_that.mediaListEntry,_that.recommendedAnimes,_that.characters,_that.entryAuthenticated);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -196,10 +197,10 @@ return $default(_that.mediaListEntry,_that.recommendedAnimes,_that.characters);c
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function(@MediaListEntryConverter()  MediaListEntry mediaListEntry, @AnimeConverter()  List<Anime> recommendedAnimes, @MediaCharacterConverter()  List<MediaCharacter> characters)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function(@MediaListEntryConverter()  MediaListEntry mediaListEntry, @AnimeConverter()  List<Anime> recommendedAnimes, @MediaCharacterConverter()  List<MediaCharacter> characters,  bool entryAuthenticated)?  $default,) {final _that = this;
 switch (_that) {
 case _MalAnimeDetailsModel() when $default != null:
-return $default(_that.mediaListEntry,_that.recommendedAnimes,_that.characters);case _:
+return $default(_that.mediaListEntry,_that.recommendedAnimes,_that.characters,_that.entryAuthenticated);case _:
   return null;
 
 }
@@ -211,7 +212,7 @@ return $default(_that.mediaListEntry,_that.recommendedAnimes,_that.characters);c
 @JsonSerializable()
 
 class _MalAnimeDetailsModel extends MalAnimeDetailsModel {
-  const _MalAnimeDetailsModel({@MediaListEntryConverter() required this.mediaListEntry, @AnimeConverter() required final  List<Anime> recommendedAnimes, @MediaCharacterConverter() required final  List<MediaCharacter> characters}): _recommendedAnimes = recommendedAnimes,_characters = characters,super._();
+  const _MalAnimeDetailsModel({@MediaListEntryConverter() required this.mediaListEntry, @AnimeConverter() required final  List<Anime> recommendedAnimes, @MediaCharacterConverter() required final  List<MediaCharacter> characters, this.entryAuthenticated = false}): _recommendedAnimes = recommendedAnimes,_characters = characters,super._();
   factory _MalAnimeDetailsModel.fromJson(Map<String, dynamic> json) => _$MalAnimeDetailsModelFromJson(json);
 
 @override@MediaListEntryConverter() final  MediaListEntry mediaListEntry;
@@ -229,6 +230,7 @@ class _MalAnimeDetailsModel extends MalAnimeDetailsModel {
   return EqualUnmodifiableListView(_characters);
 }
 
+@override@JsonKey() final  bool entryAuthenticated;
 
 /// Create a copy of MalAnimeDetailsModel
 /// with the given fields replaced by the non-null parameter values.
@@ -243,16 +245,16 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _MalAnimeDetailsModel&&(identical(other.mediaListEntry, mediaListEntry) || other.mediaListEntry == mediaListEntry)&&const DeepCollectionEquality().equals(other._recommendedAnimes, _recommendedAnimes)&&const DeepCollectionEquality().equals(other._characters, _characters));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _MalAnimeDetailsModel&&(identical(other.mediaListEntry, mediaListEntry) || other.mediaListEntry == mediaListEntry)&&const DeepCollectionEquality().equals(other._recommendedAnimes, _recommendedAnimes)&&const DeepCollectionEquality().equals(other._characters, _characters)&&(identical(other.entryAuthenticated, entryAuthenticated) || other.entryAuthenticated == entryAuthenticated));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
-int get hashCode => Object.hash(runtimeType,mediaListEntry,const DeepCollectionEquality().hash(_recommendedAnimes),const DeepCollectionEquality().hash(_characters));
+int get hashCode => Object.hash(runtimeType,mediaListEntry,const DeepCollectionEquality().hash(_recommendedAnimes),const DeepCollectionEquality().hash(_characters),entryAuthenticated);
 
 @override
 String toString() {
-  return 'MalAnimeDetailsModel(mediaListEntry: $mediaListEntry, recommendedAnimes: $recommendedAnimes, characters: $characters)';
+  return 'MalAnimeDetailsModel(mediaListEntry: $mediaListEntry, recommendedAnimes: $recommendedAnimes, characters: $characters, entryAuthenticated: $entryAuthenticated)';
 }
 
 
@@ -263,7 +265,7 @@ abstract mixin class _$MalAnimeDetailsModelCopyWith<$Res> implements $MalAnimeDe
   factory _$MalAnimeDetailsModelCopyWith(_MalAnimeDetailsModel value, $Res Function(_MalAnimeDetailsModel) _then) = __$MalAnimeDetailsModelCopyWithImpl;
 @override @useResult
 $Res call({
-@MediaListEntryConverter() MediaListEntry mediaListEntry,@AnimeConverter() List<Anime> recommendedAnimes,@MediaCharacterConverter() List<MediaCharacter> characters
+@MediaListEntryConverter() MediaListEntry mediaListEntry,@AnimeConverter() List<Anime> recommendedAnimes,@MediaCharacterConverter() List<MediaCharacter> characters, bool entryAuthenticated
 });
 
 
@@ -280,12 +282,13 @@ class __$MalAnimeDetailsModelCopyWithImpl<$Res>
 
 /// Create a copy of MalAnimeDetailsModel
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? mediaListEntry = null,Object? recommendedAnimes = null,Object? characters = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? mediaListEntry = null,Object? recommendedAnimes = null,Object? characters = null,Object? entryAuthenticated = null,}) {
   return _then(_MalAnimeDetailsModel(
 mediaListEntry: null == mediaListEntry ? _self.mediaListEntry : mediaListEntry // ignore: cast_nullable_to_non_nullable
 as MediaListEntry,recommendedAnimes: null == recommendedAnimes ? _self._recommendedAnimes : recommendedAnimes // ignore: cast_nullable_to_non_nullable
 as List<Anime>,characters: null == characters ? _self._characters : characters // ignore: cast_nullable_to_non_nullable
-as List<MediaCharacter>,
+as List<MediaCharacter>,entryAuthenticated: null == entryAuthenticated ? _self.entryAuthenticated : entryAuthenticated // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 

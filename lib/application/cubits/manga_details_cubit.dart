@@ -19,8 +19,10 @@ import 'package:unyo/core/notification/reload/reload_notifier.dart';
 import 'package:unyo/core/notification/reload/reload_type.dart';
 import 'package:unyo/core/notification/user_notifier.dart';
 import 'package:unyo/core/services/api/http/http_exception.dart';
+import 'package:unyo/core/services/extensions/extension_choice_keys.dart';
 import 'package:unyo/core/services/extensions/extension_identity.dart';
 import 'package:unyo/core/services/media/media_link_exception.dart';
+import 'package:unyo/core/services/media/media_provenance.dart';
 import 'package:unyo/data/models/anilist/user/anilist_user_model.dart';
 import 'package:unyo/data/models/local/user/local_user_model.dart';
 import 'package:unyo/data/models/mal/user/mal_user_model.dart';
@@ -29,6 +31,7 @@ import 'package:unyo/data/repositories/extension_repository_aniyomi.dart';
 import 'package:unyo/domain/repositories/manga_repository.dart';
 import 'package:unyo/domain/repositories/user_repository.dart';
 import 'package:unyo/domain/entities/extension/extension.dart';
+import 'package:unyo/domain/entities/media/entry_authenticated_details.dart';
 import 'package:unyo/domain/entities/media/manga.dart';
 import 'package:unyo/domain/entities/media/manga_details.dart';
 import 'package:unyo/domain/entities/media/media_character.dart';
@@ -171,9 +174,9 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState>
   /// emission of the same id is just an echo and must not re-resolve anything.
   void _handleSelectedMangaChanged(Manga manga) {
     bool isSameTitle = manga.id == state.selectedManga.id;
-    _getMangaDetails(state.loggedUser, manga);
     if (isSameTitle) {
       emit(state.copyWith(selectedManga: manga));
+      _getMangaDetails(state.loggedUser, manga);
       return;
     }
     Extension? previousExtension = state.selectedExtension;
@@ -190,6 +193,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState>
         mediaLinkUnresolved: false,
       ),
     );
+    _getMangaDetails(state.loggedUser, manga);
     _resolveExtensionForSwitchedManga(manga, previousExtension);
   }
 
@@ -280,7 +284,11 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState>
             userSettings.mediaExtensionConfigs,
           );
           mediaExtensionsConfigUpdated.addAll({
-            state.selectedManga.id.toString(): selectedExtension,
+            ExtensionChoiceKeys.keyFor(
+              provenance: MediaProvenance.ofManga(state.selectedManga),
+              manga: true,
+              id: state.selectedManga.id,
+            ): selectedExtension,
           });
           await _userRepository.updateUserInfo(
             anilistUserModel.copyWith(
@@ -303,7 +311,11 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState>
             userSettings.mediaExtensionConfigs,
           );
           mediaExtensionsConfigUpdated.addAll({
-            state.selectedManga.id.toString(): selectedExtension,
+            ExtensionChoiceKeys.keyFor(
+              provenance: MediaProvenance.ofManga(state.selectedManga),
+              manga: true,
+              id: state.selectedManga.id,
+            ): selectedExtension,
           });
           await _userRepository.updateUserInfo(
             shikimoriUserModel.copyWith(
@@ -325,7 +337,11 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState>
             userSettings.mediaExtensionConfigs,
           );
           mediaExtensionsConfigUpdated.addAll({
-            state.selectedManga.id.toString(): selectedExtension,
+            ExtensionChoiceKeys.keyFor(
+              provenance: MediaProvenance.ofManga(state.selectedManga),
+              manga: true,
+              id: state.selectedManga.id,
+            ): selectedExtension,
           });
           await _userRepository.updateUserInfo(
             malUserModel.copyWith(
@@ -347,19 +363,25 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState>
   }
 
   Future<void> _getMangaDetails(User loggedUser, Manga selectedManga) async {
+    final int requestedMangaId = selectedManga.id;
     try {
       _logger.i(
         "Fetching Manga Details for ${state.selectedManga.title.userPreferred}",
       );
       (bool, MangaDetails) mangaDetails = await _mangaRepository
           .getMangaDetails(selectedManga, loggedUser);
-      // A details reply's list entry belongs to the logged-in user only when
-      // the reply came from the user's own provider (the repository routes by
-      // the metadata provider / record provenance): a MAL details record must
-      // never seed an AniList or Shikimori account's entry and the other way
-      // round. A failed read (`$1 == false`) never seeds an empty entry either.
+      if (isClosed || state.selectedManga.id != requestedMangaId) {
+        _logger.d(
+          "Discarding late manga details for $requestedMangaId, the page moved on.",
+        );
+        return;
+      }
+      final bool entryAuthenticated =
+          mangaDetails.$2 is! EntryAuthenticatedDetails ||
+          (mangaDetails.$2 as EntryAuthenticatedDetails).entryAuthenticated;
       final bool entryBelongsToUser =
           mangaDetails.$1 &&
+          entryAuthenticated &&
           loggedUser.settings.metadataService ==
               loggedUser.settings.userService;
       emit(
@@ -381,6 +403,7 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState>
       if (mangaDetails.$2.recommendedMangas.isEmpty) {
         (bool, List<Manga>) trendingMangas = await _mangaRepository
             .getTrendingMangas(1, loggedUser);
+        if (isClosed || state.selectedManga.id != requestedMangaId) return;
         emit(
           state.copyWith(
             recommendations: (
@@ -391,18 +414,21 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState>
         );
       }
     } on MediaLinkUnresolvedException catch (e, stackTrace) {
+      if (isClosed || state.selectedManga.id != requestedMangaId) return;
       _logger.w(
         "Manga has no verified metadata mapping ($e), showing the unlinked state",
         stackTrace: stackTrace,
       );
       emit(state.copyWith(mediaLinkUnresolved: true));
     } on HttpServerException catch (e, stackTrace) {
+      if (isClosed || state.selectedManga.id != requestedMangaId) return;
       handleError(
         "Error fetching Manga details:",
         responseBody: e.message,
         stackTrace: stackTrace,
       );
     } catch (e, stackTrace) {
+      if (isClosed || state.selectedManga.id != requestedMangaId) return;
       handleError("Error fetching Manga Details: $e", stackTrace: stackTrace);
     }
   }
@@ -600,8 +626,11 @@ class MangaDetailsCubit extends Cubit<MangaDetailsState>
         case ShikimoriUserModel _:
         case MalUserModel _:
           SettingsModel userSettings = loggedUser.settings as SettingsModel;
-          savedExtension =
-              userSettings.mediaExtensionConfigs[selectedManga.id.toString()];
+          savedExtension = ExtensionChoiceKeys.readManga(
+            settings: userSettings,
+            manga: selectedManga,
+            loggedUser: loggedUser,
+          );
         case LocalUserModel _:
       }
       final Extension? resolvedSaved = ExtensionIdentity.resolveChoice(

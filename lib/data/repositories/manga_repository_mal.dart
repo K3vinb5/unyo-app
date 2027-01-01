@@ -58,6 +58,7 @@ class MangaRepositoryMal with RepositoryMixin implements MangaRepository {
   /// Resolved on first use so metadata-only tests can build this repository
   /// without the rate service registered (mirror of the Shikimori repos).
   MalUserRateService get _userRateService => sl<MalUserRateService>();
+
   /// Resolved lazily: no metadata read touches the tracker service.
   MalMetadataService get _metadataService => sl<MalMetadataService>();
   final Logger _logger = sl<Logger>();
@@ -80,7 +81,10 @@ class MangaRepositoryMal with RepositoryMixin implements MangaRepository {
     _logger.i("Updating Media List Entry to $newMediaListEntry on MyAnimeList");
     final MalUserModel? account = _malAccount(loggedUser);
     if (account == null) return MediaListEntryModel.empty();
-    final int? targetId = MediaIdService.mangaNativeIdFromRecord(selectedManga, Service.mal);
+    final int? targetId = MediaIdService.mangaNativeIdFromRecord(
+      selectedManga,
+      Service.mal,
+    );
     if (targetId == null) {
       throw MediaLinkUnresolvedException(
         "No verified MyAnimeList id for manga ${selectedManga.title.userPreferred} "
@@ -103,10 +107,15 @@ class MangaRepositoryMal with RepositoryMixin implements MangaRepository {
     User loggedUser, {
     bool ignoreCache = false,
   }) async {
-    _logger.i("Fetching User Media List Entry from MyAnimeList for ${selectedManga.title.userPreferred}");
+    _logger.i(
+      "Fetching User Media List Entry from MyAnimeList for ${selectedManga.title.userPreferred}",
+    );
     final MalUserModel? account = _malAccount(loggedUser);
     if (account == null) return MediaListEntryModel.empty();
-    final int? targetId = MediaIdService.mangaNativeIdFromRecord(selectedManga, Service.mal);
+    final int? targetId = MediaIdService.mangaNativeIdFromRecord(
+      selectedManga,
+      Service.mal,
+    );
     if (targetId == null) return MediaListEntryModel.empty();
     return _userRateService.getEntry(
       user: account,
@@ -119,7 +128,9 @@ class MangaRepositoryMal with RepositoryMixin implements MangaRepository {
   /// token to send, so the caller degrades instead of writing anonymously.
   MalUserModel? _malAccount(User loggedUser) {
     if (loggedUser is MalUserModel) return loggedUser;
-    _logger.w("Logged user ${loggedUser.name} is not a MyAnimeList account, skipping the list call");
+    _logger.w(
+      "Logged user ${loggedUser.name} is not a MyAnimeList account, skipping the list call",
+    );
     return null;
   }
 
@@ -236,23 +247,39 @@ class MangaRepositoryMal with RepositoryMixin implements MangaRepository {
     User loggedUser, {
     Service? service,
   }) async {
-    _logger.i("Fetching Manga Details from MyAnimeList for ${selectedManga.title.userPreferred}");
+    _logger.i(
+      "Fetching Manga Details from MyAnimeList for ${selectedManga.title.userPreferred}",
+    );
     if (selectedManga.id <= 0) {
-      _logger.w("MyAnimeList details need a positive native id (got ${selectedManga.id}), skipping the call");
+      _logger.w(
+        "MyAnimeList details need a positive native id (got ${selectedManga.id}), skipping the call",
+      );
       return (false, MalMangaDetailsModel.empty());
     }
     try {
-      final MalMangaNode node = await _metadataService.getMangaDetails(selectedManga.id, _malAccount(loggedUser));
+      final ({MalMangaNode node, bool authenticated}) reply =
+          await _metadataService.getMangaDetails(
+            selectedManga.id,
+            _malAccount(loggedUser),
+          );
+      final MalMangaNode node = reply.node;
       if (node.id <= 0) {
-        _logger.w("MyAnimeList answered no manga payload for id ${selectedManga.id}");
+        _logger.w(
+          "MyAnimeList answered no manga payload for id ${selectedManga.id}",
+        );
         return (false, MalMangaDetailsModel.empty());
       }
-      return (true, MalMangaDetailsModel.fromNode(node));
+      return (
+        true,
+        MalMangaDetailsModel.fromNode(node, authenticated: reply.authenticated),
+      );
     } on HttpServerException catch (e) {
       _logger.e("MyAnimeList details for ${selectedManga.id} failed: $e");
       return (false, MalMangaDetailsModel.empty());
     } on HttpException catch (e) {
-      _logger.e("MyAnimeList details for ${selectedManga.id} failed (${e.message})");
+      _logger.e(
+        "MyAnimeList details for ${selectedManga.id} failed (${e.message})",
+      );
       return (false, MalMangaDetailsModel.empty());
     }
   }
@@ -266,8 +293,11 @@ class MangaRepositoryMal with RepositoryMixin implements MangaRepository {
   /// hidden because the direction rides the sort string the screen already
   /// sends (`SCORE_DESC` → `order_by=score&sort=desc`).
   @override
-  Future<Map<String, (bool, List<String>)>> getUserMangaAdvancedSearchFilters(User loggedUser) async {
-    final Map<String, (bool, List<String>)> filters = MalMetadataVocabularies.mangaFilterMap();
+  Future<Map<String, (bool, List<String>)>> getUserMangaAdvancedSearchFilters(
+    User loggedUser,
+  ) async {
+    final Map<String, (bool, List<String>)> filters =
+        MalMetadataVocabularies.mangaFilterMap();
     filters['countries'] = (false, <String>[]);
     return filters;
   }
@@ -290,13 +320,22 @@ class MangaRepositoryMal with RepositoryMixin implements MangaRepository {
   ) async {
     _logger.i("Performing advanced manga search on MyAnimeList (Jikan)");
     if (selectedCountry != null && selectedCountry.trim().isNotEmpty) {
-      _logger.w("MyAnimeList has no manga country filter; ignoring '$selectedCountry'");
+      _logger.w(
+        "MyAnimeList has no manga country filter; ignoring '$selectedCountry'",
+      );
     }
-    final ({String orderBy, String direction})? order = MalMetadataVocabularies.orderFor(sort);
-    final (bool _, List<Manga> results) = await _jikanMangas(
+    final ({String orderBy, String direction})? order =
+        MalMetadataVocabularies.orderFor(sort);
+    final (bool ok, List<Manga> results) = await _jikanMangas(
       q: query.trim().isEmpty ? null : query.trim(),
-      status: _wireValue(selectedAiringStatus, MalMetadataVocabularies.mangaStatusLabels),
-      type: _wireValue(selectedFormat, MalMetadataVocabularies.mangaFormatLabels),
+      status: _wireValue(
+        selectedAiringStatus,
+        MalMetadataVocabularies.mangaStatusLabels,
+      ),
+      type: _wireValue(
+        selectedFormat,
+        MalMetadataVocabularies.mangaFormatLabels,
+      ),
       genreIds: _genreIds(selectedGenres),
       orderBy: order?.orderBy,
       direction: order?.direction,
@@ -304,15 +343,25 @@ class MangaRepositoryMal with RepositoryMixin implements MangaRepository {
       loggedUser: loggedUser,
       reason: 'manga search',
     );
+    if (!ok) {
+      throw HttpRequestException("MyAnimeList manga search failed");
+    }
     return results;
   }
 
   /// Mirror of Shikimori: the popular page's covers, empty strings dropped and
   /// the order shuffled so the grid does not look static.
   @override
-  Future<List<String>> getMediaCoverImages(User loggedUser, {bool ignoreCache = false}) async {
+  Future<List<String>> getMediaCoverImages(
+    User loggedUser, {
+    bool ignoreCache = false,
+  }) async {
     _logger.i("Fetching Media Cover Images from MyAnimeList");
-    final (bool hasNext, List<Manga> mangas) = await getPopularMangas(1, loggedUser, ignoreCache: ignoreCache);
+    final (bool hasNext, List<Manga> mangas) = await getPopularMangas(
+      1,
+      loggedUser,
+      ignoreCache: ignoreCache,
+    );
     return mangas
         .map((Manga manga) => manga.coverImage)
         .where((String coverImage) => coverImage != "")
@@ -337,23 +386,28 @@ class MangaRepositoryMal with RepositoryMixin implements MangaRepository {
     List<int>? genreIds,
   }) async {
     try {
-      final JikanMediaListEntity feed = await _metadataService.getJikanMangaList(
-        q: q,
-        status: status,
-        type: type,
-        genreIds: genreIds,
-        orderBy: orderBy,
-        sort: direction,
-        nsfwAllowed: loggedUser.settings.enableNsfwContent,
-        page: page,
-        limit: jikanPageSize,
-      );
+      final JikanMediaListEntity feed = await _metadataService
+          .getJikanMangaList(
+            q: q,
+            status: status,
+            type: type,
+            genreIds: genreIds,
+            orderBy: orderBy,
+            sort: direction,
+            nsfwAllowed: loggedUser.settings.enableNsfwContent,
+            page: page,
+            limit: jikanPageSize,
+          );
       return (true, _visible(_mapJikanNodes(feed), loggedUser));
     } on HttpServerException catch (e) {
-      _logger.e("Jikan $reason failed (${e.statusCode}), status=$status type=$type");
+      _logger.e(
+        "Jikan $reason failed (${e.statusCode}), status=$status type=$type",
+      );
       return (false, <Manga>[]);
     } on HttpException catch (e) {
-      _logger.e("Jikan $reason failed (${e.message}), status=$status type=$type");
+      _logger.e(
+        "Jikan $reason failed (${e.message}), status=$status type=$type",
+      );
       return (false, <Manga>[]);
     }
   }
@@ -366,11 +420,8 @@ class MangaRepositoryMal with RepositoryMixin implements MangaRepository {
     required String reason,
   }) async {
     try {
-      final MalMangaListEntity response = await _metadataService.getMangaRanking(
-        rankingType,
-        page: page,
-        limit: pageSize,
-      );
+      final MalMangaListEntity response = await _metadataService
+          .getMangaRanking(rankingType, page: page, limit: pageSize);
       return (true, _visible(_mapNodes(response), loggedUser));
     } on HttpServerException catch (e) {
       _logger.e("MyAnimeList $reason failed: $e");
@@ -395,7 +446,9 @@ class MangaRepositoryMal with RepositoryMixin implements MangaRepository {
   List<Manga> _mapNodes(MalMangaListEntity response) {
     return response.data
         .where((MalMangaListEntityData entry) => entry.node.id > 0)
-        .map((MalMangaListEntityData entry) => MalMangaModel.fromNode(entry.node))
+        .map(
+          (MalMangaListEntityData entry) => MalMangaModel.fromNode(entry.node),
+        )
         .toList();
   }
 
@@ -406,7 +459,10 @@ class MangaRepositoryMal with RepositoryMixin implements MangaRepository {
   /// the final word, mirroring `AnimeRepositoryMal._visible`.
   List<Manga> _visible(List<Manga> mangas, User loggedUser) {
     return mangas
-        .where((Manga manga) => !manga.isAdult || loggedUser.settings.enableNsfwContent)
+        .where(
+          (Manga manga) =>
+              !manga.isAdult || loggedUser.settings.enableNsfwContent,
+        )
         .toList();
   }
 
@@ -424,7 +480,9 @@ class MangaRepositoryMal with RepositoryMixin implements MangaRepository {
     for (final String wire in labels.values) {
       if (wire == normalized) return wire;
     }
-    _logger.w("Unknown MyAnimeList manga filter value '$selected'; sending no filter");
+    _logger.w(
+      "Unknown MyAnimeList manga filter value '$selected'; sending no filter",
+    );
     return null;
   }
 
@@ -434,12 +492,17 @@ class MangaRepositoryMal with RepositoryMixin implements MangaRepository {
     for (final String selected in selectedGenres) {
       final String trimmed = selected.trim();
       if (trimmed.isEmpty) continue;
-      final String? joined = MalMetadataVocabularies.genreIdsFor(<String>[trimmed], manga: true);
-      final int? id = int.tryParse(trimmed) ?? (joined == null ? null : int.tryParse(joined));
+      final String? joined = MalMetadataVocabularies.genreIdsFor(<String>[
+        trimmed,
+      ], manga: true);
+      final int? id =
+          int.tryParse(trimmed) ??
+          (joined == null ? null : int.tryParse(joined));
       if (id != null && id > 0 && !ids.contains(id)) ids.add(id);
     }
     return ids.isEmpty ? null : ids;
   }
 
-  String _normalize(String value) => value.trim().replaceAll(RegExp(r'[\s-]+'), '_');
+  String _normalize(String value) =>
+      value.trim().replaceAll(RegExp(r'[\s-]+'), '_');
 }

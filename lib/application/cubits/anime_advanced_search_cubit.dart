@@ -28,7 +28,8 @@ class AnimeAdvancedSearchCubit extends Cubit<AnimeAdvancedSearchState>
   final AnimeGenresNotifier _selectedAnimeAdvancedSearchGenresFilters;
   final MediaListNotifier _selectedMediaListNotifier;
   late final StreamSubscription<User> _loggedUserSubscription;
-  late final StreamSubscription<String> _selectedAnimeAdvancedSearchGenresFiltersSubscription;
+  late final StreamSubscription<String>
+  _selectedAnimeAdvancedSearchGenresFiltersSubscription;
 
   // Repositories
   final AnimeRepository _animeRepository;
@@ -44,7 +45,10 @@ class AnimeAdvancedSearchCubit extends Cubit<AnimeAdvancedSearchState>
   }
 
   @override
-  AnimeAdvancedSearchState copyStateWithEffects(AnimeAdvancedSearchState state, List<AppEffect> effects) {
+  AnimeAdvancedSearchState copyStateWithEffects(
+    AnimeAdvancedSearchState state,
+    List<AppEffect> effects,
+  ) {
     return state.copyWith(effects: effects);
   }
 
@@ -59,26 +63,33 @@ class AnimeAdvancedSearchCubit extends Cubit<AnimeAdvancedSearchState>
   Logger get logger => _logger;
 
   void _init() async {
-    _loggedUserSubscription = _loggedUserNotifier.userStream.listen((loggedUser) {
+    _loggedUserSubscription = _loggedUserNotifier.userStream.listen((
+      loggedUser,
+    ) {
       emit(state.copyWith(loggedUser: loggedUser));
       _getLoggedUserServiceFilters(loggedUser);
       _performAnimeAdvancedSearch();
     });
-    _selectedAnimeAdvancedSearchGenresFiltersSubscription = _selectedAnimeAdvancedSearchGenresFilters
-        .animeGenreStream
-        .listen((newAnimeGenre) {
+    _selectedAnimeAdvancedSearchGenresFiltersSubscription =
+        _selectedAnimeAdvancedSearchGenresFilters.animeGenreStream.listen((
+          newAnimeGenre,
+        ) {
           if (newAnimeGenre == "") return;
           updateGenres([newAnimeGenre]);
         });
   }
 
-  void navigateToAnimeDetails(BuildContext context, Anime anime, MediaList mediaList) {
+  void navigateToAnimeDetails(
+    BuildContext context,
+    Anime anime,
+    MediaList mediaList,
+  ) {
     _logger.i("Navigating to Anime Details of ${anime.title.userPreferred}");
     _selectedAnimeNotifier.updateSelectedAnime(anime);
     _selectedMediaListNotifier.updateSelectedMediaList(mediaList);
-    bool hasAnimeDetailsInStack = AutoRouter.of(context).stackData.any(
-          (route) => route.name == "AnimeDetailsRoute",
-    );
+    bool hasAnimeDetailsInStack = AutoRouter.of(
+      context,
+    ).stackData.any((route) => route.name == "AnimeDetailsRoute");
     if (hasAnimeDetailsInStack) {
       popRouteEffect(context);
     } else {
@@ -173,32 +184,61 @@ class AnimeAdvancedSearchCubit extends Cubit<AnimeAdvancedSearchState>
 
   Future<void> _getLoggedUserServiceFilters(User loggedUser) async {
     try {
-      final filters = await _animeRepository.getUserAnimeAdvancedSearchFilters(loggedUser);
+      final filters = await _animeRepository.getUserAnimeAdvancedSearchFilters(
+        loggedUser,
+      );
       emit(
         state.copyWith(
-          genresFilters: (filters['genres']?.$1 ?? false, filters['genres']?.$2 ?? []),
-          seasonFilters: (filters['seasons']?.$1 ?? false, filters['seasons']?.$2 ?? []),
-          formatFilters: (filters['formats']?.$1 ?? false, filters['formats']?.$2 ?? []),
+          genresFilters: (
+            filters['genres']?.$1 ?? false,
+            filters['genres']?.$2 ?? [],
+          ),
+          seasonFilters: (
+            filters['seasons']?.$1 ?? false,
+            filters['seasons']?.$2 ?? [],
+          ),
+          formatFilters: (
+            filters['formats']?.$1 ?? false,
+            filters['formats']?.$2 ?? [],
+          ),
           airingStatusFilters: (
             filters['airingStatuses']?.$1 ?? false,
             filters['airingStatuses']?.$2 ?? [],
           ),
-          yearFilters: (filters['years']?.$1 ?? false, filters['years']?.$2 ?? []),
-          searchSortOptions: (filters['sortOptions']?.$1 ?? false, filters['sortOptions']?.$2 ?? []),
-          searchSortOrder: (filters['sortOrders']?.$1 ?? false, filters['sortOrders']?.$2 ?? []),
+          yearFilters: (
+            filters['years']?.$1 ?? false,
+            filters['years']?.$2 ?? [],
+          ),
+          searchSortOptions: (
+            filters['sortOptions']?.$1 ?? false,
+            filters['sortOptions']?.$2 ?? [],
+          ),
+          searchSortOrder: (
+            filters['sortOrders']?.$1 ?? false,
+            filters['sortOrders']?.$2 ?? [],
+          ),
         ),
       );
     } catch (e, stackTrace) {
-      _logger.e("Error getting logged user service filters $e", stackTrace: stackTrace);
-      handleError("Error getting logged user service filters", stackTrace: stackTrace);
+      _logger.e(
+        "Error getting logged user service filters $e",
+        stackTrace: stackTrace,
+      );
+      handleError(
+        "Error getting logged user service filters",
+        stackTrace: stackTrace,
+      );
     }
   }
 
+  Future<void> retrySearch() => _performAnimeAdvancedSearch();
+
   Future<void> _performAnimeAdvancedSearch() async {
     if (isClosed) return;
-    emit(state.copyWith(isSearching: true));
+    emit(state.copyWith(isSearching: true, searchFailed: false));
     try {
-      List<Anime> searchResults = await _animeRepository.performAnimeAdvancedSearch(
+      List<Anime>
+      searchResults = await _animeRepository.performAnimeAdvancedSearch(
         state.searchQuery,
         state.selectedGenres,
         state.selectedSeason,
@@ -207,10 +247,20 @@ class AnimeAdvancedSearchCubit extends Cubit<AnimeAdvancedSearchState>
         state.selectedAiringStatus,
         "${state.selectedSearchSortOption.toUpperCase().replaceAll(" ", "_")}_${state.selectedSearchOrder.toUpperCase()}",
         1,
-        state.loggedUser
+        state.loggedUser,
       );
       if (isClosed) return;
-      emit(state.copyWith(searchResults: searchResults, isSearching: false));
+      emit(
+        state.copyWith(
+          searchResults: searchResults,
+          isSearching: false,
+          searchFailed: false,
+        ),
+      );
+    } catch (e, stackTrace) {
+      if (isClosed) return;
+      _logger.w("Advanced search failed: $e", error: e, stackTrace: stackTrace);
+      emit(state.copyWith(isSearching: false, searchFailed: true));
     } finally {
       if (!isClosed && state.isSearching) {
         emit(state.copyWith(isSearching: false));

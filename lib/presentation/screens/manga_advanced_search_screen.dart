@@ -10,6 +10,7 @@ import 'package:unyo/core/enums/media_type.dart';
 import 'package:unyo/core/services/effects/app_effect_handler.dart';
 import 'package:unyo/domain/entities/list/media_list.dart';
 import 'package:unyo/presentation/widgets/skeleton/skeletons.dart';
+import 'package:unyo/presentation/widgets/styled/catalogue_error_retry.dart';
 import 'package:unyo/presentation/widgets/styled/media_card.dart';
 import 'package:unyo/presentation/widgets/styled/unyo_dropdown.dart';
 import 'package:unyo/presentation/widgets/styled/unyo_multi_select_dropdown.dart';
@@ -56,7 +57,8 @@ class _MangaAdvancedSearchView extends StatefulWidget {
   const _MangaAdvancedSearchView();
 
   @override
-  State<_MangaAdvancedSearchView> createState() => _MangaAdvancedSearchViewState();
+  State<_MangaAdvancedSearchView> createState() =>
+      _MangaAdvancedSearchViewState();
 }
 
 class _MangaAdvancedSearchViewState extends State<_MangaAdvancedSearchView> {
@@ -74,8 +76,14 @@ class _MangaAdvancedSearchViewState extends State<_MangaAdvancedSearchView> {
                 children: [
                   const SizedBox(width: 5),
                   IconButton(
-                    onPressed: () => context.read<MangaAdvancedSearchCubit>().popScreen(context),
-                    icon: Icon(key: const ValueKey('back-button'), Icons.arrow_back_ios_new_rounded, color: ColorScheme.of(context).tertiary),
+                    onPressed: () => context
+                        .read<MangaAdvancedSearchCubit>()
+                        .popScreen(context),
+                    icon: Icon(
+                      key: const ValueKey('back-button'),
+                      Icons.arrow_back_ios_new_rounded,
+                      color: ColorScheme.of(context).tertiary,
+                    ),
                   ),
                   const SizedBox(width: 10),
                   Column(
@@ -85,7 +93,9 @@ class _MangaAdvancedSearchViewState extends State<_MangaAdvancedSearchView> {
                         mainAxisAlignment: MainAxisAlignment.start,
                         children: [
                           TextHeadlineMedium(
-                            text: context.tr("search_manga_advanced_search_title"),
+                            text: context.tr(
+                              "search_manga_advanced_search_title",
+                            ),
                             style: TextStyle(
                               color: ColorScheme.of(context).tertiary,
                               fontWeight: FontWeight.bold,
@@ -117,71 +127,85 @@ class _MangaAdvancedSearchViewState extends State<_MangaAdvancedSearchView> {
                     width: 180.w,
                     label: context.tr("search_search_field_label"),
                     debounceMilliseconds: 1000,
-                    onChange: context.read<MangaAdvancedSearchCubit>().updateSearchQuery,
+                    onChange: context
+                        .read<MangaAdvancedSearchCubit>()
+                        .updateSearchQuery,
                   ),
                   state.genresFilters.$1
                       ? SizedBox(
-                        width: 190.w,
-                        child: UnyoMultiSelectDropdown(
-                          label: context.tr("search_genres_label"),
-                          debounceMilliseconds: 1000,
-                          icon: Icons.category_rounded,
-                          children: state.genresFilters.$2,
-                          selectedValues: state.selectedGenres,
-                          onChanged: context.read<MangaAdvancedSearchCubit>().updateGenres,
-                        ),
-                      )
+                          width: 190.w,
+                          child: UnyoMultiSelectDropdown(
+                            label: context.tr("search_genres_label"),
+                            debounceMilliseconds: 1000,
+                            icon: Icons.category_rounded,
+                            children: state.genresFilters.$2,
+                            selectedValues: state.selectedGenres,
+                            onChanged: context
+                                .read<MangaAdvancedSearchCubit>()
+                                .updateGenres,
+                          ),
+                        )
                       : const SizedBox.shrink(),
                   state.formatFilters.$1
                       ? SizedBox(
-                        width: 190.w,
-                        child: UnyoDropdown(
-                          label: context.tr("search_format_label"),
-                          icon: Icons.video_library_rounded,
-                          children: state.formatFilters.$2,
-                          selectedValue: state.selectedFormat,
-                          reactOnCancel: true,
-                          onPressed: context.read<MangaAdvancedSearchCubit>().updateSelectedFormat,
-                        ),
-                      )
+                          width: 190.w,
+                          child: UnyoDropdown(
+                            label: context.tr("search_format_label"),
+                            icon: Icons.video_library_rounded,
+                            children: state.formatFilters.$2,
+                            selectedValue: state.selectedFormat,
+                            reactOnCancel: true,
+                            onPressed: context
+                                .read<MangaAdvancedSearchCubit>()
+                                .updateSelectedFormat,
+                          ),
+                        )
                       : const SizedBox.shrink(),
                   state.countryFilters.$1
                       ? SizedBox(
-                        width: 190.w,
-                        child: UnyoDropdown(
-                          label: context.tr("search_country_label"),
-                          icon: Icons.public,
-                          children: state.countryFilters.$2,
-                          selectedValue: state.selectedCountry,
-                          reactOnCancel: true,
-                          onPressed: context.read<MangaAdvancedSearchCubit>().updateSelectedCountry,
-                        ),
-                      )
+                          width: 190.w,
+                          child: UnyoDropdown(
+                            label: context.tr("search_country_label"),
+                            icon: Icons.public,
+                            children: state.countryFilters.$2,
+                            selectedValue: state.selectedCountry,
+                            reactOnCancel: true,
+                            onPressed: context
+                                .read<MangaAdvancedSearchCubit>()
+                                .updateSelectedCountry,
+                          ),
+                        )
                       : const SizedBox.shrink(),
                   state.airingStatusFilters.$1
                       ? SizedBox(
-                        width: 190.w,
-                        child: UnyoDropdown(
-                          label: context.tr("search_airing_status_label"),
-                          icon: Icons.signal_cellular_alt_rounded,
-                          children: state.airingStatusFilters.$2,
-                          selectedValue: state.selectedAiringStatus,
-                          reactOnCancel: true,
-                          onPressed: context.read<MangaAdvancedSearchCubit>().updateSelectedAiringStatus,
-                        ),
-                      )
+                          width: 190.w,
+                          child: UnyoDropdown(
+                            label: context.tr("search_airing_status_label"),
+                            icon: Icons.signal_cellular_alt_rounded,
+                            children: state.airingStatusFilters.$2,
+                            selectedValue: state.selectedAiringStatus,
+                            reactOnCancel: true,
+                            onPressed: context
+                                .read<MangaAdvancedSearchCubit>()
+                                .updateSelectedAiringStatus,
+                          ),
+                        )
                       : const SizedBox.shrink(),
                 ],
               ),
             ),
-            const SizedBox(height: 10,),
+            const SizedBox(height: 10),
             AdvancedSearchSortRow(
               sortOptions: state.searchSortOptions,
               sortOrders: state.searchSortOrder,
               selectedSortOption: state.selectedSearchSortOption,
               selectedSortOrder: state.selectedSearchOrder,
-              onSortOptionChanged: context.read<MangaAdvancedSearchCubit>().updateSearchSortOption,
-              onSortOrderChanged: context.read<MangaAdvancedSearchCubit>().updateSearchSortOrder,
+              onSortOptionChanged: context
+                  .read<MangaAdvancedSearchCubit>()
+                  .updateSearchSortOption,
+              onSortOrderChanged: context
+                  .read<MangaAdvancedSearchCubit>()
+                  .updateSearchSortOrder,
             ),
             const SizedBox(height: 20),
             Expanded(
@@ -189,6 +213,12 @@ class _MangaAdvancedSearchViewState extends State<_MangaAdvancedSearchView> {
                 padding: EdgeInsets.symmetric(horizontal: 15.w),
                 child: state.isSearching
                     ? const MediaGridSkeleton()
+                    : state.searchFailed
+                    ? CatalogueErrorRetry(
+                        onRetry: () => context
+                            .read<MangaAdvancedSearchCubit>()
+                            .retrySearch(),
+                      )
                     : GridView.builder(
                         scrollDirection: Axis.vertical,
                         // The same delegate the skeleton cells are sized by, so
@@ -196,26 +226,32 @@ class _MangaAdvancedSearchViewState extends State<_MangaAdvancedSearchView> {
                         // placeholder.
                         gridDelegate: mediaGridDelegate,
                         itemCount: state.searchResults.length,
-                      itemBuilder:
-                          (context, index) => SizedBox(
-                            width: 165,
-                            child: MediaCard(
-                              title: displayMediaTitle(state.searchResults[index].title),
-                              score: state.searchResults[index].averageScore,
-                              coverImage: state.searchResults[index].coverImage,
-                              onPressed:
-                                  () => context.read<MangaAdvancedSearchCubit>().navigateToMangaDetails(
-                                    context,
-                                    state.searchResults[index],
-                                    const MediaListModel(name: "MangaAdvancedSearch", mediaType: MediaType.manga),
-                                  ),
-                              status: state.searchResults[index].status,
-                              year: state.searchResults[index].startDate,
-                              format: state.searchResults[index].format,
-                              tag: "MangaAdvancedSearch-${state.searchResults[index].id}",
+                        itemBuilder: (context, index) => SizedBox(
+                          width: 165,
+                          child: MediaCard(
+                            title: displayMediaTitle(
+                              state.searchResults[index].title,
                             ),
+                            score: state.searchResults[index].averageScore,
+                            coverImage: state.searchResults[index].coverImage,
+                            onPressed: () => context
+                                .read<MangaAdvancedSearchCubit>()
+                                .navigateToMangaDetails(
+                                  context,
+                                  state.searchResults[index],
+                                  const MediaListModel(
+                                    name: "MangaAdvancedSearch",
+                                    mediaType: MediaType.manga,
+                                  ),
+                                ),
+                            status: state.searchResults[index].status,
+                            year: state.searchResults[index].startDate,
+                            format: state.searchResults[index].format,
+                            tag:
+                                "MangaAdvancedSearch-${state.searchResults[index].id}",
                           ),
-                  ),
+                        ),
+                      ),
               ),
             ),
           ],

@@ -9,6 +9,7 @@ import 'package:unyo/data/models/mal/media/mal_media_mapper.dart';
 import 'package:unyo/domain/entities/list/media_list_entry.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
 import 'package:unyo/domain/entities/media/anime_details.dart';
+import 'package:unyo/domain/entities/media/entry_authenticated_details.dart';
 import 'package:unyo/domain/entities/media/media_character.dart';
 
 part 'mal_anime_details_model.freezed.dart';
@@ -24,32 +25,47 @@ part 'mal_anime_details_model.g.dart';
 /// * `characters` is always empty: **MAL v2 exposes no character data**, and
 ///   the Jikan v4 feeds (catalog/search only — SPEC §2/§4) carry none.
 @freezed
-abstract class MalAnimeDetailsModel with _$MalAnimeDetailsModel implements AnimeDetails {
+abstract class MalAnimeDetailsModel
+    with _$MalAnimeDetailsModel
+    implements AnimeDetails, EntryAuthenticatedDetails {
   const MalAnimeDetailsModel._();
 
   const factory MalAnimeDetailsModel({
     @MediaListEntryConverter() required MediaListEntry mediaListEntry,
     @AnimeConverter() required List<Anime> recommendedAnimes,
     @MediaCharacterConverter() required List<MediaCharacter> characters,
+    @Default(false) bool entryAuthenticated,
   }) = _MalAnimeDetailsModel;
 
   factory MalAnimeDetailsModel.empty() => MalAnimeDetailsModel(
-        mediaListEntry: MediaListEntryModel.empty(),
-        recommendedAnimes: <Anime>[],
-        characters: <MediaCharacter>[],
-      );
+    mediaListEntry: MediaListEntryModel.empty(),
+    recommendedAnimes: <Anime>[],
+    characters: <MediaCharacter>[],
+  );
 
-  factory MalAnimeDetailsModel.fromJson(Map<String, dynamic> json) => _$MalAnimeDetailsModelFromJson(json);
+  factory MalAnimeDetailsModel.fromJson(Map<String, dynamic> json) =>
+      _$MalAnimeDetailsModelFromJson(json);
 
-  factory MalAnimeDetailsModel.fromNode(MalAnimeNode node) {
+  factory MalAnimeDetailsModel.fromNode(
+    MalAnimeNode node, {
+    bool authenticated = true,
+  }) {
     return MalAnimeDetailsModel(
       mediaListEntry:
-          MalMediaMapper.listEntry(node.myListStatus, target: MalListTarget.anime) ?? MediaListEntryModel.empty(),
+          MalMediaMapper.listEntry(
+            node.myListStatus,
+            target: MalListTarget.anime,
+          ) ??
+          MediaListEntryModel.empty(),
       recommendedAnimes: node.relatedAnime
           .where((MalAnimeNodeRelated related) => related.node.id > 0)
-          .map((MalAnimeNodeRelated related) => MalAnimeModel.fromRelatedNode(related.node))
+          .map(
+            (MalAnimeNodeRelated related) =>
+                MalAnimeModel.fromRelatedNode(related.node),
+          )
           .toList(),
       characters: <MediaCharacter>[],
+      entryAuthenticated: authenticated,
     );
   }
 }
