@@ -192,7 +192,13 @@ class FakePlayer implements mdk.Player {
     mdk.SeekFlag flags = const mdk.SeekFlag(mdk.SeekFlag.defaultFlags),
     Future<bool> Function()? callback,
     bool reply = false,
-  }) async => 1;
+  }) async {
+    if (pendingPrepare != null) await pendingPrepare!.future;
+    return 1;
+  }
+
+  /// Keeps [prepare] open, as a slow server does.
+  Completer<void>? pendingPrepare;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
@@ -606,6 +612,60 @@ void main() {
       expect(cubitOrNull!.episodeNumberOf(cubitOrNull!.state.videoInfo), 12);
       await cubitOrNull!.markEpisodeAsWatched();
       expect(savedProgress, <int>[12]);
+    });
+
+    test('an episode without videos chosen while 3 is prepared keeps 3', () async {
+      await startCubit(
+        episodes: doubles(1, 12),
+        anime: animeWithEpisodes(12),
+        url: 'https://x/ep.mp4',
+        playlistIndex: 11,
+        withoutVideos: <double>{5},
+      );
+      final Completer<void> prepare = Completer<void>();
+      player.pendingPrepare = prepare;
+      final Future<void> slow = cubitOrNull!.navigateToEpisode(2);
+      await pumpEventQueue();
+      final Future<void> empty = cubitOrNull!.navigateToEpisode(4);
+      expect(cubitOrNull!.selectableServers, isEmpty, reason: 'its servers are not known yet');
+      await empty;
+      prepare.complete();
+      await slow;
+      expect(player.mediaWrites.last, 'https://example.com/ep3.0.mp4');
+      expect(cubitOrNull!.episodeNumberOf(cubitOrNull!.state.videoInfo), 3);
+      expect(cubitOrNull!.selectableServers, cubitOrNull!.state.videoInfo.alternativeVideos);
+      await cubitOrNull!.markEpisodeAsWatched();
+      expect(savedProgress, <int>[3]);
+    });
+
+    test('a failing server chosen while 3 is prepared keeps 3', () async {
+      final Completer<void> entered = Completer<void>();
+      final Completer<TorrentStatus?> pending = Completer<TorrentStatus?>();
+      torrentService.waitEntered = entered;
+      torrentService.pendingWait = pending;
+      await startCubit(
+        episodes: doubles(1, 12),
+        anime: animeWithEpisodes(12),
+        url: 'magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01',
+        playlistIndex: 11,
+        magnetEpisodes: <double>{3},
+      );
+      final Future<void> slow = cubitOrNull!.navigateToEpisode(2);
+      await entered.future;
+      final Completer<void> prepare = Completer<void>();
+      player.pendingPrepare = prepare;
+      final Future<void> working = cubitOrNull!.selectVideoServer(1);
+      await pumpEventQueue();
+      final Future<void> failing = cubitOrNull!.selectVideoServer(0);
+      pending.complete(null);
+      await failing;
+      prepare.complete();
+      await Future.wait(<Future<void>>[slow, working]);
+      expect(player.mediaWrites.last, 'https://example.com/b3.0.mp4');
+      expect(cubitOrNull!.episodeNumberOf(cubitOrNull!.state.videoInfo), 3);
+      expect(cubitOrNull!.state.videoInfo.videoIndex, 1);
+      await cubitOrNull!.markEpisodeAsWatched();
+      expect(savedProgress, <int>[3]);
     });
 
     test('a slow episode never starts after a later choice without videos', () async {

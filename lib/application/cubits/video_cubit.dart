@@ -324,7 +324,8 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
     );
   }
 
-  /// The episode that is loading, until the player holds it.
+  /// The episode that is loading, until the player holds it. It has no servers
+  /// while they are being fetched.
   VideoInfo? _pendingVideoInfo;
 
   /// The servers to choose from: those of the loading episode, if any.
@@ -361,19 +362,22 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
       episodeNumber: list.numbering.numberAt(index),
       extensionNumber: list.numbering.extensionNumberAt(index),
       isSingleEpisode: list.isSingleEpisode,
+      // Header and player change together, so progress never goes to the episode
+      // that was left.
+      onMediaSet: () {
+        if (isClosed) return;
+        _pendingVideoInfo = null;
+        emit(state.copyWith(videoInfo: videoInfo));
+        _attachPlaybackSession(videoInfo);
+        _initVideoMetadata(videoInfo);
+        _logger.i("VideoService updated for new episode.");
+      },
     );
-    if (isClosed || generation != _episodeNavigationGeneration) return;
+    if (changed || isClosed || generation != _episodeNavigationGeneration) return;
+    // The previous episode is still loaded, so its header stays and its own
+    // progress keeps counting.
     _pendingVideoInfo = null;
-    if (!changed) {
-      // The previous episode is still loaded, so its header stays and its own
-      // progress keeps counting.
-      _triggerUserMediaEntryUpdate();
-      return;
-    }
-    emit(state.copyWith(videoInfo: videoInfo));
-    _attachPlaybackSession(videoInfo);
-    _initVideoMetadata(videoInfo);
-    _logger.i("VideoService updated for new episode.");
+    _triggerUserMediaEntryUpdate();
   }
 
   Future<void> _getAniskipSkipTimes(Anime selectedAnime, VideoInfo videoInfo) async {
@@ -610,7 +614,12 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
       return;
     }
     final int generation = ++_episodeNavigationGeneration;
-    _pendingVideoInfo = null;
+    _pendingVideoInfo = VideoInfoModel(
+      currentVideo: state.videoInfo.currentVideo,
+      alternativeVideos: const <ext.Video>[],
+      videoIndex: 0,
+      playlistIndex: episodeIndex,
+    );
     _videoReadyTimer?.cancel();
     _updateMediaEntryTimer?.cancel();
     try {
@@ -646,6 +655,7 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
 
   /// A switch that failed before anything was loaded.
   Future<void> _keepCurrentEpisode(int generation) async {
+    _pendingVideoInfo = null;
     _videoService.keepCurrentMedia();
     if (!_videoService.hasMedia) {
       // The first episode was still loading when the other one was chosen.
@@ -725,7 +735,13 @@ class VideoCubit extends Cubit<VideoState> with EffectMixin<VideoState> {
 
     _videoReadyTimer = Timer.periodic(pollInterval, (timer){
       // Finding the files of a torrent takes its own time before that.
-      if (!_videoService.hasMedia) startTime = DateTime.now();
+      if (!_videoService.hasMedia) {
+        if (_videoService.hasLoadFailed) {
+          timer.cancel();
+          return;
+        }
+        startTime = DateTime.now();
+      }
       if (_videoService.isVideoReady) {
         _logger.d("Video is ready, triggering media entry update timer.");
         timer.cancel();

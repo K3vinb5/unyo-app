@@ -55,6 +55,10 @@ class VideoService implements VideoPlaybackCommands {
 
   /// Whether any media has been handed to the player.
   bool get hasMedia => _restoreHeldMedia != null;
+
+  /// Whether the last request ended before the player was given its media.
+  bool get hasLoadFailed => _hasLoadFailed;
+  bool _hasLoadFailed = false;
   final void Function(String) _onErrorCallback;
 
   final mdk.Player _player;
@@ -159,13 +163,17 @@ class VideoService implements VideoPlaybackCommands {
       if (_isStale(generation)) return;
     } catch (e, st) {
       _logger.e("Failed to resolve video URL in _initAsync", error: e, stackTrace: st);
-      if (!_isStale(generation)) _onErrorCallback(_errorMessage(e));
+      if (_isStale(generation)) return;
+      _hasLoadFailed = true;
+      _onErrorCallback(_errorMessage(e));
       return;
     }
     _player.loop = 0;
   }
 
-  /// Returns whether the player now holds the new media. When it does not, the
+  /// [onMediaSet] runs as soon as the player holds the new media, before it is
+  /// prepared: a request that fails after that keeps this episode.
+  /// Returns whether the player was given the new media. When it was not, the
   /// previous episode stays selected, or a newer request has taken over.
   Future<bool> changeVideo({
     required ext.Video video,
@@ -176,8 +184,10 @@ class VideoService implements VideoPlaybackCommands {
     num? episodeNumber,
     num? extensionNumber,
     bool isSingleEpisode = false,
+    void Function()? onMediaSet,
   }) async {
     final int generation = ++_requestGeneration;
+    _hasLoadFailed = false;
     _video = video;
     _alternativeVideos = alternativeVideos;
     _videoIndex = videoIndex;
@@ -202,18 +212,19 @@ class VideoService implements VideoPlaybackCommands {
     } catch (e, st) {
       _logger.e("Failed to resolve video URL on change", error: e, stackTrace: st);
       if (_isStale(generation)) return false;
+      _hasLoadFailed = true;
       keepCurrentMedia();
       _onErrorCallback(_errorMessage(e));
       return false;
     }
+    onMediaSet?.call();
     try {
       await _player.prepare();
     } catch (e, st) {
       _logger.e("Failed to prepare the new media", error: e, stackTrace: st);
       if (!_isStale(generation)) _onErrorCallback(_errorMessage(e));
     }
-    // Also when the server was switched meanwhile: that is the same episode.
-    return !_isDisposed;
+    return true;
   }
 
   void Function() _captureRequest() {
