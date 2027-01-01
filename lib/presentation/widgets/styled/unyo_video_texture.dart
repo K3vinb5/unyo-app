@@ -53,7 +53,6 @@ class _UnyoVideoTextureState extends State<UnyoVideoTexture> {
         }
       });
     }
-    _videoService.updateTexture();
   }
 
   @override
