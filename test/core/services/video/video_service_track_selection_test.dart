@@ -164,6 +164,19 @@ class FakePlayer implements mdk.Player {
     mdk.SeekFlag flags = const mdk.SeekFlag(mdk.SeekFlag.defaultFlags),
   }) async => 0;
 
+  final StreamController<({mdk.PlaybackState oldValue, mdk.PlaybackState newValue})> stateController =
+      StreamController<({mdk.PlaybackState oldValue, mdk.PlaybackState newValue})>.broadcast();
+
+  @override
+  Stream<({mdk.PlaybackState oldValue, mdk.PlaybackState newValue})> get onStateChanged => stateController.stream;
+
+  /// A change the player makes by itself, as it does while buffering.
+  void changeState(mdk.PlaybackState next) {
+    final mdk.PlaybackState previous = state;
+    state = next;
+    stateController.add((oldValue: previous, newValue: next));
+  }
+
   /// The size the media reports; null when another media was set first.
   Size? videoSize = const Size(640, 360);
   Completer<void>? pendingTexture;
@@ -778,6 +791,20 @@ void main() {
       player.emitLoaded();
       await pumpEventQueue();
       expect(player.textures, hasLength(1));
+    });
+
+    test('controls follow a player that resumes after its last media status', () async {
+      final VideoService service = serviceWithVideo(magnetVideo('https://example.com/1.mp4'));
+      player.emitLoaded();
+      await pumpEventQueue();
+      expect(service.playing.value, isTrue);
+
+      player.changeState(mdk.PlaybackState.paused);
+      await pumpEventQueue();
+      expect(service.playing.value, isFalse);
+      player.changeState(mdk.PlaybackState.playing);
+      await pumpEventQueue();
+      expect(service.playing.value, isTrue);
     });
 
     test('a failure of the replaced media is not reported for the new one', () async {
