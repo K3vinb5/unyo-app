@@ -44,13 +44,17 @@ abstract class TorrentStatus {
 
 @freezed
 abstract class TorrentStatusModel with _$TorrentStatusModel implements TorrentStatus {
+  /// TorrServer answers in snake case and leaves out empty fields, such as the
+  /// name of a magnet without `dn` until its metadata arrived.
+  // ignore: invalid_annotation_target
+  @JsonSerializable(fieldRename: FieldRename.snake)
   const factory TorrentStatusModel({
     required String hash,
-    required String name,
-    required String title,
-    required String poster,
-    required String category,
-    required int stat,
+    @Default('') String name,
+    @Default('') String title,
+    @Default('') String poster,
+    @Default('') String category,
+    @Default(0) int stat,
     String? statString,
     double? downloadSpeed,
     double? uploadSpeed,
