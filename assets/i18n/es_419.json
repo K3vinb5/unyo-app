@@ -165,6 +165,8 @@
   "error_connectivity_title": "No se puede conectar al servidor",
   "error_entry_needs_status": "Elige un estado antes de guardar esta entrada.",
   "error_entry_not_matched_account": "Esta entrada aún no está vinculada a tu cuenta de {service}, así que no se guardó nada.",
+  "error_extension_check_message": "Este sitio pide una verificación que la aplicación no puede completar. Elige otra extensión.",
+  "error_extension_check_title": "Se requiere verificación del sitio",
   "error_extension_error_title": "Error de {extension}",
   "error_extension_no_results_try_again": "La extensión no devolvió resultados. Inténtalo de nuevo.",
   "error_extension_not_found": "Extensión no encontrada",

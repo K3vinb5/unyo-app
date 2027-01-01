@@ -10,6 +10,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:unyo/application/cubits/anime_details_cubit.dart';
 import 'package:unyo/application/states/anime_details_state.dart';
 import 'package:unyo/application/states/episode_count.dart';
+import 'package:unyo/domain/entities/media/episode_info.dart';
 import 'package:unyo/core/di/locator.dart';
 import 'package:unyo/core/services/effects/app_effect_handler.dart';
 import 'package:unyo/core/services/extensions/extension_identity.dart';
@@ -98,33 +99,28 @@ class _AnimeDetailsViewState extends State<_AnimeDetailsView> {
       ];
     }
     List<Widget> episodeButtons = [];
-    final List<int> episodeNumbers = EpisodeCount.episodeNumbers(
-      extensionEpisodeNumbers: state.extensionEpisodeResults
-          .map((episode) => episode.getEpisode_number().toInt())
-          .toList(growable: false),
-      count: numEpisodes,
-    );
-    for (int i = 0; i < numEpisodes; i++) {
+    final List<int> episodeNumbers = state.extensionEpisodeResults.rowNumbers(count: numEpisodes);
+    for (int i = 0; i < episodeNumbers.length; i++) {
       final int episodeNumber = episodeNumbers[i];
+      final EpisodeInfo? episodeInfo = state.episodesInfo.firstWhereOrNull(
+        (EpisodeInfo info) => info.episodeNumber == episodeNumber,
+      );
       episodeButtons.add(
         UnyoEpisodeButton(
           mainTitle: context.tr('details_episode_number', namedArgs: <String, String>{'number': '$episodeNumber'}),
-          secondaryTitle:
-              state.episodesInfo.length > i
-                  ? (state.episodesInfo[i].title.userPreferred != ""
-                      ? state.episodesInfo[i].title.userPreferred
-                      : "")
-                  : "",
-          episodeImageUrl:
-              state.episodesInfo.length > i
-                  ? (state.episodesInfo[i].image != "" ? state.episodesInfo[i].image : state.alternateImage)
-                  : (state.alternateImage != "" ? state.alternateImage : state.selectedAnime.coverImage),
+          secondaryTitle: episodeInfo?.title.userPreferred ?? '',
+          episodeImageUrl: episodeInfo != null && episodeInfo.image.isNotEmpty
+              ? episodeInfo.image
+              : (state.alternateImage != "" ? state.alternateImage : state.selectedAnime.coverImage),
           episodeNumber: episodeNumber,
           progress: state.mediaListEntry.progress,
-          released: EpisodeRelease.releasedThrough(
+          // What the extension lists is out, whatever the metadata says.
+          released: state.extensionEpisodeResults.numbering.indexOf(episodeNumber) >= 0
+              ? episodeNumber
+              : EpisodeRelease.releasedThrough(
             nextAiringEpisode: state.selectedAnime.nextAiringEpisode,
             airingStatus: state.selectedAnime.status,
-            episodeCount: numEpisodes,
+            episodeCount: episodeNumbers.last,
           ),
           showDivider: i != 0,
           onPressed: () => context.read<AnimeDetailsCubit>().openAnimeServerSelectionDrawer(context, episodeNumber),

@@ -165,6 +165,8 @@
   "error_connectivity_title": "Không thể kết nối đến máy chủ",
   "error_entry_needs_status": "Chọn trạng thái trước khi lưu mục này.",
   "error_entry_not_matched_account": "Mục này chưa được liên kết với tài khoản {service} của bạn, nên chưa có gì được ghi lại.",
+  "error_extension_check_message": "Trang này yêu cầu một bước xác minh mà ứng dụng không thể hoàn tất. Hãy chọn tiện ích khác.",
+  "error_extension_check_title": "Cần xác minh trang",
   "error_extension_error_title": "Lỗi {extension}",
   "error_extension_no_results_try_again": "Tiện ích không trả về kết quả nào. Hãy thử lại.",
   "error_extension_not_found": "Không tìm thấy tiện ích",

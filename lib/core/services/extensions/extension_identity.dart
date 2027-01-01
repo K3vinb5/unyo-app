@@ -68,6 +68,7 @@ class ExtensionIdentity {
           .where((Extension extension) => matchesTypeAndPackage(extension, saved.type, saved.pkg))
           .toList();
       if (pkgMatches.isNotEmpty) return highestVersion(pkgMatches);
+      return null;
     }
     final List<Extension> nameMatches = installed
         .where(

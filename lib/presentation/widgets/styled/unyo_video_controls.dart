@@ -15,6 +15,8 @@ import 'package:unyo/core/enums/video_display_mode.dart';
 import 'package:unyo/core/services/video/up_next_window.dart';
 import 'package:unyo/core/services/video/video_service.dart';
 import 'package:unyo/domain/entities/extension/track.dart' as ext;
+import 'package:unyo/domain/entities/media/episode_info.dart';
+import 'package:unyo/domain/utils/episode_numbering.dart';
 import 'package:unyo/presentation/drawers/episode_list_drawer.dart';
 import 'package:unyo/presentation/video/video_player_interaction.dart';
 import 'package:unyo/presentation/widgets/styled/unyo_fade_overlay.dart';
@@ -236,13 +238,14 @@ class _UnyoVideoControlsState extends State<UnyoVideoControls> with TickerProvid
   Widget _buildBottomStatus(BuildContext context, VideoState state) {
     final VideoCubit cubit = widget.videoCubit;
     final int playlistIndex = state.videoInfo.playlistIndex;
-    final int nextIndex = playlistIndex + 1;
+    final int? nextIndex = cubit.nextEpisodePlaylistIndex;
     final bool upNextVisible = shouldShowUpNextCard(
       position: widget.videoService.position,
       duration: widget.videoService.duration,
       playlistIndex: playlistIndex,
       episodeCount: state.extensionEpisodeResults.length,
       dismissedPlaylistIndex: state.upNextDismissedPlaylistIndex,
+      hasNextEpisode: nextIndex != null,
     );
     return UnyoVideoBottomStatus(
       controlsVisible: _interaction.controlsVisible,
@@ -250,10 +253,12 @@ class _UnyoVideoControlsState extends State<UnyoVideoControls> with TickerProvid
       skipLabel: cubit.getSkipTimeText(),
       upNextVisible: upNextVisible,
       seriesTitle: displayMediaTitle(state.selectedAnime.title),
-      episodeLabel: _nextEpisodeLabel(state, nextIndex),
-      thumbnailUrl: _nextEpisodeThumbnail(state, nextIndex),
+      episodeLabel: nextIndex == null ? '' : _nextEpisodeLabel(state, nextIndex),
+      thumbnailUrl: nextIndex == null ? '' : _nextEpisodeThumbnail(state, nextIndex),
       onSkip: () => cubit.performSkipActin(),
-      onWatchNow: () => cubit.navigateToEpisode(nextIndex),
+      onWatchNow: () {
+        if (nextIndex != null) cubit.navigateToEpisode(nextIndex);
+      },
       onDismiss: cubit.dismissUpNextCard,
     );
   }
@@ -262,30 +267,34 @@ class _UnyoVideoControlsState extends State<UnyoVideoControls> with TickerProvid
   /// loaded, the extension's episode number otherwise. No season source exists
   /// yet, so the label omits `S<N>` instead of inventing one.
   String _nextEpisodeLabel(VideoState state, int nextIndex) {
-    final bool hasEpisodeInfo = nextIndex >= 0 && state.episodesInfo.length > nextIndex;
+    final num? nextNumber = _nextEpisodeNumber(state, nextIndex);
+    final EpisodeInfo? info = _episodeInfoForNumber(state, nextNumber);
     return upNextEpisodeLabel(
-      episodeTitle: hasEpisodeInfo ? state.episodesInfo[nextIndex].title.userPreferred : null,
-      episodeNumber: _nextEpisodeNumber(state, nextIndex),
+      episodeTitle: info?.title.userPreferred,
+      episodeNumber: nextNumber == null ? null : int.tryParse(EpisodeNumbering.format(nextNumber)),
     );
   }
 
-  int? _nextEpisodeNumber(VideoState state, int nextIndex) {
+  num? _nextEpisodeNumber(VideoState state, int nextIndex) {
     if (nextIndex < 0) return null;
-    if (state.episodesInfo.length > nextIndex && state.episodesInfo[nextIndex].episodeNumber > 0) {
-      return state.episodesInfo[nextIndex].episodeNumber;
+    final num number = state.extensionEpisodeResults.numbering.numberAt(nextIndex);
+    return number > 0 ? number : null;
+  }
+
+  EpisodeInfo? _episodeInfoForNumber(VideoState state, num? episodeNumber) {
+    if (episodeNumber == null || episodeNumber <= 0) return null;
+    for (final EpisodeInfo info in state.episodesInfo) {
+      if (info.episodeNumber == episodeNumber) return info;
     }
-    if (state.extensionEpisodeResults.length > nextIndex) {
-      final int number = state.extensionEpisodeResults[nextIndex].getEpisode_number().toInt();
-      if (number > 0) return number;
-    }
-    return nextIndex + 1;
+    return null;
   }
 
   /// Empty when there is no thumbnail data — the card then renders without an
   /// image instead of a broken box.
   String _nextEpisodeThumbnail(VideoState state, int nextIndex) {
-    if (nextIndex < 0 || state.episodesInfo.length <= nextIndex) return '';
-    return state.episodesInfo[nextIndex].image;
+    if (nextIndex < 0) return '';
+    final num? nextNumber = _nextEpisodeNumber(state, nextIndex);
+    return _episodeInfoForNumber(state, nextNumber)?.image ?? '';
   }
 
   @override
@@ -534,13 +543,13 @@ class _UnyoVideoControlsState extends State<UnyoVideoControls> with TickerProvid
                                                     tooltip: context.tr('video_select_video_server'),
                                                     icon: const Icon(Icons.dns_rounded, size: 27),
                                                     onSelected: (int index) {
-                                                      widget.videoService.swapVideoUrl(index);
+                                                      context.read<VideoCubit>().selectVideoServer(index);
                                                       _interaction.reveal();
                                                       setState(() {});
                                                     },
-                                                    itemBuilder: (BuildContext context) => state
-                                                        .videoInfo
-                                                        .alternativeVideos
+                                                    itemBuilder: (BuildContext _) => context
+                                                        .read<VideoCubit>()
+                                                        .selectableServers
                                                         .mapIndexed(
                                                           (index, video) => PopupMenuItem<int>(
                                                         value: index,

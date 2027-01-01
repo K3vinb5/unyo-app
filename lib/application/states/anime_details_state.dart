@@ -1,6 +1,5 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:unyo_lib/jmodels/jsanime.dart';
-import 'package:unyo_lib/jmodels/jsepisode.dart';
 import 'package:unyo/application/cubits/effect_mixin.dart';
 import 'package:unyo/application/effects/app_effects.dart';
 import 'package:unyo/domain/entities/media/anime.dart';
@@ -11,6 +10,7 @@ import 'package:unyo/domain/entities/media/media_character.dart';
 import 'package:unyo/domain/entities/list/media_list.dart';
 import 'package:unyo/domain/entities/list/media_list_entry.dart';
 import 'package:unyo/domain/entities/user/user.dart';
+import 'package:unyo/domain/utils/episode_list.dart';
 
 part 'anime_details_state.freezed.dart';
 
@@ -37,7 +37,7 @@ abstract class AnimeDetailsState with _$AnimeDetailsState implements HasEffects{
     // voice actors
     required List<JSAnime> extensionAnimeResults,
     required int selectedAnimeResultIndex,
-    required List<JSEpisode> extensionEpisodeResults,
+    required EpisodeList extensionEpisodeResults,
     required List<ext.Video> extensionVideoResults,
     /// True when the opened record could not be matched to the metadata
     /// provider, so the page shows user-provider details and offers the manual

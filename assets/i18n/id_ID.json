@@ -165,6 +165,8 @@
   "error_connectivity_title": "Tidak dapat menghubungi server",
   "error_entry_needs_status": "Pilih status sebelum menyimpan entri ini.",
   "error_entry_not_matched_account": "Entri ini belum cocok dengan akun {service} kamu, jadi tidak ada yang ditulis.",
+  "error_extension_check_message": "Situs ini meminta verifikasi yang tidak dapat diselesaikan aplikasi. Pilih ekstensi lain.",
+  "error_extension_check_title": "Verifikasi situs diperlukan",
   "error_extension_error_title": "Kesalahan {extension}",
   "error_extension_no_results_try_again": "Tidak ada hasil dari ekstensi. Coba lagi.",
   "error_extension_not_found": "Ekstensi Tidak Ditemukan",

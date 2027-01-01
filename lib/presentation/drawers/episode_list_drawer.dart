@@ -1,6 +1,7 @@
 // External dependencies
 import 'dart:ui';
 
+import 'package:collection/collection.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -9,8 +10,8 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 // Internal dependencies
 import 'package:unyo/application/cubits/video_cubit.dart';
 import 'package:unyo/application/states/episode_count.dart';
+import 'package:unyo/domain/entities/media/episode_info.dart';
 import 'package:unyo/application/states/video_state.dart';
-import 'package:unyo/domain/utils/episode_index.dart';
 import 'package:unyo/presentation/widgets/skeleton/skeletons.dart';
 import 'package:unyo/presentation/widgets/styled/unyo_episode_button.dart';
 
@@ -41,33 +42,28 @@ class EpisodeListDrawer extends StatelessWidget {
       ];
     }
     List<Widget> episodeButtons = [];
-    final List<int> episodeNumbers = EpisodeCount.episodeNumbers(
-      extensionEpisodeNumbers: state.extensionEpisodeResults
-          .map((episode) => episode.getEpisode_number().toInt())
-          .toList(growable: false),
-      count: numEpisodes,
-    );
-    for (int i = 0; i < numEpisodes; i++) {
+    final List<int> episodeNumbers = state.extensionEpisodeResults.rowNumbers(count: numEpisodes);
+    for (int i = 0; i < episodeNumbers.length; i++) {
       final int episodeNumber = episodeNumbers[i];
+      final EpisodeInfo? episodeInfo = state.episodesInfo.firstWhereOrNull(
+        (EpisodeInfo info) => info.episodeNumber == episodeNumber,
+      );
       episodeButtons.add(
         UnyoEpisodeButton(
           mainTitle: context.tr('details_episode_number', namedArgs: <String, String>{'number': '$episodeNumber'}),
-          secondaryTitle: state.episodesInfo.length > i
-              ? (state.episodesInfo[i].title.userPreferred != ""
-                    ? state.episodesInfo[i].title.userPreferred
-                    : "")
-              : "",
-          episodeImageUrl: state.episodesInfo.length > i
-              ? (state.episodesInfo[i].image != ""
-                    ? state.episodesInfo[i].image
-                    : state.selectedAnime.coverImage)
+          secondaryTitle: episodeInfo?.title.userPreferred ?? '',
+          episodeImageUrl: episodeInfo != null && episodeInfo.image.isNotEmpty
+              ? episodeInfo.image
               : state.selectedAnime.coverImage,
           episodeNumber: episodeNumber,
           progress: state.mediaListEntry.progress,
-          released: EpisodeRelease.releasedThrough(
+          // What the extension lists is out, whatever the metadata says.
+          released: state.extensionEpisodeResults.numbering.indexOf(episodeNumber) >= 0
+              ? episodeNumber
+              : EpisodeRelease.releasedThrough(
             nextAiringEpisode: state.selectedAnime.nextAiringEpisode,
             airingStatus: state.selectedAnime.status,
-            episodeCount: numEpisodes,
+            episodeCount: episodeNumbers.last,
           ),
           showDivider: i != 0,
           onPressed: ()
@@ -76,11 +72,11 @@ class EpisodeListDrawer extends StatelessWidget {
             // an extension list does not have to start at 1, so the row position
             // is never the playlist index: it is resolved from the label, exactly
             // like the details screen does.
-            final int episodeIndex = EpisodeIndex.resolveExtensionEpisodeIndex(
-              state.extensionEpisodeResults,
-              episodeNumber,
-            );
-            if (episodeIndex < 0) return;
+            final int episodeIndex = state.extensionEpisodeResults.numbering.indexOf(episodeNumber);
+            if (episodeIndex < 0) {
+              context.read<VideoCubit>().showEpisodeNotAvailable();
+              return;
+            }
             context.read<VideoCubit>().navigateToEpisode(episodeIndex);
           }
         ),

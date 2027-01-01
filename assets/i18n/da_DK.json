@@ -165,6 +165,8 @@
   "error_connectivity_title": "Kan ikke nå serveren",
   "error_entry_needs_status": "Vælg en status, før du gemmer dette element.",
   "error_entry_not_matched_account": "Denne post er endnu ikke matchet med din {service}-konto, så der blev ikke skrevet noget.",
+  "error_extension_check_message": "Dette websted kræver en bekræftelse, som appen ikke kan gennemføre. Vælg en anden udvidelse.",
+  "error_extension_check_title": "Bekræftelse påkrævet",
   "error_extension_error_title": "{extension}-fejl",
   "error_extension_no_results_try_again": "Ingen resultater fra udvidelsen. Prøv igen.",
   "error_extension_not_found": "Udvidelse ikke fundet",

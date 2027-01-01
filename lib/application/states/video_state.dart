@@ -1,6 +1,5 @@
 import 'package:cast/cast.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
-import 'package:unyo_lib/jmodels/jsepisode.dart';
 import 'package:unyo/application/cubits/effect_mixin.dart';
 import 'package:unyo/application/effects/app_effects.dart';
 import 'package:unyo/core/enums/video_display_mode.dart';
@@ -10,6 +9,7 @@ import 'package:unyo/domain/entities/media/episode_info.dart';
 import 'package:unyo/domain/entities/extension/extension.dart';
 import 'package:unyo/domain/entities/list/media_list_entry.dart';
 import 'package:unyo/domain/entities/user/user.dart';
+import 'package:unyo/domain/utils/episode_list.dart';
 import 'package:unyo/domain/entities/media/video_info.dart';
 
 part 'video_state.freezed.dart';
@@ -23,7 +23,7 @@ abstract class VideoState with _$VideoState implements HasEffects{
     required List<EpisodeInfo> episodesInfo,
     required bool episodesLoaded,
     required Extension selectedExtension,
-    required List<JSEpisode> extensionEpisodeResults,
+    required EpisodeList extensionEpisodeResults,
     required MediaListEntry mediaListEntry,
     required List<CastDevice> availableCastDevices,
     required AniskipTimesResults openingSkipTimes,
