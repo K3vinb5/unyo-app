@@ -73,7 +73,7 @@ class _CalendarViewState extends State<_CalendarView>
             const SizedBox(height: 15),
             SizedBox(
               width: double.infinity,
-              height: 50,
+              height: 70,
               child: Row(
                 children: [
                   const SizedBox(width: 5),
@@ -154,8 +154,7 @@ class _CalendarViewState extends State<_CalendarView>
                       ),
                     ),
             ),
-            SizedBox(
-              height: 1.sh - 135,
+            Expanded(
               child: Padding(
                 padding: EdgeInsets.only(
                   left: 15.0.w,
